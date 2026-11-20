@@ -304,6 +304,10 @@ delta == false   全量快照，整体覆盖当前消息
 
 从历史列表继续某个对话时，额外传 `threadID`。服务端会校验该 thread 属于当前用户，并与此前传入的 `sessionID` / `chatID` 一致；校验通过后，这条消息会直接在该历史 thread 下开始新轮次。只传 `threadID` 也可以，服务端会从 thread 记录反推 `sessionID`、`chatID` 与所用 agent。不传 `threadID` 时仍走原来的“当前会话”逻辑，企微等不会指定 `threadID` 的渠道完全不受影响。
 
+需要指定本轮回复语言时，传 `metadata.locale`，取值 `zh-CN` / `en-US` / `vi-VN`，其余取值返回 `bad_request`。
+agent 会在本轮输入末尾注入一条语言指令，该指令在 `userMessage` 回显与历史回放里会被过滤掉。
+语言指令是提示词级约束，模型遵循度高但非硬保证；建议前端每轮都带上当前 locale。
+
 前端选择技能后，在 `content` 开头加 `$<name>`（`name` 取 `agent.skills` 返回值）：
 
 ```json

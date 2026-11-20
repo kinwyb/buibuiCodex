@@ -487,6 +487,10 @@ func (a *Agent) Prompt(ctx context.Context, state *types.State) error {
 		inputs = append(inputs, turn.BuildInputWithText(hisotryContent)...)
 	}
 	inputs = a.buildInput(turn, state.Input, inputs...)
+	// 回复语言指令放在最后一条：取值已在入口校验，回显侧按前缀过滤，不会出现在用户消息里
+	if locale, _ := state.Input.Metadata[types.MetadataLocale].(string); locale != "" {
+		inputs = turn.BuildInputWithText(jsonRpc.LocaleInputText(locale, types.LocaleLanguages[locale]), inputs...)
+	}
 	err = turn.Start(ctx, inputs, opts...)
 	if err != nil {
 		err = fmt.Errorf("turn start fail: %w", err)

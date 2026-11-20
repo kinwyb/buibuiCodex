@@ -66,7 +66,8 @@ type itemlifecycle struct {
 // UnmarshalJSON 补齐 userMessage 的正文与附件。
 // 真实回显没有顶层 text，正文在 content 数组里：用户正文是普通 text 段，
 // 文件是 FileInputText 格式的 text 段，图片是 image/localImage 段。
-// 这里把正文拼回 Text、附件拆进 UserAttachments，下游（实时/回放）无需再感知数组形状。
+// 这里把正文拼回 Text、附件拆进 UserAttachments、回复语言指令段丢弃，
+// 下游（实时/回放）无需再感知数组形状。
 // 带顶层 text 的旧形态保持原样；其余 item 类型走默认映射。
 func (i *itemlifecycle) UnmarshalJSON(data []byte) error {
 	type plain itemlifecycle
@@ -89,7 +90,7 @@ func (i *itemlifecycle) UnmarshalJSON(data []byte) error {
 			text, _ := m["text"].(string)
 			if name, url, isFile := ParseFileInputText(text); isFile {
 				i.UserAttachments = append(i.UserAttachments, InputItem{Type: "file", Name: name, URL: url})
-			} else if text != "" {
+			} else if text != "" && !IsLocaleInputText(text) {
 				parts = append(parts, text)
 			}
 		case "localImage":

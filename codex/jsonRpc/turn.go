@@ -35,6 +35,20 @@ func ParseFileInputText(text string) (name, url string, ok bool) {
 	return name, url, true
 }
 
+// localeInputPrefix 回复语言指令段的识别前缀，注入与回显过滤共用。
+const localeInputPrefix = "回复语言指令:"
+
+// LocaleInputText 回复语言指令写入 turn 输入的文本格式。
+// userMessage 回显解析按同一前缀把指令段过滤，两端共用以免格式漂移。
+func LocaleInputText(locale, language string) string {
+	return localeInputPrefix + "本轮回复请使用" + language + "（" + locale + "）。"
+}
+
+// IsLocaleInputText 判断 text 段是否为回复语言指令。
+func IsLocaleInputText(text string) bool {
+	return strings.HasPrefix(text, localeInputPrefix)
+}
+
 // StartTurnParams 发起 Turn 请求参数
 type StartTurnParams struct {
 	ThreadID          string         `json:"threadId"` // 小驼峰

@@ -115,6 +115,57 @@ func TestChatSendRejectsUnknownAgent(t *testing.T) {
 	}
 }
 
+func TestChatSendLocalePassedThrough(t *testing.T) {
+	msgBus := bus.NewMessageBus(10)
+	defer msgBus.Close()
+
+	sub, err := msgBus.SubscribeInput()
+	if err != nil {
+		t.Fatalf("订阅入站消息失败: %v", err)
+	}
+	defer sub.Close()
+
+	reg, hub := newTestRegistry(msgBus, fakeAgents{"codex"})
+	c := newTestClient(hub)
+
+	env := protocol.NewEnvelope(protocol.KindClient, protocol.TypeChatSend).
+		WithData(&protocol.ChatSendData{ChatID: "c1", Content: "hi", Metadata: map[string]any{"locale": "vi-VN"}})
+	reg.Dispatch(context.Background(), c, env)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	in, ok := sub.Consume(ctx)
+	if !ok || in == nil {
+		t.Fatal("未收到入站消息")
+	}
+	if in.Metadata[types.MetadataLocale] != "vi-VN" {
+		t.Fatalf("locale 应原样透传: %+v", in.Metadata)
+	}
+	if in.Metadata[types.MetadataNoHistory] != true {
+		t.Fatalf("带 locale 时 no_history 默认值不应丢失: %+v", in.Metadata)
+	}
+}
+
+func TestChatSendRejectsUnknownLocale(t *testing.T) {
+	msgBus := bus.NewMessageBus(2)
+	defer msgBus.Close()
+
+	reg, hub := newTestRegistry(msgBus, fakeAgents{"codex"})
+	c := newTestClient(hub)
+
+	env := protocol.NewEnvelope(protocol.KindClient, protocol.TypeChatSend).
+		WithData(&protocol.ChatSendData{ChatID: "c1", Content: "hi", Metadata: map[string]any{"locale": "fr-FR"}})
+	reg.Dispatch(context.Background(), c, env)
+
+	raw := <-c.Outbound()
+	e, _ := protocol.DecodeEnvelope(raw)
+	var data protocol.ErrorBody
+	_ = e.DecodeData(&data)
+	if data.Code != protocol.CodeBadRequest {
+		t.Fatalf("错误码应为 bad_request，实际 %s", data.Code)
+	}
+}
+
 func TestChatSendPassesValidatedSkills(t *testing.T) {
 	msgBus := bus.NewMessageBus(10)
 	defer msgBus.Close()

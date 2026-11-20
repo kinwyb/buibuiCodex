@@ -37,6 +37,18 @@ func TestItemLifecycleUserMessageTopLevelTextKept(t *testing.T) {
 	}
 }
 
+// 回复语言指令段在回显里丢弃，只留用户正文
+func TestItemLifecycleUserMessageLocaleInstructionFiltered(t *testing.T) {
+	raw := `{"item":{"id":"u1","type":"userMessage","content":[{"type":"text","text":"分析一下进度"},{"type":"text","text":"回复语言指令:本轮回复请使用English（en-US）。"}]}}`
+	var evt ItemLifecycleEvent
+	if err := json.Unmarshal([]byte(raw), &evt); err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if evt.Item.Text != "分析一下进度" {
+		t.Fatalf("语言指令不应混入正文: %q", evt.Item.Text)
+	}
+}
+
 // 图片段解析成图片附件，空 text 段忽略，正文不受影响
 func TestItemLifecycleUserMessageImageAttachment(t *testing.T) {
 	raw := `{"item":{"id":"u1","type":"userMessage","content":[{"type":"localImage","path":"/tmp/a.png"},{"type":"text","text":"看下这张图"},{"type":"text","text":""}]}}`

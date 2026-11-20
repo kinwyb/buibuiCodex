@@ -180,7 +180,17 @@ const (
 	MetadataThreadID = "thread_id"
 	// MetadataNoHistory 为 true 时不向新 thread 注入历史摘要
 	MetadataNoHistory = "no_history"
+	// MetadataLocale 指定本轮回复语言（如 en-US），agent 会注入一条本轮语言指令
+	MetadataLocale = "locale"
 )
+
+// LocaleLanguages 支持的回复语言：locale => 语言名。
+// 入口按此表校验取值，注入指令也从此表取语言名，保持单一数据源。
+var LocaleLanguages = map[string]string{
+	"zh-CN": "简体中文",
+	"en-US": "English",
+	"vi-VN": "Tiếng Việt",
+}
 
 // ThreadID 返回消息指定的历史 thread。
 //

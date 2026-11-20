@@ -188,8 +188,18 @@ func (r *Registry) chatSend(ctx context.Context, c *conn.Client, env *protocol.E
 	reqID := uuid.NewString()
 	metadata := data.Metadata
 	if metadata == nil {
-		// web 过来的默认不注入历史摘要
-		metadata = map[string]any{types.MetadataNoHistory: true}
+		metadata = map[string]any{}
+	}
+	// web 过来的默认不注入历史摘要；按 key 缺省补齐，客户端带 locale 等其他 metadata 时不丢默认值
+	if _, ok := metadata[types.MetadataNoHistory]; !ok {
+		metadata[types.MetadataNoHistory] = true
+	}
+	if v, ok := metadata[types.MetadataLocale]; ok {
+		locale, isStr := v.(string)
+		if !isStr || types.LocaleLanguages[locale] == "" {
+			c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "不支持的回复语言", Detail: fmt.Sprint(v)})
+			return
+		}
 	}
 	// threadID 只能走顶层的可校验字段，避免客户端用 metadata 绕过归属检查。
 	delete(metadata, types.MetadataThreadID)

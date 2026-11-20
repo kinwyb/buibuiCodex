@@ -19,3 +19,15 @@ func TestParseFileInputTextRejectsPlainText(t *testing.T) {
 		}
 	}
 }
+
+// 语言指令段要能被回显过滤识别，普通正文不能被误认
+func TestLocaleInputTextIdentified(t *testing.T) {
+	if !IsLocaleInputText(LocaleInputText("en-US", "English")) {
+		t.Fatal("语言指令段应被识别")
+	}
+	for _, text := range []string{"请用英文回复", "回复语言指令", ""} {
+		if IsLocaleInputText(text) {
+			t.Fatalf("不应识别为语言指令: %q", text)
+		}
+	}
+}
