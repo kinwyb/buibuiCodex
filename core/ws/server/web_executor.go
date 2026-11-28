@@ -70,8 +70,3 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 		AckText:   "已转给在线数字分身，正在执行",
 	}, nil
 }
-
-// CancelLatest 任务取消映射在后续结果关联阶段实现。
-func (s *Server) CancelLatest(context.Context, types.DelegationOrigin) (bool, error) {
-	return false, nil
-}

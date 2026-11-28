@@ -15,11 +15,14 @@ import (
 )
 
 type fakeWxDelegator struct {
-	calls  int
-	req    types.DelegationRequest
-	result *types.DelegationResult
-	err    error
-	cancel bool
+	calls         int
+	req           types.DelegationRequest
+	result        *types.DelegationResult
+	err           error
+	cancel        bool
+	cancelHandled bool
+	cancelOrigin  types.DelegationOrigin
+	cancelErr     error
 }
 
 func (f *fakeWxDelegator) Delegate(_ context.Context, req types.DelegationRequest) (*types.DelegationResult, error) {
@@ -31,9 +34,18 @@ func (f *fakeWxDelegator) Delegate(_ context.Context, req types.DelegationReques
 	return f.result, f.err
 }
 
-func (f *fakeWxDelegator) CancelLatest(context.Context, types.ExecutorType, types.DelegationOrigin) (bool, error) {
+func (f *fakeWxDelegator) CancelLatest(_ context.Context, _ types.ExecutorType, origin types.DelegationOrigin) (bool, error) {
 	f.cancel = true
-	return false, nil
+	f.cancelOrigin = origin
+	return f.cancelHandled, f.cancelErr
+}
+
+type fakeWxCanceller struct {
+	sessionIDs []string
+}
+
+func (f *fakeWxCanceller) Cancel(sessionID string) {
+	f.sessionIDs = append(f.sessionIDs, sessionID)
 }
 
 func newDelegationTestChannel(cfg *config.WxComDigitalTwinConfig, delegator channel.Delegator) *Channel {
@@ -46,6 +58,7 @@ func newDelegationTestChannel(cfg *config.WxComDigitalTwinConfig, delegator chan
 		delegator:    delegator,
 		defaultAgent: "codex",
 		logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		handler:      NewMessageHandler(slog.New(slog.NewTextHandler(io.Discard, nil))),
 	}
 }
 
@@ -151,5 +164,52 @@ func TestWxComUserMapEmptyRejectsDelegation(t *testing.T) {
 	}
 	if delegator.calls != 0 {
 		t.Fatal("空映射不应调用 delegator")
+	}
+}
+
+func TestWxComStopPrefersActiveDelegatedTask(t *testing.T) {
+	delegator := &fakeWxDelegator{cancelHandled: true}
+	c := newDelegationTestChannel(&config.WxComDigitalTwinConfig{Enabled: true}, delegator)
+	canceller := &fakeWxCanceller{}
+	c.canceler = canceller
+	frame := &WsFrame{
+		Headers: map[string]string{"req_id": "stop-1"},
+		Body: map[string]any{
+			"msgtype":   MsgTypeText,
+			"chattype":  "single",
+			"from":      map[string]any{"userid": "wx-u1"},
+			MsgTypeText: map[string]any{"content": "停止"},
+		},
+	}
+
+	c.handleMessage(frame)
+	if !delegator.cancel {
+		t.Fatal("停止命令应优先查询委派任务")
+	}
+	if delegator.cancelOrigin.Channel != "wxcom:work" || delegator.cancelOrigin.ChatID != "wx-u1" {
+		t.Fatalf("委派停止来源不正确: %+v", delegator.cancelOrigin)
+	}
+	if len(canceller.sessionIDs) != 0 {
+		t.Fatalf("有委派任务时不应取消企业微信普通会话: %v", canceller.sessionIDs)
+	}
+}
+
+func TestWxComStopFallsBackToNormalSession(t *testing.T) {
+	delegator := &fakeWxDelegator{cancelHandled: false}
+	c := newDelegationTestChannel(&config.WxComDigitalTwinConfig{Enabled: true}, delegator)
+	canceller := &fakeWxCanceller{}
+	c.canceler = canceller
+	frame := &WsFrame{
+		Body: map[string]any{
+			"msgtype":   MsgTypeText,
+			"chattype":  "single",
+			"from":      map[string]any{"userid": "wx-u1"},
+			MsgTypeText: map[string]any{"content": "停止"},
+		},
+	}
+
+	c.handleMessage(frame)
+	if len(canceller.sessionIDs) != 1 || canceller.sessionIDs[0] != "wxcom:work_bot-1_wx-u1" {
+		t.Fatalf("无委派任务时应回退普通会话取消: %v", canceller.sessionIDs)
 	}
 }

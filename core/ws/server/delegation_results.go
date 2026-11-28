@@ -16,12 +16,50 @@ type delegatedTask struct {
 	TargetID  string
 	Origin    types.DelegationOrigin
 	LastText  string
+	CreatedAt time.Time
 }
 
 func (s *Server) trackDelegatedTask(task *delegatedTask) {
+	if task.CreatedAt.IsZero() {
+		task.CreatedAt = time.Now()
+	}
 	s.delegationMu.Lock()
 	s.delegatedTasks[task.ReqID] = task
 	s.delegationMu.Unlock()
+}
+
+// CancelLatest 取消来源会话最近创建的活动委派任务。
+func (s *Server) CancelLatest(_ context.Context, origin types.DelegationOrigin) (bool, error) {
+	s.delegationMu.Lock()
+	var latest *delegatedTask
+	for _, task := range s.delegatedTasks {
+		if !sameDelegationOrigin(task.Origin, origin) {
+			continue
+		}
+		if latest == nil || task.CreatedAt.After(latest.CreatedAt) {
+			latest = task
+		}
+	}
+	if latest == nil {
+		s.delegationMu.Unlock()
+		return false, nil
+	}
+	delete(s.delegatedTasks, latest.ReqID)
+	s.delegationMu.Unlock()
+
+	if s.opts.Canceller != nil {
+		s.opts.Canceller.Cancel(latest.SessionID)
+	} else {
+		s.log.Warn("delegation canceller unavailable", "task", latest.ReqID, "session", latest.SessionID)
+	}
+	return true, nil
+}
+
+func sameDelegationOrigin(a, b types.DelegationOrigin) bool {
+	return a.Channel == b.Channel &&
+		a.AccountID == b.AccountID &&
+		a.ChatID == b.ChatID &&
+		a.SenderID == b.SenderID
 }
 
 func (s *Server) dropDelegatedTask(reqID string) {
@@ -103,6 +141,17 @@ func (s *Server) handleDelegationResult(event *types.Event) {
 			content = "分身执行失败：" + event.Message.Content
 		}
 		s.sendDelegatedResult(task, content)
+	case types.EventUserInput, types.EventApproval:
+		task, ok := s.takeDelegatedTask(event.ReqID)
+		if !ok {
+			return
+		}
+		if s.opts.Canceller != nil {
+			s.opts.Canceller.Cancel(task.SessionID)
+		} else {
+			s.log.Warn("delegation canceller unavailable", "task", task.ReqID, "session", task.SessionID)
+		}
+		s.sendDelegatedResult(task, "当前任务需要人工确认，请在 Web 页面处理后重新发起")
 	case types.EventFinished:
 		task, ok := s.takeDelegatedTask(event.ReqID)
 		if !ok {

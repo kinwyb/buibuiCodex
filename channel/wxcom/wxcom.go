@@ -203,6 +203,16 @@ func (c *Channel) handleMessage(frame *WsFrame) {
 
 	// 检测停止命令
 	if isStopCommand(msg.Content) {
+		if c.digitalTwin != nil && c.digitalTwin.Enabled && c.delegator != nil {
+			handled, err := c.delegator.CancelLatest(context.Background(), types.ExecutorWeb, c.delegationOrigin(msg))
+			if err != nil {
+				c.logger.Warn("停止数字分身任务失败", "chat_id", msg.ChatID, "error", err)
+			}
+			if handled {
+				c.replyDigitalTwin("已停止当前数字分身任务", msg.ChatID)
+				return
+			}
+		}
 		sessionID := (&types.InputMessage{
 			Channel:   c.Name(),
 			AccountID: c.config.BotID,
@@ -268,22 +278,12 @@ func (c *Channel) tryDelegate(msg *WsMessage) bool {
 		c.replyDigitalTwin("未找到你的 Web 账号绑定，请联系管理员", msg.ChatID)
 		return true
 	}
-	messageID := ""
-	if msg.Frame != nil && msg.Frame.Headers != nil {
-		messageID = msg.Frame.Headers["req_id"]
-	}
 	result, err := c.delegator.Delegate(context.Background(), types.DelegationRequest{
 		UserID:    webUserID,
 		Executor:  types.ExecutorWeb,
 		Content:   strings.TrimSpace(msg.Content),
 		AgentName: c.defaultAgent,
-		Origin: types.DelegationOrigin{
-			Channel:   c.Name(),
-			AccountID: c.config.BotID,
-			ChatID:    msg.ChatID,
-			SenderID:  msg.UserID,
-			MessageID: messageID,
-		},
+		Origin:    c.delegationOrigin(msg),
 	})
 	if err != nil {
 		c.logger.Warn("数字分身委派失败", "sender", msg.UserID, "chat_id", msg.ChatID, "error", err)
@@ -298,6 +298,20 @@ func (c *Channel) tryDelegate(msg *WsMessage) bool {
 		c.logger.Warn("数字分身受理提示发送失败", "chat_id", msg.ChatID, "error", err)
 	}
 	return true
+}
+
+func (c *Channel) delegationOrigin(msg *WsMessage) types.DelegationOrigin {
+	messageID := ""
+	if msg.Frame != nil && msg.Frame.Headers != nil {
+		messageID = msg.Frame.Headers["req_id"]
+	}
+	return types.DelegationOrigin{
+		Channel:   c.Name(),
+		AccountID: c.config.BotID,
+		ChatID:    msg.ChatID,
+		SenderID:  msg.UserID,
+		MessageID: messageID,
+	}
 }
 
 func senderAllowed(allowed []string, senderID string) bool {
