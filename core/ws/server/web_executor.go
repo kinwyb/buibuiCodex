@@ -52,7 +52,16 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 			Origin:   req.Origin,
 		},
 	}
+	task := &delegatedTask{
+		ReqID:     taskID,
+		UserID:    req.UserID,
+		SessionID: executor.SessionID,
+		TargetID:  executor.TargetID,
+		Origin:    req.Origin,
+	}
+	s.trackDelegatedTask(task)
 	if err := s.opts.Bus.PublishInput(ctx, msg); err != nil {
+		s.dropDelegatedTask(taskID)
 		return nil, fmt.Errorf("publish delegated input: %w", err)
 	}
 	return &types.DelegationResult{

@@ -665,6 +665,11 @@ func (c *Channel) SendMessage(ctx context.Context, chatID string, content string
 	return err
 }
 
+// SendText 向企业微信主动发送一段文本，供数字分身最终结果回传使用。
+func (c *Channel) SendText(ctx context.Context, chatID string, content string) error {
+	return c.SendMessage(ctx, chatID, content)
+}
+
 // ReplyTemplateCard 回复模板卡片消息
 func (c *Channel) ReplyTemplateCard(ctx context.Context, reqID string, card *TemplateCard, feedback *CardFeedback) error {
 	if !c.IsRunning() {

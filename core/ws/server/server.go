@@ -75,6 +75,13 @@ type Options struct {
 	// AgentFiles 提供 agent 工作区访问能力，正常传 *core.Manager。
 	// 只有 cfg.AgentFiles 为 true 时才会注册对应端点；为空表示没接。
 	AgentFiles AgentFileSource
+	// DelegationReplies 把数字分身最终结果发回来源渠道，正常传 *channel.Manager。
+	DelegationReplies DelegationReplySink
+}
+
+// DelegationReplySink 把数字分身最终文本发送回来源渠道。
+type DelegationReplySink interface {
+	SendDelegatedText(ctx context.Context, channel string, chatID string, text string) error
 }
 
 // AgentFileSource 提供 agent 工作区访问能力，由 core.Manager 实现。
@@ -110,6 +117,11 @@ type Server struct {
 	uiMu      sync.Mutex
 	uiPending map[string]*uiPending
 	uiTimeout time.Duration
+
+	// 数字分身任务：reqID -> 来源与最后完整回答。
+	delegationMu   sync.Mutex
+	delegatedTasks map[string]*delegatedTask
+	delegationWG   sync.WaitGroup
 
 	// 文件收发：存储按需初始化（见 files.go）
 	fileStore *filestore.Store
@@ -156,13 +168,14 @@ func New(opts Options) *Server {
 	}
 
 	s := &Server{
-		opts:      opts,
-		cfg:       opts.Config,
-		log:       opts.Logger,
-		hub:       conn.NewHub(),
-		auth:      opts.Authenticator,
-		uiPending: make(map[string]*uiPending),
-		uiTimeout: opts.UIRequestTimeout,
+		opts:           opts,
+		cfg:            opts.Config,
+		log:            opts.Logger,
+		hub:            conn.NewHub(),
+		auth:           opts.Authenticator,
+		uiPending:      make(map[string]*uiPending),
+		uiTimeout:      opts.UIRequestTimeout,
+		delegatedTasks: make(map[string]*delegatedTask),
 		clientCfg: conn.Config{
 			PongWait:   pongWait,
 			PingPeriod: pingPeriod,
@@ -257,6 +270,8 @@ func (s *Server) Start(ctx context.Context) error {
 	}()
 
 	go msgBridge.Run(ctx)
+	s.delegationWG.Add(1)
+	go s.runDelegationResults(ctx)
 
 	// 接管本通道的同步请求：agent 的 send_file 按 channel 路由到这里，
 	// 由 ws 登记文件并把下载地址推回浏览器。换个渠道标识就等于关掉这个能力。
@@ -316,6 +331,7 @@ func (s *Server) Stop(ctx context.Context) error {
 	if cancel != nil {
 		cancel()
 	}
+	s.delegationWG.Wait()
 	// 先撤同步请求订阅：服务要停了，send_file 不该再往这里路由
 	s.detachSyncHandler()
 	if msgBridge != nil {
