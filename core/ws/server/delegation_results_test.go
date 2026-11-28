@@ -22,6 +22,14 @@ type fakeDelegationReplies struct {
 	err   error
 }
 
+type fakeDelegationCanceller struct {
+	sessions []string
+}
+
+func (f *fakeDelegationCanceller) Cancel(sessionID string) {
+	f.sessions = append(f.sessions, sessionID)
+}
+
 func (f *fakeDelegationReplies) SendDelegatedText(_ context.Context, channel, chatID, text string) error {
 	f.items <- delegatedReply{channel: channel, chatID: chatID, text: text}
 	return f.err
@@ -123,6 +131,71 @@ func TestDelegationResultTerminalErrorAndEmptyFallback(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("空结果兜底未发送")
+	}
+}
+
+func TestDelegatedUserInputNeedsWebHandling(t *testing.T) {
+	replies := &fakeDelegationReplies{items: make(chan delegatedReply, 2)}
+	s := resultTestServer(t, replies)
+	canceller := &fakeDelegationCanceller{}
+	s.opts.Canceller = canceller
+	s.trackDelegatedTask(&delegatedTask{
+		ReqID:     "req-input",
+		UserID:    "u1",
+		SessionID: "ws_u1_twin_viewer-a",
+		Origin:    types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
+	})
+
+	s.handleDelegationResult(&types.Event{ReqID: "req-input", Type: types.EventUserInput})
+	select {
+	case got := <-replies.items:
+		if got.text != "当前任务需要人工确认，请在 Web 页面处理后重新发起" {
+			t.Fatalf("人工确认提示不正确: %q", got.text)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("未发送人工确认提示")
+	}
+	if len(canceller.sessions) != 1 || canceller.sessions[0] != "ws_u1_twin_viewer-a" {
+		t.Fatalf("应取消目标执行会话: %v", canceller.sessions)
+	}
+	s.handleDelegationResult(&types.Event{ReqID: "req-input", Type: types.EventFinished})
+	select {
+	case got := <-replies.items:
+		t.Fatalf("人工确认兜底后不应重复发送结果: %+v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestCancelLatestSelectsNewestMatchingOrigin(t *testing.T) {
+	s := resultTestServer(t, &fakeDelegationReplies{items: make(chan delegatedReply, 1)})
+	canceller := &fakeDelegationCanceller{}
+	s.opts.Canceller = canceller
+	origin := types.DelegationOrigin{Channel: "wxcom:bot", AccountID: "bot", ChatID: "wx-u1", SenderID: "wx-u1"}
+	s.trackDelegatedTask(&delegatedTask{
+		ReqID: "old", SessionID: "session-old", Origin: origin, CreatedAt: time.Now().Add(-time.Minute),
+	})
+	s.trackDelegatedTask(&delegatedTask{
+		ReqID: "new", SessionID: "session-new", Origin: origin, CreatedAt: time.Now(),
+	})
+	s.trackDelegatedTask(&delegatedTask{
+		ReqID: "other", SessionID: "session-other", CreatedAt: time.Now().Add(time.Hour),
+		Origin: types.DelegationOrigin{Channel: "wxcom:bot", AccountID: "bot", ChatID: "wx-u2", SenderID: "wx-u2"},
+	})
+
+	handled, err := s.CancelLatest(context.Background(), origin)
+	if err != nil || !handled {
+		t.Fatalf("应找到并取消委派任务: handled=%v err=%v", handled, err)
+	}
+	if len(canceller.sessions) != 1 || canceller.sessions[0] != "session-new" {
+		t.Fatalf("应取消同来源最新任务: %v", canceller.sessions)
+	}
+	s.delegationMu.Lock()
+	_, oldStillThere := s.delegatedTasks["old"]
+	_, otherStillThere := s.delegatedTasks["other"]
+	_, newStillThere := s.delegatedTasks["new"]
+	s.delegationMu.Unlock()
+	if !oldStillThere || !otherStillThere || newStillThere {
+		t.Fatalf("取消任务范围不正确: old=%v other=%v new=%v", oldStillThere, otherStillThere, newStillThere)
 	}
 }
 
