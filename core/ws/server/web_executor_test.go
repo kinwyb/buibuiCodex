@@ -31,6 +31,7 @@ func TestWebExecutorDelegatesToActiveExecutor(t *testing.T) {
 		UserID:    "u1",
 		Executor:  types.ExecutorWeb,
 		Content:   "查询今天的订单",
+		Media:     []types.Media{{Type: types.MediaTypeFile, URL: "/tmp/orders.xlsx"}},
 		AgentName: "codex",
 		Origin: types.DelegationOrigin{
 			Channel:   "wxcom:bot",
@@ -55,6 +56,9 @@ func TestWebExecutorDelegatesToActiveExecutor(t *testing.T) {
 	}
 	if msg.AccountID != "u1" || msg.SenderID != "u1" || msg.ChatID != "twin_viewer-a" {
 		t.Fatalf("任务身份字段不正确: %+v", msg)
+	}
+	if len(msg.Media) != 1 || msg.Media[0].URL != "/tmp/orders.xlsx" {
+		t.Fatalf("任务应保留归一化媒体: %+v", msg.Media)
 	}
 	if msg.Delegation == nil || msg.Delegation.TargetID != "viewer-a" ||
 		msg.Delegation.Executor != types.ExecutorWeb || msg.Delegation.Mode != types.DelegationModeRead {

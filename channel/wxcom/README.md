@@ -16,7 +16,7 @@
 
 ## 数字分身分流
 
-企业微信私聊可以把合法文本消息委派给用户当前在线的 Web 执行器：
+企业微信私聊把消息归一化成 `InputMessage` 后，由通用 Channel 入站路由按数字分身配置委派给用户当前在线的 Web 执行器：
 
 ```json
 {
@@ -40,7 +40,8 @@
 ```
 
 - `enabled` 是账号级分身开关，默认关闭。
-- 第一版只接受私聊纯文本；媒体消息继续走普通企业微信流程。
+- 文件或图片与后续文字会先合并为一条带 `Media` 的 `InputMessage`，再整体委派，媒体不会在分流阶段丢失。
+- 群聊、白名单、身份映射、停止命令和委派失败提示由 `channel.BaseChannel` 统一处理，企业微信适配器只负责协议解析和归一化。
 - `allowed_senders` 为空表示不额外限制，仍受企业微信后台权限约束。
 - `user_map` 为空时使用企业微信 `userid` 作为 Web userID；映射为空值会拒绝。
 - 无在线执行器、群聊、白名单外用户和来源渠道未授权都会明确回复，且不会回落造成第二次执行。
@@ -76,12 +77,13 @@
 ├─────────────────────────────────────────────────────────────────────────────┤
 │  handleMessage(frame):                                                        │
 │    ParseInboundMessage(frame) → WsMessage                                     │
-│    ConvertToInbound(msg, c.Name(), BotID) → bus.InboundMessage               │
-│    PublishInbound(ctx, inbound) → bus.inbound channel                         │
+│    ConvertToInbound(msg, c.Name(), BotID) → 归一化 InputMessage              │
+│    PublishInbound(ctx, inbound)                                               │
+│      → BaseChannel 按数字分身配置委派，或进入 bus.inbound                     │
 │                                                                               │
 │  handleEvent(frame):                                                          │
 │    ParseEvent(frame) → WsEvent                                                │
-│    PublishInbound(ctx, inbound) [含 req_id 在 metadata]                       │
+│    PublishInboundEvent(ctx, inbound) [含 req_id 在 metadata]                  │
 └─────────────────────────────────────────────────────────────────────────────┘
                                     ↓ bus.InboundMessage
 ┌─────────────────────────────────────────────────────────────────────────────┐

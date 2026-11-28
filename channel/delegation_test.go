@@ -2,20 +2,57 @@ package channel
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/types"
 )
 
-type fakeDelegator struct{}
-
-func (fakeDelegator) Delegate(context.Context, types.DelegationRequest) (*types.DelegationResult, error) {
-	return &types.DelegationResult{}, nil
+type fakeDelegator struct {
+	calls         int
+	req           types.DelegationRequest
+	result        *types.DelegationResult
+	err           error
+	cancelHandled bool
+	cancelOrigin  types.DelegationOrigin
 }
-func (fakeDelegator) CancelLatest(context.Context, types.ExecutorType, types.DelegationOrigin) (bool, error) {
-	return false, nil
+
+func (f *fakeDelegator) Delegate(_ context.Context, req types.DelegationRequest) (*types.DelegationResult, error) {
+	f.calls++
+	f.req = req
+	if f.result == nil && f.err == nil {
+		f.result = &types.DelegationResult{AckText: "已转给在线数字分身"}
+	}
+	return f.result, f.err
+}
+
+func (f *fakeDelegator) CancelLatest(_ context.Context, _ types.ExecutorType, origin types.DelegationOrigin) (bool, error) {
+	f.cancelOrigin = origin
+	return f.cancelHandled, nil
+}
+
+type recordingCanceller struct {
+	sessions []string
+}
+
+func (c *recordingCanceller) Cancel(sessionID string) {
+	c.sessions = append(c.sessions, sessionID)
+}
+
+type textSenderChannel struct {
+	*BaseChannel
+	gotChatID string
+	gotText   string
+}
+
+func (c *textSenderChannel) SendText(_ context.Context, chatID, content string) error {
+	c.gotChatID = chatID
+	c.gotText = content
+	return nil
 }
 
 type delegatorProbeFactory struct {
@@ -34,7 +71,7 @@ func TestManagerInjectsDelegatorIntoChannelFactories(t *testing.T) {
 	factory := &delegatorProbeFactory{}
 	RegisterFactory(factory)
 	manager := NewManager(msgBus)
-	delegator := fakeDelegator{}
+	delegator := &fakeDelegator{}
 	manager.SetDelegator(delegator)
 
 	if err := manager.InitializeFromConfig(context.Background(), &config.ChannelsConfig{}); err != nil {
@@ -43,27 +80,6 @@ func TestManagerInjectsDelegatorIntoChannelFactories(t *testing.T) {
 	if factory.got != delegator {
 		t.Fatal("工厂应收到 Manager 注入的 Delegator")
 	}
-}
-
-type textSenderChannel struct {
-	*BaseChannel
-	gotChatID string
-	gotText   string
-}
-
-type switchChannel struct {
-	*BaseChannel
-	enabled bool
-}
-
-func (c *switchChannel) SetDigitalTwinEnabled(enabled bool) {
-	c.enabled = enabled
-}
-
-func (c *textSenderChannel) SendText(_ context.Context, chatID, content string) error {
-	c.gotChatID = chatID
-	c.gotText = content
-	return nil
 }
 
 func TestManagerRoutesDelegatedTextToSourceChannel(t *testing.T) {
@@ -88,17 +104,245 @@ func TestManagerSwitchesDigitalTwinAtRuntime(t *testing.T) {
 	msgBus := bus.NewMessageBus(4)
 	defer msgBus.Close()
 	manager := NewManager(msgBus)
-	target := &switchChannel{
+	target := &textSenderChannel{
 		BaseChannel: NewChannelBase("wxcom:work", "bot", BaseChannelConfig{Enabled: true}, msgBus, ""),
-		enabled:     true,
 	}
+	target.ConfigureDigitalTwin(&fakeDelegator{}, nil, target, DigitalTwinPolicy{Enabled: true})
 	if err := manager.Register(target); err != nil {
 		t.Fatalf("注册通道失败: %v", err)
 	}
 	if err := manager.SetDigitalTwinEnabled("wxcom:work", false); err != nil {
 		t.Fatalf("关闭分身失败: %v", err)
 	}
-	if target.enabled {
-		t.Fatal("运行时开关应更新到目标通道")
+	if target.twinEnabled.Load() {
+		t.Fatal("运行时开关应关闭数字分身")
+	}
+}
+
+func TestBaseChannelDelegatesNormalizedMessageWithMedia(t *testing.T) {
+	msgBus := bus.NewMessageBus(4)
+	defer msgBus.Close()
+	delegator := &fakeDelegator{}
+	source := &textSenderChannel{
+		BaseChannel: NewChannelBase("wxcom:work", "bot-1", BaseChannelConfig{Enabled: true}, msgBus, "codex"),
+	}
+	source.ConfigureDigitalTwin(delegator, nil, source, DigitalTwinPolicy{
+		Enabled:         true,
+		PrivateChatOnly: true,
+		AllowedSenders:  []string{"wx-u1"},
+		UserMap:         map[string]string{"wx-u1": "Emp001"},
+	})
+	media := types.Media{Type: types.MediaTypeFile, URL: "/tmp/报价.xlsx"}
+
+	err := source.PublishInbound(context.Background(), &types.InputMessage{
+		ID:       "msg-1",
+		SenderID: "wx-u1",
+		ChatID:   "wx-u1",
+		ChatType: types.ChatTypeDirect,
+		Content:  "分析这个报价",
+		Media:    []types.Media{media},
+	})
+	if err != nil {
+		t.Fatalf("发布入站消息失败: %v", err)
+	}
+	if delegator.calls != 1 {
+		t.Fatalf("应委派一次，实际 %d", delegator.calls)
+	}
+	if delegator.req.UserID != "Emp001" || delegator.req.Content != "分析这个报价" {
+		t.Fatalf("委派内容不正确: %+v", delegator.req)
+	}
+	if len(delegator.req.Media) != 1 || delegator.req.Media[0].URL != media.URL {
+		t.Fatalf("归一化媒体应随任务委派: %+v", delegator.req.Media)
+	}
+	if delegator.req.Origin.Channel != "wxcom:work" || delegator.req.Origin.AccountID != "bot-1" ||
+		delegator.req.Origin.ChatID != "wx-u1" || delegator.req.Origin.SenderID != "wx-u1" ||
+		delegator.req.Origin.MessageID != "msg-1" {
+		t.Fatalf("委派来源不正确: %+v", delegator.req.Origin)
+	}
+	if source.gotChatID != "wx-u1" || source.gotText != "已转给在线数字分身" {
+		t.Fatalf("受理提示不正确: chatID=%q text=%q", source.gotChatID, source.gotText)
+	}
+}
+
+func TestBaseChannelRejectsGroupDigitalTwinMessage(t *testing.T) {
+	msgBus := bus.NewMessageBus(4)
+	defer msgBus.Close()
+	delegator := &fakeDelegator{}
+	source := &textSenderChannel{
+		BaseChannel: NewChannelBase("wxcom:work", "bot-1", BaseChannelConfig{Enabled: true}, msgBus, ""),
+	}
+	source.ConfigureDigitalTwin(delegator, nil, source, DigitalTwinPolicy{Enabled: true, PrivateChatOnly: true})
+
+	err := source.PublishInbound(context.Background(), &types.InputMessage{
+		SenderID: "wx-u1",
+		ChatID:   "group-1",
+		ChatType: types.ChatTypeGroup,
+		Content:  "查询订单",
+	})
+	if err != nil {
+		t.Fatalf("发布入站消息失败: %v", err)
+	}
+	if delegator.calls != 0 {
+		t.Fatalf("群聊不应委派，实际 %d", delegator.calls)
+	}
+	if source.gotText != "数字分身当前仅支持私聊" {
+		t.Fatalf("群聊提示不正确: %q", source.gotText)
+	}
+}
+
+func TestBaseChannelRejectsIneligibleDigitalTwinSender(t *testing.T) {
+	tests := []struct {
+		name   string
+		policy DigitalTwinPolicy
+		want   string
+	}{
+		{
+			name: "发送者不在白名单",
+			policy: DigitalTwinPolicy{
+				Enabled:         true,
+				PrivateChatOnly: true,
+				AllowedSenders:  []string{"allowed"},
+			},
+			want: "你当前没有数字分身使用权限",
+		},
+		{
+			name: "身份映射为空",
+			policy: DigitalTwinPolicy{
+				Enabled:         true,
+				PrivateChatOnly: true,
+				UserMap:         map[string]string{"wx-u1": "  "},
+			},
+			want: "未找到你的 Web 账号绑定，请联系管理员",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msgBus := bus.NewMessageBus(4)
+			defer msgBus.Close()
+			delegator := &fakeDelegator{}
+			source := &textSenderChannel{
+				BaseChannel: NewChannelBase("wxcom:work", "bot-1", BaseChannelConfig{Enabled: true}, msgBus, ""),
+			}
+			source.ConfigureDigitalTwin(delegator, nil, source, tt.policy)
+
+			if err := source.PublishInbound(context.Background(), &types.InputMessage{
+				SenderID: "wx-u1",
+				ChatID:   "wx-u1",
+				ChatType: types.ChatTypeDirect,
+				Content:  "查询订单",
+			}); err != nil {
+				t.Fatalf("发布入站消息失败: %v", err)
+			}
+			if delegator.calls != 0 {
+				t.Fatalf("不合法发送者不应委派，实际 %d", delegator.calls)
+			}
+			if source.gotText != tt.want {
+				t.Fatalf("拒绝提示不正确: got %q want %q", source.gotText, tt.want)
+			}
+		})
+	}
+}
+
+func TestBaseChannelKeepsChannelEventInNormalFlow(t *testing.T) {
+	msgBus := bus.NewMessageBus(4)
+	defer msgBus.Close()
+	delegator := &fakeDelegator{}
+	source := &textSenderChannel{
+		BaseChannel: NewChannelBase("wxcom:work", "bot-1", BaseChannelConfig{Enabled: true}, msgBus, ""),
+	}
+	source.ConfigureDigitalTwin(delegator, nil, source, DigitalTwinPolicy{Enabled: true})
+	sub, err := msgBus.SubscribeInput()
+	if err != nil {
+		t.Fatalf("订阅入站消息失败: %v", err)
+	}
+	defer sub.Close()
+
+	if err := source.PublishInboundEvent(context.Background(), &types.InputMessage{
+		SenderID: "wx-u1",
+		ChatID:   "wx-u1",
+		ChatType: types.ChatTypeDirect,
+		Content:  "用户反馈事件",
+	}); err != nil {
+		t.Fatalf("发布渠道事件失败: %v", err)
+	}
+	if delegator.calls != 0 {
+		t.Fatalf("渠道事件不应委派，实际 %d", delegator.calls)
+	}
+	select {
+	case got := <-sub.Channel:
+		if got.Content != "用户反馈事件" {
+			t.Fatalf("普通流程收到的事件不正确: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("渠道事件应继续进入普通流程")
+	}
+}
+
+func TestBaseChannelStopPrefersActiveDigitalTwinTask(t *testing.T) {
+	msgBus := bus.NewMessageBus(4)
+	defer msgBus.Close()
+	delegator := &fakeDelegator{cancelHandled: true}
+	canceller := &recordingCanceller{}
+	source := &textSenderChannel{
+		BaseChannel: NewChannelBase("wxcom:work", "bot-1", BaseChannelConfig{Enabled: true}, msgBus, ""),
+	}
+	source.ConfigureDigitalTwin(delegator, canceller, source, DigitalTwinPolicy{Enabled: true})
+
+	if err := source.PublishInbound(context.Background(), &types.InputMessage{
+		ID:       "stop-1",
+		SenderID: "wx-u1",
+		ChatID:   "wx-u1",
+		ChatType: types.ChatTypeDirect,
+		Content:  "停止",
+	}); err != nil {
+		t.Fatalf("发布停止消息失败: %v", err)
+	}
+	if delegator.cancelOrigin.Channel != "wxcom:work" || delegator.cancelOrigin.ChatID != "wx-u1" {
+		t.Fatalf("委派停止来源不正确: %+v", delegator.cancelOrigin)
+	}
+	if len(canceller.sessions) != 0 {
+		t.Fatalf("有委派任务时不应取消普通会话: %v", canceller.sessions)
+	}
+	if source.gotText != "已停止当前数字分身任务" {
+		t.Fatalf("停止提示不正确: %q", source.gotText)
+	}
+}
+
+func TestBaseChannelStopFallsBackToNormalSession(t *testing.T) {
+	msgBus := bus.NewMessageBus(4)
+	defer msgBus.Close()
+	delegator := &fakeDelegator{cancelHandled: false}
+	canceller := &recordingCanceller{}
+	source := &textSenderChannel{
+		BaseChannel: NewChannelBase("wxcom:work", "bot-1", BaseChannelConfig{Enabled: true}, msgBus, ""),
+	}
+	source.ConfigureDigitalTwin(delegator, canceller, source, DigitalTwinPolicy{Enabled: true})
+	msg := &types.InputMessage{
+		SenderID: "wx-u1",
+		ChatID:   "wx-u1",
+		ChatType: types.ChatTypeDirect,
+		Content:  "stop",
+	}
+
+	if err := source.PublishInbound(context.Background(), msg); err != nil {
+		t.Fatalf("发布停止消息失败: %v", err)
+	}
+	if len(canceller.sessions) != 1 || canceller.sessions[0] != msg.SessionID() {
+		t.Fatalf("应取消普通会话: %v", canceller.sessions)
+	}
+}
+
+func TestDigitalTwinErrorText(t *testing.T) {
+	cases := []error{
+		delegation.ErrDelegationDisabled,
+		delegation.ErrChannelDenied,
+		delegation.ErrIdentityInvalid,
+		delegation.ErrTargetUnavailable,
+		errors.New("boom"),
+	}
+	for _, err := range cases {
+		if got := digitalTwinErrorText(err); got == "" {
+			t.Fatalf("%v 应生成用户提示", err)
+		}
 	}
 }

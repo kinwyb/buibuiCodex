@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/channel"
+	"github.com/kinwyb/buibuiCodex/core/types"
 )
 
 func TestWxComConfigDefaults(t *testing.T) {
@@ -242,10 +243,11 @@ func TestMessageHandlerConvertToInbound(t *testing.T) {
 				"req_id": "test_req_id",
 			},
 		},
-		MsgType: MsgTypeText,
-		ChatID:  "test_chat",
-		UserID:  "test_user",
-		Content: "Hello",
+		MsgType:  MsgTypeText,
+		ChatType: "single",
+		ChatID:   "test_chat",
+		UserID:   "test_user",
+		Content:  "Hello",
 	}
 
 	inbound := handler.ConvertToInbound(wsMsg, channel.WxComChannel, "test_bot")
@@ -264,6 +266,10 @@ func TestMessageHandlerConvertToInbound(t *testing.T) {
 
 	if inbound.ChatID != "test_chat" {
 		t.Errorf("Expected ChatID 'test_chat', got '%s'", inbound.ChatID)
+	}
+
+	if inbound.ChatType != types.ChatTypeDirect {
+		t.Errorf("Expected ChatType %s, got %s", types.ChatTypeDirect, inbound.ChatType)
 	}
 
 	if inbound.Content != "Hello" {

@@ -632,14 +632,6 @@ func (m *WsManager) processReplyQueueForReqID(reqID string) {
 
 // sendAndWaitAck 发送帧并等待回执
 func (m *WsManager) sendAndWaitAck(frame *WsFrame, reqID string) (*WsFrame, error) {
-	if err := m.send(frame); err != nil {
-		return nil, err
-	}
-
-	if wsFrameDebug {
-		m.logger.Debug("Reply message sent", "req_id", reqID)
-	}
-
 	// 创建 ack channel
 	ackResultCh := make(chan *WsFrame, 1)
 	ackErrCh := make(chan error, 1)
@@ -656,6 +648,19 @@ func (m *WsManager) sendAndWaitAck(frame *WsFrame, reqID string) (*WsFrame, erro
 	m.pendingAcksMu.Lock()
 	m.pendingAcks[reqID] = ack
 	m.pendingAcksMu.Unlock()
+
+	// 先登记回执再发送，企微回执可能在 WriteMessage 返回前就到达。
+	if err := m.send(frame); err != nil {
+		ack.timeout.Stop()
+		m.pendingAcksMu.Lock()
+		delete(m.pendingAcks, reqID)
+		m.pendingAcksMu.Unlock()
+		return nil, err
+	}
+
+	if wsFrameDebug {
+		m.logger.Debug("Reply message sent", "req_id", reqID)
+	}
 
 	select {
 	case result := <-ackResultCh:

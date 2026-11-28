@@ -113,6 +113,16 @@ const (
 	MediaTypeFile  MediaType = "document"
 )
 
+// ChatType 归一化后的会话类型。
+type ChatType string
+
+const (
+	// ChatTypeDirect 单聊。
+	ChatTypeDirect ChatType = "direct"
+	// ChatTypeGroup 群聊。
+	ChatTypeGroup ChatType = "group"
+)
+
 // Media 媒体文件
 type Media struct {
 	Type     MediaType      `json:"type"`               // image, video, audio, document
@@ -166,6 +176,7 @@ type InputMessage struct {
 	AccountID  string             `json:"account_id"`           // 账号ID（用于多账号场景）
 	SenderID   string             `json:"sender_id"`            // 发送者ID
 	ChatID     string             `json:"chat_id"`              // 聊天ID
+	ChatType   ChatType           `json:"chat_type,omitempty"`  // 归一化会话类型
 	Content    string             `json:"content"`              // 消息内容
 	Media      []Media            `json:"media"`                // 媒体文件
 	Metadata   map[string]any     `json:"metadata"`             // 元数据

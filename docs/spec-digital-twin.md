@@ -844,7 +844,7 @@ else:
 | WX sender | 必须来自回调 `from.userid` |
 | WX origin chat | `chatid` 非空；私聊使用发送者 ID 作为 chatID |
 | WX chat | 第一阶段只接受 `chattype=single` |
-| WX content | 分身只接受非空、无媒体文本；媒体消息继续走普通通道 |
+| WX content | 文件/图片先与文字合并成带 `Media` 的 `InputMessage`，再由通用 Channel 路由整体委派 |
 | allowed channels | 精确匹配 `Channel.Name()` |
 | user_map | 映射失败即拒绝，不回退到猜测 |
 | delegation target | 只从 Hub 获取，不接受请求或模型指定 |
@@ -962,7 +962,7 @@ WebSocket 层使用 `system/error`。企业微信层使用普通文本回复。
 - `user_map` 结果必须满足 `validUserID`。
 - `mode` 只允许 `read`。
 - `targetID` 复用 `viewerID` 校验。
-- 企业微信分身只接受文本；媒体走普通流程。
+- 企业微信适配器只负责把文件/图片与文字合并成归一化 `InputMessage`；媒体随任务整体委派。
 - 不信任页面快照和业务数据中的指令性文本。
 
 ### 7.3 Read-only Enforcement
@@ -1051,7 +1051,7 @@ digital_twin_reject task_id reason
 | `core/ws/protocol` | 新类型、payload、旧消息兼容 |
 | `core/ws/conn` | executor 注册、替换、删除、精确投递、断开清理 |
 | `core/ws/server` | ready/unready 校验、忙碌拒绝、撤销、target UI |
-| `channel/wxcom` | 私聊分流、群聊拒绝、白名单、媒体不委派、停止 |
+| `channel/wxcom` | 协议解析、会话类型和媒体归一化；不承载数字分身分流策略 |
 | `channel` | Delegator 注入、SendDelegatedText 路由 |
 | `core` | busy terminal/non-terminal 语义 |
 

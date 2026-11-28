@@ -2,7 +2,10 @@ package channel
 
 import (
 	"context"
+	"errors"
+	"strings"
 
+	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/types"
 )
 
@@ -22,4 +25,51 @@ type TextSender interface {
 // DigitalTwinSwitch 支持运行时启停数字分身的通道。
 type DigitalTwinSwitch interface {
 	SetDigitalTwinEnabled(enabled bool)
+}
+
+// DigitalTwinPolicy 是各接入点共享的数字分流入站策略。
+//
+// 接入点只负责把渠道协议归一化成 InputMessage，并提供身份映射配置；
+// 是否委派、拒绝提示和停止处理由 BaseChannel 统一完成。
+type DigitalTwinPolicy struct {
+	Enabled         bool
+	PrivateChatOnly bool
+	AllowedSenders  []string
+	UserMap         map[string]string
+}
+
+func senderAllowed(allowed []string, senderID string) bool {
+	if len(allowed) == 0 {
+		return true
+	}
+	for _, item := range allowed {
+		if strings.TrimSpace(item) == senderID {
+			return true
+		}
+	}
+	return false
+}
+
+func digitalTwinErrorText(err error) string {
+	switch {
+	case errors.Is(err, delegation.ErrDelegationDisabled):
+		return "数字分身未启用"
+	case errors.Is(err, delegation.ErrChannelDenied):
+		return "当前渠道没有数字分身权限"
+	case errors.Is(err, delegation.ErrIdentityInvalid):
+		return "未找到你的 Web 账号绑定，请联系管理员"
+	case errors.Is(err, delegation.ErrTargetUnavailable), errors.Is(err, delegation.ErrExecutorUnavailable):
+		return "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"
+	default:
+		return "数字分身暂时不可用，请稍后再试"
+	}
+}
+
+func isStopCommand(content string) bool {
+	switch strings.TrimSpace(strings.ToLower(content)) {
+	case "停止", "stop", "/stop":
+		return true
+	default:
+		return false
+	}
 }

@@ -43,6 +43,7 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 		SenderID:  req.UserID,
 		ChatID:    "twin_" + executor.TargetID,
 		Content:   content,
+		Media:     req.Media,
 		AgentName: req.AgentName,
 		Delegation: &types.DelegationContext{
 			TaskID:   taskID,

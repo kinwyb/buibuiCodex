@@ -14,12 +14,10 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/kinwyb/buibuiCodex/channel"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/types"
 )
 
@@ -42,16 +40,6 @@ type Channel struct {
 	// 运行状态
 	running   bool
 	runningMu sync.Mutex
-	// session 取消器
-	canceler channel.Canceller
-	// 数字分身委派入口
-	delegator channel.Delegator
-	// 企业微信分身分流配置
-	digitalTwin *config.WxComDigitalTwinConfig
-	// 运行时分身开关
-	digitalTwinEnabled atomic.Bool
-	// 默认 agent
-	defaultAgent string
 	// streamid count
 	streamIDMapLock sync.RWMutex
 	streamIDMap     map[string]int
@@ -108,25 +96,23 @@ func NewWxComChannelWithAccount(
 	handler := NewMessageHandler(logger)
 
 	c := &Channel{
-		BaseChannel:  base,
-		wsManager:    wsManager,
-		handler:      handler,
-		config:       cfg,
-		logger:       logger,
-		canceler:     canceler,
-		delegator:    delegator,
-		digitalTwin:  digitalTwin,
-		defaultAgent: defaultAgent,
-		streamIDMap:  make(map[string]int),
+		BaseChannel: base,
+		wsManager:   wsManager,
+		handler:     handler,
+		config:      cfg,
+		logger:      logger,
+		streamIDMap: make(map[string]int),
 	}
-	c.digitalTwinEnabled.Store(digitalTwin != nil && digitalTwin.Enabled)
+	policy := channel.DigitalTwinPolicy{}
+	if digitalTwin != nil {
+		policy.Enabled = digitalTwin.Enabled
+		policy.PrivateChatOnly = digitalTwin.PrivateChatOnlyEnabled()
+		policy.AllowedSenders = digitalTwin.AllowedSenders
+		policy.UserMap = digitalTwin.UserMap
+	}
+	base.ConfigureDigitalTwin(delegator, canceler, c, policy)
 	c.streamBuf = channel.NewStreamBufferWithDone(bus.StreamingModeAccumulate, c.sendStream, c.cleanupStreamID)
 	return c, nil
-}
-
-// SetDigitalTwinEnabled 运行时启停企业微信数字分身分流。
-func (c *Channel) SetDigitalTwinEnabled(enabled bool) {
-	c.digitalTwinEnabled.Store(enabled)
 }
 
 // Start 启动Channel
@@ -210,35 +196,6 @@ func (c *Channel) handleMessage(frame *WsFrame) {
 		msg.Content = strings.TrimSpace(re.ReplaceAllString(msg.Content, ""))
 	}
 
-	// 检测停止命令
-	if isStopCommand(msg.Content) {
-		if c.digitalTwinEnabled.Load() && c.delegator != nil {
-			handled, err := c.delegator.CancelLatest(context.Background(), types.ExecutorWeb, c.delegationOrigin(msg))
-			if err != nil {
-				c.logger.Warn("停止数字分身任务失败", "chat_id", msg.ChatID, "error", err)
-			}
-			if handled {
-				c.replyDigitalTwin("已停止当前数字分身任务", msg.ChatID)
-				return
-			}
-		}
-		sessionID := (&types.InputMessage{
-			Channel:   c.Name(),
-			AccountID: c.config.BotID,
-			SenderID:  msg.UserID,
-			ChatID:    msg.ChatID,
-		}).SessionID()
-		if c.canceler != nil {
-			c.canceler.Cancel(sessionID)
-		}
-		c.SendMessage(context.Background(), msg.ChatID, "已停止当前处理")
-		return
-	}
-
-	if c.tryDelegate(msg) {
-		return
-	}
-
 	// 转换为bus消息，使用 channel 自己的名称（支持多账号场景）
 	inbound := c.handler.ConvertToInbound(msg, c.Name(), c.config.BotID)
 	if inbound == nil { //忽略空消息
@@ -254,112 +211,6 @@ func (c *Channel) handleMessage(frame *WsFrame) {
 	if err = c.PublishInbound(context.Background(), inbound); err != nil {
 		c.logger.Error("Failed to publish inbound message", "error", err)
 	}
-}
-
-// tryDelegate 在企业微信分身开启时尝试把消息转为 Web 执行器任务。
-// 返回 false 表示继续走普通企业微信聊天流程。
-func (c *Channel) tryDelegate(msg *WsMessage) bool {
-	if !c.digitalTwinEnabled.Load() || c.digitalTwin == nil {
-		return false
-	}
-	if c.delegator == nil {
-		c.replyDigitalTwin("数字分身服务当前不可用", msg.ChatID)
-		return true
-	}
-	if msg.ChatType != "single" {
-		c.replyDigitalTwin("数字分身当前仅支持企业微信私聊", msg.ChatID)
-		return true
-	}
-	// 媒体消息继续走现有企业微信媒体流程。
-	if msg.MsgType != MsgTypeText || strings.TrimSpace(msg.Content) == "" {
-		return false
-	}
-	if !senderAllowed(c.digitalTwin.AllowedSenders, msg.UserID) {
-		c.replyDigitalTwin("你当前没有数字分身使用权限", msg.ChatID)
-		return true
-	}
-
-	webUserID := strings.TrimSpace(msg.UserID)
-	if mapped, ok := c.digitalTwin.UserMap[msg.UserID]; ok {
-		webUserID = strings.TrimSpace(mapped)
-	}
-	if webUserID == "" {
-		c.replyDigitalTwin("未找到你的 Web 账号绑定，请联系管理员", msg.ChatID)
-		return true
-	}
-	result, err := c.delegator.Delegate(context.Background(), types.DelegationRequest{
-		UserID:    webUserID,
-		Executor:  types.ExecutorWeb,
-		Content:   strings.TrimSpace(msg.Content),
-		AgentName: c.defaultAgent,
-		Origin:    c.delegationOrigin(msg),
-	})
-	if err != nil {
-		c.logger.Warn("数字分身委派失败", "sender", msg.UserID, "chat_id", msg.ChatID, "error", err)
-		c.replyDigitalTwin(digitalTwinErrorText(err), msg.ChatID)
-		return true
-	}
-	ack := result.AckText
-	if ack == "" {
-		ack = "已转给在线数字分身，正在执行"
-	}
-	if err := c.SendMessage(context.Background(), msg.ChatID, ack); err != nil {
-		c.logger.Warn("数字分身受理提示发送失败", "chat_id", msg.ChatID, "error", err)
-	}
-	return true
-}
-
-func (c *Channel) delegationOrigin(msg *WsMessage) types.DelegationOrigin {
-	messageID := ""
-	if msg.Frame != nil && msg.Frame.Headers != nil {
-		messageID = msg.Frame.Headers["req_id"]
-	}
-	return types.DelegationOrigin{
-		Channel:   c.Name(),
-		AccountID: c.config.BotID,
-		ChatID:    msg.ChatID,
-		SenderID:  msg.UserID,
-		MessageID: messageID,
-	}
-}
-
-func senderAllowed(allowed []string, senderID string) bool {
-	if len(allowed) == 0 {
-		return true
-	}
-	for _, item := range allowed {
-		if strings.TrimSpace(item) == senderID {
-			return true
-		}
-	}
-	return false
-}
-
-func (c *Channel) replyDigitalTwin(content, chatID string) {
-	if err := c.SendMessage(context.Background(), chatID, content); err != nil {
-		c.logger.Warn("数字分身提示发送失败", "chat_id", chatID, "error", err)
-	}
-}
-
-func digitalTwinErrorText(err error) string {
-	switch {
-	case errors.Is(err, delegation.ErrDelegationDisabled):
-		return "数字分身未启用"
-	case errors.Is(err, delegation.ErrChannelDenied):
-		return "当前企业微信账号没有数字分身权限"
-	case errors.Is(err, delegation.ErrIdentityInvalid):
-		return "未找到你的 Web 账号绑定，请联系管理员"
-	case errors.Is(err, delegation.ErrTargetUnavailable), errors.Is(err, delegation.ErrExecutorUnavailable):
-		return "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"
-	default:
-		return "数字分身暂时不可用，请稍后再试"
-	}
-}
-
-// isStopCommand 判断是否为停止命令
-func isStopCommand(content string) bool {
-	c := strings.TrimSpace(strings.ToLower(content))
-	return c == "停止" || c == "stop" || c == "/stop"
 }
 
 // handleEvent 处理企业微信收到的事件
@@ -411,7 +262,7 @@ func (c *Channel) handleEvent(frame *WsFrame) {
 				"req_id":     frame.Headers["req_id"],
 			},
 		}
-		c.PublishInbound(context.Background(), inbound)
+		c.PublishInboundEvent(context.Background(), inbound)
 	}
 
 	// 处理反馈事件
@@ -429,7 +280,7 @@ func (c *Channel) handleEvent(frame *WsFrame) {
 				"req_id":     frame.Headers["req_id"],
 			},
 		}
-		c.PublishInbound(context.Background(), inbound)
+		c.PublishInboundEvent(context.Background(), inbound)
 	}
 }
 

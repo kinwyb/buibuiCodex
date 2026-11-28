@@ -48,6 +48,7 @@ type DelegationRequest struct {
 	UserID    string           `json:"userID"`
 	Executor  ExecutorType     `json:"executor,omitempty"`
 	Content   string           `json:"content"`
+	Media     []Media          `json:"media,omitempty"`
 	AgentName string           `json:"agentName,omitempty"`
 	Origin    DelegationOrigin `json:"origin"`
 }
