@@ -91,6 +91,9 @@ func TestUIObserveUsesTrustedDelegationTarget(t *testing.T) {
 	if transport.targetID != "tab-a" {
 		t.Fatalf("应使用受信任委派 targetID，实际 %q", transport.targetID)
 	}
+	if transport.req == nil || transport.req.Mode != string(types.DelegationModeRead) {
+		t.Fatalf("应把只读模式传给页面桥，实际 %+v", transport.req)
+	}
 }
 
 func TestUIActPassesCommandParamsAndRev(t *testing.T) {
