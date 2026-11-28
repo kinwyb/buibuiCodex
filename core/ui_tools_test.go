@@ -16,6 +16,7 @@ import (
 // fakeUITransport 记录收到的请求并返回预置回执
 type fakeUITransport struct {
 	sessionID string
+	targetID  string
 	req       *protocol.UIRequestData
 	resp      *protocol.UIResponseData
 	err       error
@@ -25,6 +26,13 @@ func (f *fakeUITransport) RequestChannel() string { return "" }
 
 func (f *fakeUITransport) Request(_ context.Context, sessionID string, req *protocol.UIRequestData) (*protocol.UIResponseData, error) {
 	f.sessionID = sessionID
+	f.req = req
+	return f.resp, f.err
+}
+
+func (f *fakeUITransport) RequestTarget(_ context.Context, sessionID, targetID string, req *protocol.UIRequestData) (*protocol.UIResponseData, error) {
+	f.sessionID = sessionID
+	f.targetID = targetID
 	f.req = req
 	return f.resp, f.err
 }
@@ -65,6 +73,23 @@ func TestUIObserveReturnsSnapshot(t *testing.T) {
 	}
 	if !strings.Contains(msg.Content, encoded) {
 		t.Fatalf("快照应原样交给模型，实际 %s", msg.Content)
+	}
+}
+
+func TestUIObserveUsesTrustedDelegationTarget(t *testing.T) {
+	transport := &fakeUITransport{resp: &protocol.UIResponseData{OK: true}}
+	tool := &UIObserveTool{bridge: testUIBridge(transport)}
+	state := testState("ws_u1_twin_tab-a")
+	state.Input = &types.InputMessage{
+		Channel:    "ws",
+		Delegation: &types.DelegationContext{TargetID: "tab-a", Mode: types.DelegationModeRead},
+	}
+
+	if _, err := tool.Execute(context.Background(), state, nil); err != nil {
+		t.Fatalf("委派快照失败: %v", err)
+	}
+	if transport.targetID != "tab-a" {
+		t.Fatalf("应使用受信任委派 targetID，实际 %q", transport.targetID)
 	}
 }
 

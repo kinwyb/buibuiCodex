@@ -28,6 +28,29 @@ type WxComAccountConfig struct {
 	RequestTimeout    int      `json:"request_timeout,omitempty"`    // 可选，请求超时(ms)
 	AllowedIDs        []string `json:"allowed_ids"`
 	DefaultAgent      string   `json:"default_agent"` // 可选，默认处理的 agent 名称
+	// DigitalTwin 企业微信分身分流配置。默认关闭。
+	DigitalTwin *WxComDigitalTwinConfig `json:"digital_twin,omitempty"`
+}
+
+// WxComDigitalTwinConfig 企业微信账号的数字分身分流配置。
+type WxComDigitalTwinConfig struct {
+	Enabled         bool              `json:"enabled"`
+	PrivateChatOnly *bool             `json:"private_chat_only,omitempty"`
+	AllowedSenders  []string          `json:"allowed_senders,omitempty"`
+	UserMap         map[string]string `json:"user_map,omitempty"`
+}
+
+// PrivateChatOnlyEnabled 是否只允许企业微信私聊触发分身，默认 true。
+func (c *WxComDigitalTwinConfig) PrivateChatOnlyEnabled() bool {
+	if c == nil {
+		return true
+	}
+	return boolOr(c.PrivateChatOnly, true)
+}
+
+// DigitalTwinEnabled 当前企业微信账号是否启用数字分身分流。
+func (c *WxComAccountConfig) DigitalTwinEnabled() bool {
+	return c != nil && c.DigitalTwin != nil && c.DigitalTwin.Enabled
 }
 
 // AccountConfig 通道账号配置（支持多账号）

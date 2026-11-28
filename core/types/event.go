@@ -47,7 +47,10 @@ type Event struct {
 	Message    *Message       `json:"message,omitempty"`
 	Usage      *TokenUsage    `json:"usage,omitempty"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
-	Timestamp  time.Time      `json:"timestamp"`
+	// Terminal 表示该事件已经结束当前任务，不再等待后续结果。
+	// 仅用于内部流程，不对外传输，也不写入历史事件。
+	Terminal  bool      `json:"-"`
+	Timestamp time.Time `json:"timestamp"`
 }
 
 // NewEvent creates a new event with current timestamp

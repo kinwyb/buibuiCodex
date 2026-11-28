@@ -68,12 +68,57 @@ func TestIsDelta(t *testing.T) {
 }
 
 func TestKindIsValid(t *testing.T) {
-	for _, k := range []Kind{KindAgent, KindSystem, KindClient, KindCron, KindNotice} {
+	for _, k := range []Kind{KindAgent, KindSystem, KindClient, KindCron, KindNotice, KindUI} {
 		if !k.IsValid() {
 			t.Fatalf("%s 应为合法 kind", k)
 		}
 	}
 	if Kind("unknown").IsValid() {
 		t.Fatal("未知 kind 不应通过校验")
+	}
+}
+
+func TestExecutorProtocolPayloads(t *testing.T) {
+	ready := &ExecutorReadyData{
+		TargetID:      "tab-7",
+		Mode:          "read",
+		UIReady:       true,
+		BridgeVersion: 1,
+		Capabilities:  []string{"ui.observe", "ui.act"},
+	}
+	env := NewEnvelope(KindClient, TypeExecutorReady).WithData(ready)
+	raw := EncodeEnvelope(env)
+	if raw == nil {
+		t.Fatal("执行器 ready 信封编码失败")
+	}
+	got, body := DecodeEnvelope(raw)
+	if body != nil {
+		t.Fatalf("执行器 ready 信封解码失败: %+v", body)
+	}
+	var gotReady ExecutorReadyData
+	if err := got.DecodeData(&gotReady); err != nil {
+		t.Fatalf("解析执行器 ready 失败: %v", err)
+	}
+	if got.Type != TypeExecutorReady || gotReady.TargetID != "tab-7" || !gotReady.UIReady {
+		t.Fatalf("执行器 ready 协议不一致: %+v %+v", got, gotReady)
+	}
+
+	uiReq := NewEnvelope(KindUI, TypeUIRequest).WithData(&UIRequestData{
+		Op:       "observe",
+		TargetID: "tab-7",
+		Mode:     "read",
+	})
+	var gotUI UIRequestData
+	if err := uiReq.DecodeData(&gotUI); err != nil {
+		t.Fatalf("解析 UI 请求失败: %v", err)
+	}
+	if gotUI.TargetID != "tab-7" || gotUI.Mode != "read" {
+		t.Fatalf("UI 请求目标或模式丢失: %+v", gotUI)
+	}
+
+	if TypeExecutorUnready != "executor.unready" ||
+		TypeExecutorRevoked != "executor.revoked" ||
+		CodeExecutorBusy != "executor_busy" {
+		t.Fatal("执行器协议常量值不符合 SPEC")
 	}
 }

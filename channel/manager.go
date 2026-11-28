@@ -13,10 +13,11 @@ import (
 
 // Manager 通道管理器
 type Manager struct {
-	channels map[string]Channel // type -> Channel
-	bindings *ThreadBindingService
-	bus      *bus.MessageBus
-	canceler Canceller // session 取消器
+	channels  map[string]Channel // type -> Channel
+	bindings  *ThreadBindingService
+	bus       *bus.MessageBus
+	canceler  Canceller // session 取消器
+	delegator Delegator // Web 数字分身委派能力
 	// 订阅事件信息
 	outSub *bus.EventSubscription
 
@@ -247,6 +248,11 @@ func (m *Manager) SetCanceller(c Canceller) {
 	m.canceler = c
 }
 
+// SetDelegator 注入 Web 数字分身委派能力。应在外部通道 Start 前调用。
+func (m *Manager) SetDelegator(d Delegator) {
+	m.delegator = d
+}
+
 // InitializeFromConfig 从配置自动初始化所有 Channel
 // 每个工厂从 ChannelsConfig 中提取自己需要的配置字段
 func (m *Manager) InitializeFromConfig(ctx context.Context, cfg *config.ChannelsConfig) error {
@@ -254,7 +260,7 @@ func (m *Manager) InitializeFromConfig(ctx context.Context, cfg *config.Channels
 		return nil
 	}
 
-	common := &CommonParams{Bus: m.bus, Canceller: m.canceler}
+	common := &CommonParams{Bus: m.bus, Canceller: m.canceler, Delegator: m.delegator}
 
 	// 遍历所有已注册的工厂
 	for _, typeKey := range ListFactories() {

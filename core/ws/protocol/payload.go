@@ -117,12 +117,20 @@ type HelloData struct {
 	SessionID string `json:"sessionID"`
 	// ChatID 当前对话标识。由身份解析函数返回或服务端生成，
 	// 客户端后续不传 chatID 时消息都会落在这个对话里。
-	ChatID       string      `json:"chatID"`
-	Temporary    bool        `json:"temporary"`
-	Protocol     int         `json:"protocol"`
-	Agents       []AgentInfo `json:"agents,omitempty"`
-	DefaultAgent string      `json:"defaultAgent,omitempty"`
-	Heartbeat    int         `json:"heartbeat,omitempty"` // 心跳间隔（秒）
+	ChatID       string            `json:"chatID"`
+	Temporary    bool              `json:"temporary"`
+	Protocol     int               `json:"protocol"`
+	Agents       []AgentInfo       `json:"agents,omitempty"`
+	DefaultAgent string            `json:"defaultAgent,omitempty"`
+	Heartbeat    int               `json:"heartbeat,omitempty"` // 心跳间隔（秒）
+	DigitalTwin  *DigitalTwinState `json:"digitalTwin,omitempty"`
+}
+
+// DigitalTwinState 当前连接所见数字分身能力状态。
+type DigitalTwinState struct {
+	Enabled        bool   `json:"enabled"`
+	ActiveTargetID string `json:"activeTargetID,omitempty"`
+	Mode           string `json:"mode,omitempty"`
 }
 
 // AgentInfo agent 基本信息
@@ -145,6 +153,23 @@ type AckData struct {
 type PongData struct {
 	ClientTS int64 `json:"clientTS,omitempty"`
 	ServerTS int64 `json:"serverTS"`
+}
+
+// ExecutorReadyData 浏览器声明当前标签页可作为数字分身执行器。
+type ExecutorReadyData struct {
+	TargetID      string   `json:"targetID"`
+	Mode          string   `json:"mode,omitempty"`
+	UIReady       bool     `json:"uiReady"`
+	BridgeVersion int      `json:"bridgeVersion"`
+	Capabilities  []string `json:"capabilities,omitempty"`
+}
+
+// ExecutorUnreadyData 浏览器取消当前标签页的执行器状态，无字段。
+type ExecutorUnreadyData struct{}
+
+// ExecutorRevokedData 执行器被服务端撤销时的原因。
+type ExecutorRevokedData struct {
+	Reason string `json:"reason"`
 }
 
 // FileInfo 文件元信息：上传接口的响应体，也是 chat.send 里 fileIDs 指向的对象。
@@ -423,6 +448,10 @@ type TurnReplayResult struct {
 type UIRequestData struct {
 	// Op 操作类型：observe 取快照 | act 执行一条界面命令 | navigate 打开/切换页面
 	Op string `json:"op"`
+	// TargetID 数字分身任务的目标执行器；普通 Web 本地请求为空。
+	TargetID string `json:"targetID,omitempty"`
+	// Mode 数字分身页面操作模式；普通 Web 本地请求为空。
+	Mode string `json:"mode,omitempty"`
 	// Cmd act 要执行的命令 ID，取值必须来自最近一次快照的 actions[].id
 	Cmd string `json:"cmd,omitempty"`
 	// View navigate 的目标页面标识（菜单的 View 字段）

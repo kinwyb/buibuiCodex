@@ -433,6 +433,7 @@ func (r *turnRecovery) startContinuation(row db.SessionTurn, thread *codex.Threa
 	if !errors.Is(runErr, errAgentStopping) && state.EventHandler != nil {
 		out := state.BuildEvent()
 		out.Type = types.EventError
+		out.Terminal = true
 		out.Message = &types.Message{Role: types.RoleSystem, Content: "恢复执行失败：" + message}
 		state.EventHandler(out)
 	}

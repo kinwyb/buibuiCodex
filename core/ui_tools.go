@@ -57,6 +57,7 @@ const patchHint = "回执分三档，由前端桥比对新旧页面状态后自�
 type UITransport interface {
 	RequestChannel() string
 	Request(ctx context.Context, sessionID string, req *protocol.UIRequestData) (*protocol.UIResponseData, error)
+	RequestTarget(ctx context.Context, sessionID, targetID string, req *protocol.UIRequestData) (*protocol.UIResponseData, error)
 }
 
 // UIBridge 界面工具与传输层之间的后置绑定中转。
@@ -91,7 +92,7 @@ func (b *UIBridge) SetAgentTmpDir(resolve func(agentName string) (string, bool))
 }
 
 // request 发起一次界面请求，统一处理「通道未就绪」与「无会话上下文」
-func (b *UIBridge) request(ctx context.Context, channel string, sessionID string, req *protocol.UIRequestData) (*protocol.UIResponseData, error) {
+func (b *UIBridge) request(ctx context.Context, channel string, sessionID string, targetID string, req *protocol.UIRequestData) (*protocol.UIResponseData, error) {
 	b.mu.RLock()
 	transport := b.transport
 	b.mu.RUnlock()
@@ -103,6 +104,9 @@ func (b *UIBridge) request(ctx context.Context, channel string, sessionID string
 	}
 	if transport.RequestChannel() != "" && transport.RequestChannel() != channel {
 		return nil, errors.New("界面工具不支持：仅能在 Web 会话来源消息中调用")
+	}
+	if targetID != "" {
+		return transport.RequestTarget(ctx, sessionID, targetID, req)
 	}
 	return transport.Request(ctx, sessionID, req)
 }
@@ -152,7 +156,7 @@ func (t *UIObserveTool) Parameters() types.ToolParams {
 }
 
 func (t *UIObserveTool) Execute(ctx context.Context, state *types.State, _ map[string]any) (*types.InputMessage, error) {
-	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), &protocol.UIRequestData{Op: uiOpObserve})
+	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), &protocol.UIRequestData{Op: uiOpObserve})
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +221,7 @@ func (t *UIActTool) Execute(ctx context.Context, state *types.State, params map[
 		req.Rev = rev
 	}
 
-	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), req)
+	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), req)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +287,7 @@ func (t *UINavigateTool) Execute(ctx context.Context, state *types.State, params
 		req.Params = encoded
 	}
 
-	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), req)
+	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), req)
 	if err != nil {
 		return nil, err
 	}
@@ -296,6 +300,13 @@ func sessionIDOf(state *types.State) string {
 		return ""
 	}
 	return state.SessionID
+}
+
+func targetIDOf(state *types.State) string {
+	if state == nil || state.Input == nil || state.Input.Delegation == nil {
+		return ""
+	}
+	return state.Input.Delegation.TargetID
 }
 
 func channelOf(state *types.State) string {

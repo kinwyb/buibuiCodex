@@ -8,11 +8,12 @@ import (
 
 type Config struct {
 	ManagerConfig
-	Channels  *ChannelsConfig  `json:"channels"`
-	Log       *LogConfig       `json:"log"`       // 日志配置
-	WebSocket *WebSocketConfig `json:"websocket"` // WebSocket 服务配置
-	McpServer *MCPServerConfig `json:"mcp_server"`
-	DataBase  *DBConfig        `json:"database"`
+	Channels   *ChannelsConfig   `json:"channels"`
+	Log        *LogConfig        `json:"log"`        // 日志配置
+	WebSocket  *WebSocketConfig  `json:"websocket"`  // WebSocket 服务配置
+	Delegation *DelegationConfig `json:"delegation"` // 数字分身总开关与来源路由
+	McpServer  *MCPServerConfig  `json:"mcp_server"`
+	DataBase   *DBConfig         `json:"database"`
 }
 
 type DBConfig struct {

@@ -46,7 +46,15 @@ func (f *Factory) CreateFromConfig(ctx context.Context, cfg *config.ChannelsConf
 		wxConfig := f.toWxComConfig(&accountCfg)
 
 		// 创建实例，传入账号标识和默认 agent
-		ch, err := NewWxComChannelWithAccount(common.Bus, wxConfig, accountID, accountCfg.DefaultAgent, common.Canceller)
+		ch, err := NewWxComChannelWithAccount(
+			common.Bus,
+			wxConfig,
+			accountID,
+			accountCfg.DefaultAgent,
+			common.Canceller,
+			common.Delegator,
+			accountCfg.DigitalTwin,
+		)
 		if err != nil {
 			return nil, fmt.Errorf("account '%s': %w", accountID, err)
 		}

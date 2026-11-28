@@ -17,6 +17,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws"
 	"github.com/kinwyb/buibuiCodex/mcp"
@@ -43,18 +44,6 @@ func main() {
 	initLog(cfg.Log)
 	msgBus := bus.NewMessageBus(100)
 
-	channel := channel.NewManager(msgBus)
-	err = channel.InitializeFromConfig(ctx, cfg.Channels)
-	if err != nil {
-		slog.Error("init channel failed", "error", err)
-		return
-	}
-	err = channel.StartAll(ctx)
-	if err != nil {
-		slog.Error("start channel failed", "error", err)
-		return
-	}
-	defer channel.StopAll()
 	var dataStorage *db.Data
 	if cfg.DataBase != nil {
 		ms, err := db.NewMysqlStorage(cfg.DataBase.Username, cfg.DataBase.Password, cfg.DataBase.Server, cfg.DataBase.Database)
@@ -102,6 +91,40 @@ func main() {
 	}, dataStorage.Session())
 	go ms.Start(ctx)
 	defer ms.Stop(ctx)
+
+	// WS 与通道管理器先完成装配，外部通道最后启动；数字分身实现可通过
+	// channel.Manager.SetDelegator 在 StartAll 之前注入。
+	var wsServer *ws.Server
+	if cfg.WebSocket != nil && cfg.WebSocket.Enabled {
+		wsServer = ws.New(ws.Options{
+			Config:     cfg.WebSocket,
+			Delegation: cfg.Delegation,
+			Bus:        msgBus,
+			Canceller:  manager,
+			Approver:   manager,
+			Agents:     manager,
+			Turns:      dataStorage.Session(),
+			// agent 工作区浏览（配置 websocket.agent_files 才生效）
+			AgentFiles: manager,
+			Logger:     slog.Default(),
+		})
+	}
+
+	channelManager := channel.NewManager(msgBus)
+	delegationBus := delegation.NewBus()
+	if wsServer != nil {
+		if err = delegationBus.Register(types.ExecutorWeb, wsServer); err != nil {
+			slog.Error("register web delegation executor failed", "error", err)
+			return
+		}
+	}
+	channelManager.SetDelegator(delegationBus)
+	if err = channelManager.InitializeFromConfig(ctx, cfg.Channels); err != nil {
+		slog.Error("init channel failed", "error", err)
+		return
+	}
+	defer channelManager.StopAll()
+
 	if isDev {
 		go devLog(ctx, msgBus)
 	}
@@ -113,18 +136,7 @@ func main() {
 	slog.Info("manager.Start ok")
 
 	// 启动 WebSocket 服务，供 Web 前端收发消息
-	if cfg.WebSocket != nil && cfg.WebSocket.Enabled {
-		wsServer := ws.New(ws.Options{
-			Config:    cfg.WebSocket,
-			Bus:       msgBus,
-			Canceller: manager,
-			Approver:  manager,
-			Agents:    manager,
-			Turns:     dataStorage.Session(),
-			// agent 工作区浏览（配置 websocket.agent_files 才生效）
-			AgentFiles: manager,
-			Logger:     slog.Default(),
-		})
+	if wsServer != nil {
 		if err = wsServer.Start(ctx); err != nil {
 			slog.Error("start websocket server failed", "error", err)
 			return
@@ -138,6 +150,11 @@ func main() {
 			defer shutdownCancel()
 			_ = wsServer.Stop(shutdownCtx)
 		}()
+	}
+
+	if err = channelManager.StartAll(ctx); err != nil {
+		slog.Error("start channel failed", "error", err)
+		return
 	}
 
 	// 5. 监听系统中断信号（Ctrl+C 或 SIGTERM），实现优雅退出

@@ -24,6 +24,7 @@ type Factory interface {
 type CommonParams struct {
 	Bus       *bus.MessageBus
 	Canceller Canceller
+	Delegator Delegator
 }
 
 // Canceller 用于外部调用 agent session 取消

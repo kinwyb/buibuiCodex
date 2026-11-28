@@ -578,6 +578,7 @@ func (m *Manager) busyNotification(ctx context.Context, msg *types.InputMessage,
 			Extra:            nil,
 		},
 		Metadata:  nil,
+		Terminal:  !isStore,
 		Timestamp: time.Now(),
 	}
 	if isStore {
@@ -722,6 +723,7 @@ func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.A
 		// 同时发布 OutboundMessage，确保调用方能收到响应不会卡住
 		outBound := state.BuildEvent()
 		outBound.Type = types.EventError
+		outBound.Terminal = true
 		outBound.Message = &types.Message{
 			Role:    types.RoleSystem,
 			Content: "失败：" + err.Error(),

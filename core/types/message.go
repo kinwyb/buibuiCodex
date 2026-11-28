@@ -160,18 +160,19 @@ type Skill struct {
 
 // InputMessage 输入消息
 type InputMessage struct {
-	ID        string         `json:"id"`         // 请求ID
-	Session   string         `json:"session"`    // session_id
-	Channel   string         `json:"channel"`    // 来源渠道
-	AccountID string         `json:"account_id"` // 账号ID（用于多账号场景）
-	SenderID  string         `json:"sender_id"`  // 发送者ID
-	ChatID    string         `json:"chat_id"`    // 聊天ID
-	Content   string         `json:"content"`    // 消息内容
-	Media     []Media        `json:"media"`      // 媒体文件
-	Metadata  map[string]any `json:"metadata"`   // 元数据
-	AgentName string         `json:"agent_name"` // agent名称
-	Skills    []Skill        `json:"skills"`     // 本轮显式选择的技能
-	Timestamp time.Time      `json:"timestamp"`
+	ID         string             `json:"id"`                   // 请求ID
+	Session    string             `json:"session"`              // session_id
+	Channel    string             `json:"channel"`              // 来源渠道
+	AccountID  string             `json:"account_id"`           // 账号ID（用于多账号场景）
+	SenderID   string             `json:"sender_id"`            // 发送者ID
+	ChatID     string             `json:"chat_id"`              // 聊天ID
+	Content    string             `json:"content"`              // 消息内容
+	Media      []Media            `json:"media"`                // 媒体文件
+	Metadata   map[string]any     `json:"metadata"`             // 元数据
+	AgentName  string             `json:"agent_name"`           // agent名称
+	Skills     []Skill            `json:"skills"`               // 本轮显式选择的技能
+	Delegation *DelegationContext `json:"delegation,omitempty"` // 数字分身来源与目标，仅受信任的服务端流程设置
+	Timestamp  time.Time          `json:"timestamp"`
 }
 
 const (
