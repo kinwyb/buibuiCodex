@@ -619,6 +619,34 @@ curl -X PUT --data-binary @report.md \
 > 它面向的是受信前端（管理台 / 单租户内网），因此默认关闭。多租户场景不要开，
 > 或在外层再加一道按用户隔离的网关。
 
+### 3.10 数字分身执行器
+
+WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根配置：
+
+```json
+{
+  "delegation": {
+    "enabled": true,
+    "allowed_channels": ["wxcom:work"]
+  }
+}
+```
+
+- `allowed_channels` 使用实际 `Channel.Name()` 精确匹配。
+- 用户只在页面桥就绪后发送 `executor.ready`，服务端才登记活动执行器。
+- 同一用户只保留一个执行器；忙碌时拒绝接管和 unready。
+- 委派任务使用独立会话 `ws_<userID>_twin_<viewerID>`。
+- UI 请求携带 `targetID/mode`，只投递给目标 `clientID`。
+- 任务按 `reqID` 收集最后一条完整回答，在 finished 或终态 error 时回传来源渠道。
+- 停止命令按来源匹配最近任务，只取消当前目标 turn，不清空已排队消息。
+- 第一阶段只读边界由页面桥 `read/state/write` 动作分级强制；它不限制 shell/MCP 工具，生产使用需受信用户灰度。
+
+限制：
+
+- 执行器和任务映射在进程内，多实例部署需要共享 presence 和任务状态。
+- 面板关闭或刷新后依赖重连重新 ready；不会自行补发历史任务。
+- 当前阶段尚无持久化任务重试。
+
 ---
 
 ## 4. 一次完整交互

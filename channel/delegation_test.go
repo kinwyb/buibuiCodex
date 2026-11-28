@@ -51,6 +51,15 @@ type textSenderChannel struct {
 	gotText   string
 }
 
+type switchChannel struct {
+	*BaseChannel
+	enabled bool
+}
+
+func (c *switchChannel) SetDigitalTwinEnabled(enabled bool) {
+	c.enabled = enabled
+}
+
 func (c *textSenderChannel) SendText(_ context.Context, chatID, content string) error {
 	c.gotChatID = chatID
 	c.gotText = content
@@ -72,5 +81,24 @@ func TestManagerRoutesDelegatedTextToSourceChannel(t *testing.T) {
 	}
 	if target.gotChatID != "wx-u1" || target.gotText != "最终结果" {
 		t.Fatalf("委派文本路由不正确: chatID=%q text=%q", target.gotChatID, target.gotText)
+	}
+}
+
+func TestManagerSwitchesDigitalTwinAtRuntime(t *testing.T) {
+	msgBus := bus.NewMessageBus(4)
+	defer msgBus.Close()
+	manager := NewManager(msgBus)
+	target := &switchChannel{
+		BaseChannel: NewChannelBase("wxcom:work", "bot", BaseChannelConfig{Enabled: true}, msgBus, ""),
+		enabled:     true,
+	}
+	if err := manager.Register(target); err != nil {
+		t.Fatalf("注册通道失败: %v", err)
+	}
+	if err := manager.SetDigitalTwinEnabled("wxcom:work", false); err != nil {
+		t.Fatalf("关闭分身失败: %v", err)
+	}
+	if target.enabled {
+		t.Fatal("运行时开关应更新到目标通道")
 	}
 }

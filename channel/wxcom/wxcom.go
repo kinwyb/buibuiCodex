@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/kinwyb/buibuiCodex/channel"
 	"github.com/kinwyb/buibuiCodex/core/bus"
@@ -47,6 +48,8 @@ type Channel struct {
 	delegator channel.Delegator
 	// 企业微信分身分流配置
 	digitalTwin *config.WxComDigitalTwinConfig
+	// 运行时分身开关
+	digitalTwinEnabled atomic.Bool
 	// 默认 agent
 	defaultAgent string
 	// streamid count
@@ -116,8 +119,14 @@ func NewWxComChannelWithAccount(
 		defaultAgent: defaultAgent,
 		streamIDMap:  make(map[string]int),
 	}
+	c.digitalTwinEnabled.Store(digitalTwin != nil && digitalTwin.Enabled)
 	c.streamBuf = channel.NewStreamBufferWithDone(bus.StreamingModeAccumulate, c.sendStream, c.cleanupStreamID)
 	return c, nil
+}
+
+// SetDigitalTwinEnabled 运行时启停企业微信数字分身分流。
+func (c *Channel) SetDigitalTwinEnabled(enabled bool) {
+	c.digitalTwinEnabled.Store(enabled)
 }
 
 // Start 启动Channel
@@ -203,7 +212,7 @@ func (c *Channel) handleMessage(frame *WsFrame) {
 
 	// 检测停止命令
 	if isStopCommand(msg.Content) {
-		if c.digitalTwin != nil && c.digitalTwin.Enabled && c.delegator != nil {
+		if c.digitalTwinEnabled.Load() && c.delegator != nil {
 			handled, err := c.delegator.CancelLatest(context.Background(), types.ExecutorWeb, c.delegationOrigin(msg))
 			if err != nil {
 				c.logger.Warn("停止数字分身任务失败", "chat_id", msg.ChatID, "error", err)
@@ -250,7 +259,7 @@ func (c *Channel) handleMessage(frame *WsFrame) {
 // tryDelegate 在企业微信分身开启时尝试把消息转为 Web 执行器任务。
 // 返回 false 表示继续走普通企业微信聊天流程。
 func (c *Channel) tryDelegate(msg *WsMessage) bool {
-	if c.digitalTwin == nil || !c.digitalTwin.Enabled {
+	if !c.digitalTwinEnabled.Load() || c.digitalTwin == nil {
 		return false
 	}
 	if c.delegator == nil {

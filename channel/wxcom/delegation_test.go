@@ -51,7 +51,7 @@ func (f *fakeWxCanceller) Cancel(sessionID string) {
 func newDelegationTestChannel(cfg *config.WxComDigitalTwinConfig, delegator channel.Delegator) *Channel {
 	msgBus := bus.NewMessageBus(4)
 	base := channel.NewChannelBase("wxcom:work", "bot-1", channel.BaseChannelConfig{Enabled: true}, msgBus, "codex")
-	return &Channel{
+	c := &Channel{
 		BaseChannel:  base,
 		config:       &WxComConfig{Enabled: true, BotID: "bot-1", Secret: "secret"},
 		digitalTwin:  cfg,
@@ -60,6 +60,8 @@ func newDelegationTestChannel(cfg *config.WxComDigitalTwinConfig, delegator chan
 		logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		handler:      NewMessageHandler(slog.New(slog.NewTextHandler(io.Discard, nil))),
 	}
+	c.digitalTwinEnabled.Store(cfg != nil && cfg.Enabled)
+	return c
 }
 
 func TestWxComDelegatesEligiblePrivateText(t *testing.T) {
@@ -211,5 +213,23 @@ func TestWxComStopFallsBackToNormalSession(t *testing.T) {
 	c.handleMessage(frame)
 	if len(canceller.sessionIDs) != 1 || canceller.sessionIDs[0] != "wxcom:work_bot-1_wx-u1" {
 		t.Fatalf("无委派任务时应回退普通会话取消: %v", canceller.sessionIDs)
+	}
+}
+
+func TestWxComDigitalTwinCanBeDisabledAtRuntime(t *testing.T) {
+	delegator := &fakeWxDelegator{}
+	c := newDelegationTestChannel(&config.WxComDigitalTwinConfig{Enabled: true}, delegator)
+	msg := &WsMessage{
+		MsgType: MsgTypeText, ChatType: "single", ChatID: "wx-u1", UserID: "wx-u1", Content: "查询订单",
+	}
+	if !c.tryDelegate(msg) {
+		t.Fatal("启用时应进入数字分身")
+	}
+	c.SetDigitalTwinEnabled(false)
+	if c.tryDelegate(msg) {
+		t.Fatal("运行时关闭后下一条消息不应再进入数字分身")
+	}
+	if delegator.calls != 1 {
+		t.Fatalf("关闭后不应继续委派，实际调用 %d", delegator.calls)
 	}
 }

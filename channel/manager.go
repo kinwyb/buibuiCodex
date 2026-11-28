@@ -266,6 +266,20 @@ func (m *Manager) SendDelegatedText(ctx context.Context, channelName, chatID, te
 	return sender.SendText(ctx, chatID, text)
 }
 
+// SetDigitalTwinEnabled 运行时切换指定账号通道的数字分身开关。
+func (m *Manager) SetDigitalTwinEnabled(channelName string, enabled bool) error {
+	ch, ok := m.Get(channelName)
+	if !ok {
+		return fmt.Errorf("channel %s not found", channelName)
+	}
+	switchable, ok := ch.(DigitalTwinSwitch)
+	if !ok {
+		return fmt.Errorf("channel %s does not support digital twin switch", channelName)
+	}
+	switchable.SetDigitalTwinEnabled(enabled)
+	return nil
+}
+
 // InitializeFromConfig 从配置自动初始化所有 Channel
 // 每个工厂从 ChannelsConfig 中提取自己需要的配置字段
 func (m *Manager) InitializeFromConfig(ctx context.Context, cfg *config.ChannelsConfig) error {

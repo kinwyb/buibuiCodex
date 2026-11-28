@@ -160,9 +160,43 @@ func main() {
 
 	// 5. 监听系统中断信号（Ctrl+C 或 SIGTERM），实现优雅退出
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	<-sigChan
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	for {
+		sig := <-sigChan
+		if sig != syscall.SIGHUP {
+			break
+		}
+		if err := reloadWxComDigitalTwinSwitches(cfgPath, channelManager); err != nil {
+			slog.Error("reload wxcom digital twin switches failed", "error", err)
+			continue
+		}
+		slog.Info("wxcom digital twin switches reloaded")
+	}
 	fmt.Println("\n正在安全关闭 Go 服务与 app-server 进程...")
+}
+
+func reloadWxComDigitalTwinSwitches(cfgPath string, manager *channel.Manager) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	if cfg.Channels == nil || cfg.Channels.WxCom == nil {
+		return nil
+	}
+	for accountID, accountCfg := range cfg.Channels.WxCom.Accounts {
+		channelName := channel.WxComChannel
+		if accountID != "" {
+			channelName += ":" + accountID
+		}
+		if _, ok := manager.Get(channelName); !ok {
+			// 启动时未注册的账号无法在运行中补建，只能更新已存在账号。
+			continue
+		}
+		if err := manager.SetDigitalTwinEnabled(channelName, accountCfg.DigitalTwinEnabled()); err != nil {
+			return fmt.Errorf("update %s digital twin switch: %w", channelName, err)
+		}
+	}
+	return nil
 }
 
 func getConfigPath() (string, error) {
