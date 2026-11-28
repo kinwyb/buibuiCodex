@@ -54,21 +54,25 @@ const (
 	TypePong     = "pong"     // 应用层心跳应答
 	TypeError    = "error"    // 统一错误
 	TypeShutdown = "shutdown" // 服务端即将关闭
+	// TypeExecutorRevoked 当前 Web 执行器被同一用户的另一个标签页接管。
+	TypeExecutorRevoked = "executor.revoked"
 )
 
 // client 域消息类型（上行）
 const (
-	TypeChatSend       = "chat.send"           // 发送用户消息
-	TypeChatCancel     = "chat.cancel"         // 中断当前会话
-	TypeChatApproval   = "chat.approval"       // 回传审批决定（允许 / 拒绝）
-	TypeChatUserInput  = "chat.user_input"     // 回传结构化提问的作答
-	TypePing           = "ping"                // 应用层心跳
-	TypeAgentList      = "agent.list"          // 拉取可用 agent
-	TypeAgentSkills    = "agent.skills"        // 拉取 agent 实际加载的技能
-	TypeSessionList    = "session.list"        // 拉取对话列表（响应使用同名的 system 类型）
-	TypeSessionHistory = "session.history"     // 拉取历史消息（响应使用同名的 system 类型）
-	TypeSessionDelete  = "session.delete"      // 软删除一个对话线程（响应使用同名的 system 类型）
-	TypeTurnReplay     = "session.turn.replay" // 回放单轮的完整执行过程（响应使用同名的 system 类型）
+	TypeChatSend        = "chat.send"           // 发送用户消息
+	TypeChatCancel      = "chat.cancel"         // 中断当前会话
+	TypeChatApproval    = "chat.approval"       // 回传审批决定（允许 / 拒绝）
+	TypeChatUserInput   = "chat.user_input"     // 回传结构化提问的作答
+	TypePing            = "ping"                // 应用层心跳
+	TypeAgentList       = "agent.list"          // 拉取可用 agent
+	TypeAgentSkills     = "agent.skills"        // 拉取 agent 实际加载的技能
+	TypeSessionList     = "session.list"        // 拉取对话列表（响应使用同名的 system 类型）
+	TypeSessionHistory  = "session.history"     // 拉取历史消息（响应使用同名的 system 类型）
+	TypeSessionDelete   = "session.delete"      // 软删除一个对话线程（响应使用同名的 system 类型）
+	TypeTurnReplay      = "session.turn.replay" // 回放单轮的完整执行过程（响应使用同名的 system 类型）
+	TypeExecutorReady   = "executor.ready"      // 当前标签页声明成为数字分身执行器
+	TypeExecutorUnready = "executor.unready"    // 当前标签页取消数字分身执行器
 )
 
 // ui 域消息类型（服务端 → 浏览器；浏览器回执走 client 域）
@@ -81,19 +85,26 @@ const (
 
 // 错误码
 const (
-	CodeBadRequest     = "bad_request"      // 请求结构或参数不合法
-	CodeUnauthorized   = "unauthorized"     // 鉴权失败
-	CodeForbidden      = "forbidden"        // 越权访问其他用户的会话或文件
-	CodeUnsupported    = "unsupported"      // 未支持的消息类型
-	CodeAgentNotFound  = "agent_not_found"  // 指定的 agent 不存在
-	CodeSkillNotFound  = "skill_not_found"  // 指定的技能不存在、未启用或与 agent 不匹配
-	CodeBusy           = "busy"             // 服务繁忙
-	CodeTooManyClients = "too_many_clients" // 连接数超过上限
-	CodeInternal       = "internal"         // 服务端内部错误
-	CodeFileNotFound   = "file_not_found"   // 文件不存在或已过期
-	CodeFileTooLarge   = "file_too_large"   // 超过单文件上限
-	CodeUploadFailed   = "upload_failed"    // 上传写入失败
-	CodeFileRequired   = "file_required"    // 上传未带文件字段
+	CodeBadRequest             = "bad_request"              // 请求结构或参数不合法
+	CodeUnauthorized           = "unauthorized"             // 鉴权失败
+	CodeForbidden              = "forbidden"                // 越权访问其他用户的会话或文件
+	CodeUnsupported            = "unsupported"              // 未支持的消息类型
+	CodeAgentNotFound          = "agent_not_found"          // 指定的 agent 不存在
+	CodeSkillNotFound          = "skill_not_found"          // 指定的技能不存在、未启用或与 agent 不匹配
+	CodeBusy                   = "busy"                     // 服务繁忙
+	CodeTooManyClients         = "too_many_clients"         // 连接数超过上限
+	CodeInternal               = "internal"                 // 服务端内部错误
+	CodeFileNotFound           = "file_not_found"           // 文件不存在或已过期
+	CodeFileTooLarge           = "file_too_large"           // 超过单文件上限
+	CodeUploadFailed           = "upload_failed"            // 上传写入失败
+	CodeFileRequired           = "file_required"            // 上传未带文件字段
+	CodeDigitalTwinDisabled    = "digital_twin_disabled"    // 数字分身总开关未启用
+	CodeExecutorNotReady       = "executor_not_ready"       // 页面桥尚未就绪
+	CodeExecutorTargetMismatch = "executor_target_mismatch" // 执行器目标与连接不一致
+	CodeExecutorBusy           = "executor_busy"            // 执行器正在处理任务
+	CodeExecutorNotFound       = "executor_not_found"       // 用户没有在线执行器
+	CodeIdentityMismatch       = "identity_mismatch"        // 来源身份无法映射到 Web 用户
+	CodeDelegationDenied       = "delegation_denied"        // 来源渠道或用户无权委派
 )
 
 // Envelope 传输信封，上下行统一结构
