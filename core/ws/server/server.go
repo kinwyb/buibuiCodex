@@ -17,6 +17,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/agentfs"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/bridge"
 	"github.com/kinwyb/buibuiCodex/core/ws/command"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
@@ -51,15 +52,16 @@ func DefaultAuthenticator(token string) (string, string, bool) {
 
 // Options 服务启动参数
 type Options struct {
-	Config        *config.WebSocketConfig // 服务配置
-	Bus           *bus.MessageBus         // 消息总线
-	Canceller     command.Canceller       // 会话取消能力，可为空
-	Approver      command.Approver        // 审批回传能力，可为空
-	Agents        command.AgentSource     // agent 列表来源，可为空
-	Turns         command.TurnReader      // 历史轮次读取能力，为空时 session.history 不可用
-	Authenticator Authenticator           // 身份解析函数，为空时使用 DefaultAuthenticator
-	Channel       string                  // 入站消息的渠道标识，默认 ws
-	Logger        *slog.Logger            // 日志
+	Config        *config.WebSocketConfig  // 服务配置
+	Delegation    *config.DelegationConfig // 数字分身总开关，可为空
+	Bus           *bus.MessageBus          // 消息总线
+	Canceller     command.Canceller        // 会话取消能力，可为空
+	Approver      command.Approver         // 审批回传能力，可为空
+	Agents        command.AgentSource      // agent 列表来源，可为空
+	Turns         command.TurnReader       // 历史轮次读取能力，为空时 session.history 不可用
+	Authenticator Authenticator            // 身份解析函数，为空时使用 DefaultAuthenticator
+	Channel       string                   // 入站消息的渠道标识，默认 ws
+	Logger        *slog.Logger             // 日志
 	// UIRequestTimeout 等待浏览器回执的超时，为 0 时用 defaultUIRequestTimeout。
 	// 界面工具（ui_observe / ui_act）是同步等待的，超时意味着页面没响应或已经关闭。
 	UIRequestTimeout time.Duration
@@ -183,6 +185,8 @@ func New(opts Options) *Server {
 	})
 	// 浏览器回执走 client 域，注册在这里由 server 认领等待中的请求
 	s.commands.Register(protocol.TypeUIResponse, s.handleUIResponse)
+	s.commands.Register(protocol.TypeExecutorReady, s.handleExecutorReady)
+	s.commands.Register(protocol.TypeExecutorUnready, s.handleExecutorUnready)
 	s.upgrader = websocket.Upgrader{
 		ReadBufferSize:  4096,
 		WriteBufferSize: 4096,
@@ -410,6 +414,13 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	})
 	s.hub.Add(c)
 	chatID = c.ChatID()
+	digitalTwin := &protocol.DigitalTwinState{
+		Enabled: s.opts.Delegation.IsEnabled(),
+		Mode:    string(types.DelegationModeRead),
+	}
+	if binding, ok := s.hub.ActiveExecutor(userID); ok {
+		digitalTwin.ActiveTargetID = binding.TargetID
+	}
 	c.SendEnvelope(protocol.NewEnvelope(protocol.KindSystem, protocol.TypeHello).WithData(&protocol.HelloData{
 		ClientID:     c.ID(),
 		UserID:       userID,
@@ -421,6 +432,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		Agents:       command.AgentInfos(s.opts.Agents),
 		DefaultAgent: s.cfg.DefaultAgent,
 		Heartbeat:    int(s.clientCfg.PingPeriod.Seconds()),
+		DigitalTwin:  digitalTwin,
 	}))
 
 	c.Run()

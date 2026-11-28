@@ -29,8 +29,9 @@ var ErrNoUIHost = errors.New("no ui host connected for session")
 
 // uiPending 一次等待回执的界面操作请求
 type uiPending struct {
-	sessionID string
-	ch        chan *protocol.UIResponseData
+	sessionID      string
+	targetClientID string
+	ch             chan *protocol.UIResponseData
 }
 
 // Request 向订阅了该会话的浏览器发起一次界面操作请求，并同步等待它的回执。
@@ -47,6 +48,15 @@ type uiPending struct {
 // 已知限制：同一会话有多个页面连接时，Hub 会把请求投给全部连接，先回执者胜出。
 // 需要精确到某个标签页时应引入 targetID 并在通道里消歧（当前未实现）。
 func (s *Server) Request(ctx context.Context, sessionID string, req *protocol.UIRequestData) (*protocol.UIResponseData, error) {
+	return s.request(ctx, sessionID, "", req)
+}
+
+// RequestTarget 向指定 viewerID 的浏览器发起界面操作，并同步等待回执。
+func (s *Server) RequestTarget(ctx context.Context, sessionID, targetID string, req *protocol.UIRequestData) (*protocol.UIResponseData, error) {
+	return s.request(ctx, sessionID, targetID, req)
+}
+
+func (s *Server) request(ctx context.Context, sessionID, targetID string, req *protocol.UIRequestData) (*protocol.UIResponseData, error) {
 	if sessionID == "" {
 		return nil, errors.New("ui request: sessionID is required")
 	}
@@ -54,15 +64,38 @@ func (s *Server) Request(ctx context.Context, sessionID string, req *protocol.UI
 		return nil, errors.New("ui request: op is required")
 	}
 
-	env := protocol.NewEnvelope(protocol.KindUI, protocol.TypeUIRequest).WithData(req)
+	requestData := req
+	if targetID != "" {
+		copied := *req
+		copied.TargetID = targetID
+		requestData = &copied
+	}
+	env := protocol.NewEnvelope(protocol.KindUI, protocol.TypeUIRequest).WithData(requestData)
 	env.SessionID = sessionID
 
-	pending := &uiPending{sessionID: sessionID, ch: make(chan *protocol.UIResponseData, 1)}
+	targetClientID := ""
+	if targetID != "" {
+		targetClientID = s.hub.ClientIDForViewer(sessionID, targetID)
+		if targetClientID == "" {
+			return nil, ErrNoUIHost
+		}
+	}
+	pending := &uiPending{
+		sessionID:      sessionID,
+		targetClientID: targetClientID,
+		ch:             make(chan *protocol.UIResponseData, 1),
+	}
 	s.uiMu.Lock()
 	s.uiPending[env.ID] = pending
 	s.uiMu.Unlock()
 
-	if s.hub.Dispatch(sessionID, env) == 0 {
+	sent := 0
+	if targetClientID != "" {
+		sent = s.hub.DispatchClient(targetClientID, env)
+	} else {
+		sent = s.hub.Dispatch(sessionID, env)
+	}
+	if sent == 0 {
 		s.dropUIPending(env.ID)
 		return nil, ErrNoUIHost
 	}
@@ -136,6 +169,13 @@ func (s *Server) handleUIResponse(_ context.Context, c *conn.Client, env *protoc
 		c.ReplyError(env, &protocol.ErrorBody{
 			Code:    protocol.CodeForbidden,
 			Message: "ui.response 不属于当前连接",
+		})
+		return
+	}
+	if pending.targetClientID != "" && pending.targetClientID != c.ID() {
+		c.ReplyError(env, &protocol.ErrorBody{
+			Code:    protocol.CodeForbidden,
+			Message: "ui.response 不是目标执行器",
 		})
 		return
 	}

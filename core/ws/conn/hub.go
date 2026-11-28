@@ -13,7 +13,18 @@ type Hub struct {
 	clients        map[string]*Client            // clientID -> Client
 	sessions       map[string]map[string]*Client // sessionID -> clientID -> Client
 	primaryViewers map[string]string             // userID -> viewerID
+	executors      map[string]ExecutorBinding    // userID -> active executor
 	seq            atomic.Int64                  // 全局单调序号
+}
+
+// ExecutorBinding 一个用户的当前 Web 数字分身执行器。
+type ExecutorBinding struct {
+	ClientID     string
+	UserID       string
+	TargetID     string
+	SessionID    string
+	Mode         string
+	Capabilities []string
 }
 
 // NewHub 创建连接集合
@@ -22,6 +33,7 @@ func NewHub() *Hub {
 		clients:        make(map[string]*Client),
 		sessions:       make(map[string]map[string]*Client),
 		primaryViewers: make(map[string]string),
+		executors:      make(map[string]ExecutorBinding),
 	}
 }
 
@@ -55,6 +67,9 @@ func (h *Hub) Remove(c *Client) {
 			delete(h.sessions, sessionID)
 		}
 	}
+	if binding, ok := h.executors[c.userID]; ok && binding.ClientID == c.id {
+		delete(h.executors, c.userID)
+	}
 
 	hasUserClient := false
 	for _, other := range h.clients {
@@ -66,6 +81,37 @@ func (h *Hub) Remove(c *Client) {
 	if !hasUserClient {
 		delete(h.primaryViewers, c.userID)
 	}
+}
+
+// SetExecutor 把连接设为用户的活动执行器，返回被替换的旧绑定。
+func (h *Hub) SetExecutor(c *Client, binding ExecutorBinding) (ExecutorBinding, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	previous, replaced := h.executors[c.userID]
+	binding.UserID = c.userID
+	binding.ClientID = c.id
+	h.executors[c.userID] = binding
+	return previous, replaced
+}
+
+// ActiveExecutor 返回用户当前的活动执行器。
+func (h *Hub) ActiveExecutor(userID string) (ExecutorBinding, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	binding, ok := h.executors[userID]
+	return binding, ok
+}
+
+// ClearExecutor 清除指定连接的执行器身份，返回被清除的绑定。
+func (h *Hub) ClearExecutor(c *Client) (ExecutorBinding, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	binding, ok := h.executors[c.userID]
+	if !ok || binding.ClientID != c.id {
+		return ExecutorBinding{}, false
+	}
+	delete(h.executors, c.userID)
+	return binding, true
 }
 
 // Subscribe 让连接订阅指定会话
@@ -81,6 +127,49 @@ func (h *Hub) Subscribe(c *Client, sessionID string) {
 		h.sessions[sessionID] = set
 	}
 	set[c.id] = c
+}
+
+// Unsubscribe 取消连接对指定会话的订阅。
+func (h *Hub) Unsubscribe(c *Client, sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	set := h.sessions[sessionID]
+	delete(set, c.id)
+	if len(set) == 0 {
+		delete(h.sessions, sessionID)
+	}
+}
+
+// UnsubscribeClient 按 clientID 取消指定会话订阅。
+func (h *Hub) UnsubscribeClient(clientID, sessionID string) {
+	if clientID == "" || sessionID == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	set := h.sessions[sessionID]
+	delete(set, clientID)
+	if len(set) == 0 {
+		delete(h.sessions, sessionID)
+	}
+}
+
+// ClientIDForViewer 返回订阅了会话且 viewerID 匹配的连接。
+func (h *Hub) ClientIDForViewer(sessionID, viewerID string) string {
+	if sessionID == "" || viewerID == "" {
+		return ""
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.sessions[sessionID] {
+		if c.viewerID == viewerID {
+			return c.id
+		}
+	}
+	return ""
 }
 
 // Dispatch 把消息投递给订阅了该会话的连接，返回投递数量
@@ -100,6 +189,20 @@ func (h *Hub) Dispatch(sessionID string, env *protocol.Envelope) int {
 		return 0
 	}
 	return h.deliver(targets, env)
+}
+
+// DispatchClient 精确投递给指定连接。
+func (h *Hub) DispatchClient(clientID string, env *protocol.Envelope) int {
+	if clientID == "" || env == nil {
+		return 0
+	}
+	h.mu.RLock()
+	c := h.clients[clientID]
+	h.mu.RUnlock()
+	if c == nil {
+		return 0
+	}
+	return h.deliver([]*Client{c}, env)
 }
 
 // Broadcast 把消息投递给所有连接，返回投递数量

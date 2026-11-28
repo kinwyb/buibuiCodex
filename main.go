@@ -97,12 +97,13 @@ func main() {
 	var wsServer *ws.Server
 	if cfg.WebSocket != nil && cfg.WebSocket.Enabled {
 		wsServer = ws.New(ws.Options{
-			Config:    cfg.WebSocket,
-			Bus:       msgBus,
-			Canceller: manager,
-			Approver:  manager,
-			Agents:    manager,
-			Turns:     dataStorage.Session(),
+			Config:     cfg.WebSocket,
+			Delegation: cfg.Delegation,
+			Bus:        msgBus,
+			Canceller:  manager,
+			Approver:   manager,
+			Agents:     manager,
+			Turns:      dataStorage.Session(),
 			// agent 工作区浏览（配置 websocket.agent_files 才生效）
 			AgentFiles: manager,
 			Logger:     slog.Default(),

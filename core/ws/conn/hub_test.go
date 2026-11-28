@@ -131,6 +131,71 @@ func TestHubRemoveCleansSubscriptions(t *testing.T) {
 	}
 }
 
+func TestHubExecutorTakeoverAndRemove(t *testing.T) {
+	h := NewHub()
+	first := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{
+		UserID:   "web",
+		ChatID:   "chat-a",
+		ViewerID: "viewer-a",
+	})
+	second := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{
+		UserID:   "web",
+		ChatID:   "chat-b",
+		ViewerID: "viewer-b",
+	})
+	h.Add(first)
+	h.Add(second)
+	h.Subscribe(first, "ws_web_twin_viewer-a")
+
+	previous, replaced := h.SetExecutor(first, ExecutorBinding{
+		TargetID:  "viewer-a",
+		SessionID: "ws_web_twin_viewer-a",
+		Mode:      "read",
+	})
+	if replaced || previous.ClientID != "" {
+		t.Fatalf("首个执行器不应替换旧绑定: %+v %v", previous, replaced)
+	}
+	if got := h.ClientIDForViewer("ws_web_twin_viewer-a", "viewer-a"); got != first.ID() {
+		t.Fatalf("应能按会话和 viewerID 找到执行器，实际 %q", got)
+	}
+	if got := h.DispatchClient(first.ID(), protocol.NewEnvelope(protocol.KindSystem, "probe")); got != 1 {
+		t.Fatalf("精确投递应成功，实际 %d", got)
+	}
+
+	previous, replaced = h.SetExecutor(second, ExecutorBinding{
+		TargetID:  "viewer-b",
+		SessionID: "ws_web_twin_viewer-b",
+		Mode:      "read",
+	})
+	if !replaced || previous.ClientID != first.ID() || previous.TargetID != "viewer-a" {
+		t.Fatalf("第二个执行器应接管第一个: previous=%+v replaced=%v", previous, replaced)
+	}
+
+	if binding, ok := h.ActiveExecutor("web"); !ok || binding.ClientID != second.ID() {
+		t.Fatalf("活动执行器应切到第二个连接: %+v %v", binding, ok)
+	}
+	h.Remove(second)
+	if _, ok := h.ActiveExecutor("web"); ok {
+		t.Fatal("执行器断开后应自动清理")
+	}
+}
+
+func TestHubClearExecutorOnlyByOwner(t *testing.T) {
+	h := NewHub()
+	owner := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{UserID: "web", ViewerID: "a"})
+	other := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{UserID: "web", ViewerID: "b"})
+	h.Add(owner)
+	h.Add(other)
+	h.SetExecutor(owner, ExecutorBinding{TargetID: "a", SessionID: "twin-a", Mode: "read"})
+
+	if _, ok := h.ClearExecutor(other); ok {
+		t.Fatal("非执行器连接不能清除活动执行器")
+	}
+	if _, ok := h.ClearExecutor(owner); !ok {
+		t.Fatal("执行器应能清除自己")
+	}
+}
+
 func TestHubBroadcast(t *testing.T) {
 	h := NewHub()
 	a := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{UserID: "web"})
