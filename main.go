@@ -111,7 +111,14 @@ func main() {
 	}
 
 	channelManager := channel.NewManager(msgBus)
-	channelManager.SetDelegator(delegation.NewBus())
+	delegationBus := delegation.NewBus()
+	if wsServer != nil {
+		if err = delegationBus.Register(types.ExecutorWeb, wsServer); err != nil {
+			slog.Error("register web delegation executor failed", "error", err)
+			return
+		}
+	}
+	channelManager.SetDelegator(delegationBus)
 	if err = channelManager.InitializeFromConfig(ctx, cfg.Channels); err != nil {
 		slog.Error("init channel failed", "error", err)
 		return

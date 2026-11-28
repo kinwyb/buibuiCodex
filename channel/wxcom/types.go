@@ -327,6 +327,7 @@ type EventData struct {
 type WsMessage struct {
 	Frame    *WsFrame
 	MsgType  string
+	ChatType string
 	ChatID   string
 	UserID   string
 	Content  string

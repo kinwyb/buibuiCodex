@@ -40,26 +40,28 @@ func (h *MessageHandler) ParseInboundMessage(frame *WsFrame) (*WsMessage, error)
 	}
 
 	// 获取基本信息
-	var userID, chatID string
+	var userID, chatID, chatType string
 	if from, ok := body["from"].(map[string]any); ok {
 		userID = getString(from, "userid")
 	}
-	if chattype, ok := body["chattype"].(string); ok {
-		if chattype == "group" {
+	if rawChatType, ok := body["chattype"].(string); ok {
+		chatType = rawChatType
+		if chatType == "group" {
 			if cid, ok := body["chatid"].(string); ok {
 				chatID = cid
 			}
-		} else if chattype == "single" {
+		} else if chatType == "single" {
 			chatID = userID // 私聊场景使用 userid 作为 chatid
 		}
 	}
 
 	msg := &WsMessage{
-		Frame:   frame,
-		MsgType: msgType,
-		ChatID:  chatID,
-		UserID:  userID,
-		MsgTime: time.Now(),
+		Frame:    frame,
+		MsgType:  msgType,
+		ChatType: chatType,
+		ChatID:   chatID,
+		UserID:   userID,
+		MsgTime:  time.Now(),
 	}
 
 	// 根据消息类型解析内容
