@@ -156,7 +156,10 @@ func (t *UIObserveTool) Parameters() types.ToolParams {
 }
 
 func (t *UIObserveTool) Execute(ctx context.Context, state *types.State, _ map[string]any) (*types.InputMessage, error) {
-	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), &protocol.UIRequestData{Op: uiOpObserve})
+	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), &protocol.UIRequestData{
+		Op:   uiOpObserve,
+		Mode: string(modeOf(state)),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +212,7 @@ func (t *UIActTool) Execute(ctx context.Context, state *types.State, params map[
 	if cmd == "" {
 		return nil, errors.New("cmd 参数缺失：命令 ID 必须来自最近一次 ui_observe 的 actions[].id")
 	}
-	req := &protocol.UIRequestData{Op: uiOpAct, Cmd: cmd}
+	req := &protocol.UIRequestData{Op: uiOpAct, Mode: string(modeOf(state)), Cmd: cmd}
 	if raw, ok := params["params"]; ok && raw != nil {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
@@ -278,7 +281,7 @@ func (t *UINavigateTool) Execute(ctx context.Context, state *types.State, params
 		return nil, errors.New("需要提供 view（要打开的页面）或 query（按名称搜索可用页面）")
 	}
 
-	req := &protocol.UIRequestData{Op: uiOpNavigate, View: view, Query: query}
+	req := &protocol.UIRequestData{Op: uiOpNavigate, Mode: string(modeOf(state)), View: view, Query: query}
 	if raw, ok := params["params"]; ok && raw != nil {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
@@ -307,6 +310,13 @@ func targetIDOf(state *types.State) string {
 		return ""
 	}
 	return state.Input.Delegation.TargetID
+}
+
+func modeOf(state *types.State) types.DelegationMode {
+	if state == nil || state.Input == nil || state.Input.Delegation == nil {
+		return ""
+	}
+	return state.Input.Delegation.Mode
 }
 
 func channelOf(state *types.State) string {
