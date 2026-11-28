@@ -20,7 +20,7 @@ func seedRecoveryTurn(t *testing.T, store db.ISession) db.SessionTurn {
 	if err := store.ThreadSave(ctx, &db.SessionThread{ThreadID: "t1", SessionID: "s1", Agent: "codex"}); err != nil {
 		t.Fatalf("保存 thread 失败: %v", err)
 	}
-	if err := store.RequestSave(ctx, "s1", "r1", "原始问题", "codex"); err != nil {
+	if err := store.RequestSave(ctx, "s1", "r1", "原始问题", "codex", "", ""); err != nil {
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	row := db.SessionTurn{

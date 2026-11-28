@@ -54,8 +54,10 @@ type SessionTurn struct {
 	RecoveryError      string     `json:"recovery_error" gorm:"type:text"`
 	CreatedAt          time.Time  `json:"created_at" gorm:"index;not null"` // 创建时间
 	CompletedAt        *time.Time `json:"completed_at"`                     // 完成时间
-	ModelContextWindow int64      `json:"modelContextWindow"`               // 模型最大上下文窗口
-	TokenUsage         TokenUsage `json:"last" gorm:"embedded"`             // 本轮交互用量
+	SourceChannel      string     `json:"source_channel,omitempty" gorm:"index;type:varchar(64)"`
+	SourceAccountID    string     `json:"source_account_id,omitempty" gorm:"type:varchar(64)"`
+	ModelContextWindow int64      `json:"modelContextWindow"`   // 模型最大上下文窗口
+	TokenUsage         TokenUsage `json:"last" gorm:"embedded"` // 本轮交互用量
 }
 
 const (
@@ -255,7 +257,7 @@ type ISession interface {
 	// LastThread 查询session对应的最后thread
 	LastThread(ctx context.Context, sessionID string, agent string) *SessionThread
 	// RequestSave 请求保存
-	RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string) error
+	RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string, sourceChannel string, sourceAccountID string) error
 	// TurnSave 会话信息保存
 	TurnSave(ctx context.Context, turn *SessionTurn) error
 	// TurnQueryByID 会话信息查询
@@ -327,7 +329,7 @@ func (s *sessionDefautStorage) LastThread(ctx context.Context, sessionID string,
 	return nil
 }
 
-func (s *sessionDefautStorage) RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string) error {
+func (s *sessionDefautStorage) RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string, sourceChannel string, sourceAccountID string) error {
 	return nil
 }
 
@@ -484,13 +486,15 @@ func (s *sessionStorage) LastThread(ctx context.Context, sessionID string, agent
 	return thread
 }
 
-func (s *sessionStorage) RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string) error {
+func (s *sessionStorage) RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string, sourceChannel string, sourceAccountID string) error {
 	req := &SessionTurn{
-		SessionID: sessionID,
-		ReqID:     reqID,
-		Question:  quest,
-		CreatedAt: time.Now(),
-		Agent:     agent,
+		SessionID:       sessionID,
+		ReqID:           reqID,
+		Question:        quest,
+		CreatedAt:       time.Now(),
+		Agent:           agent,
+		SourceChannel:   sourceChannel,
+		SourceAccountID: sourceAccountID,
 	}
 	return s.db.WithContext(ctx).Save(req).Error
 }

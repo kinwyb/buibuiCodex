@@ -168,6 +168,12 @@ func (b *Bridge) convert(event *types.Event) *protocol.Envelope {
 		Event: string(event.Type),
 		Agent: agentOf(event),
 	}
+	if event.Delegation != nil {
+		data.Source = &protocol.TaskSourceData{
+			Channel:   event.Delegation.Origin.Channel,
+			AccountID: event.Delegation.Origin.AccountID,
+		}
+	}
 
 	if msg := event.Message; msg != nil {
 		data.Role = string(msg.Role)

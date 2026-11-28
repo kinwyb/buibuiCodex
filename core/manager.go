@@ -644,7 +644,21 @@ func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.A
 		questV, _ := json.Marshal(state.Input.Media)
 		quest = string(questV)
 	}
-	dbErr := m.dataStorage.Session().RequestSave(ctx, state.SessionID, state.ReqID, quest, agent.AgentID())
+	sourceChannel := ""
+	sourceAccountID := ""
+	if state.Input.Delegation != nil {
+		sourceChannel = state.Input.Delegation.Origin.Channel
+		sourceAccountID = state.Input.Delegation.Origin.AccountID
+	}
+	dbErr := m.dataStorage.Session().RequestSave(
+		ctx,
+		state.SessionID,
+		state.ReqID,
+		quest,
+		agent.AgentID(),
+		sourceChannel,
+		sourceAccountID,
+	)
 	if dbErr != nil {
 		slog.Error("failed to save request", "error", dbErr)
 	}

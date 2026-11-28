@@ -27,7 +27,7 @@ func TestTurnRecoveryUsesLogicalAndRunIDs(t *testing.T) {
 	if err := s.ThreadSave(ctx, &SessionThread{ThreadID: "t1", SessionID: "s1", Agent: "codex"}); err != nil {
 		t.Fatalf("保存 thread 失败: %v", err)
 	}
-	if err := s.RequestSave(ctx, "s1", "r1", "问题", "codex"); err != nil {
+	if err := s.RequestSave(ctx, "s1", "r1", "问题", "codex", "", ""); err != nil {
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	if err := s.TurnSave(ctx, &SessionTurn{
@@ -41,7 +41,7 @@ func TestTurnRecoveryUsesLogicalAndRunIDs(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("保存 turn 失败: %v", err)
 	}
-	if err := s.RequestSave(ctx, "s1", "legacy", "历史失败", "codex"); err != nil {
+	if err := s.RequestSave(ctx, "s1", "legacy", "历史失败", "codex", "", ""); err != nil {
 		t.Fatalf("保存历史请求失败: %v", err)
 	}
 	if err := s.TurnSave(ctx, &SessionTurn{ReqID: "legacy", TurnID: "legacy-1", RunTurnID: "legacy-1", ThreadID: "t1", SessionID: "s1", Agent: "codex"}); err != nil {
@@ -132,7 +132,7 @@ func TestInitBackfillsLegacyRunTurnID(t *testing.T) {
 	s := data.Session()
 	ctx := context.Background()
 
-	if err := s.RequestSave(ctx, "s1", "r1", "旧问题", "codex"); err != nil {
+	if err := s.RequestSave(ctx, "s1", "r1", "旧问题", "codex", "", ""); err != nil {
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	if err := s.TurnSave(ctx, &SessionTurn{

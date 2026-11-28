@@ -39,6 +39,7 @@
 | 通用委派总线 | `core/delegation.Bus`，WS 只是 `web` 类型执行器 | 后续桌面、RPA 等执行器可注册同一总线，渠道不反向依赖 WS |
 | 执行器目标 ID | 直接使用已有 `viewerID`，ready 时必须等于连接 `ViewerID()` | 避免新增第二套标签页标识 |
 | 执行会话 | `ws_<userID>_twin_<viewerID>` | 与普通聊天解耦，浏览器仍可按 session 收到 UI RPC |
+| 任务来源 | `{channel, accountID}` | 实时帧与历史轮次都携带来源，后续接入渠道可动态展示 |
 | 待执行会话 ID | `twin_<viewerID>` | 满足现有 `Channel_UserID_ChatID` 规则 |
 | 多标签策略 | 单用户单活动执行器；有空闲时新标签接管，旧标签撤销 | 避免广播后先回执者操作 |
 | 忙碌时接管 | 拒绝 ready/unready，返回 `executor_busy` | 防止中途换页或关闭导致任务丢失 |

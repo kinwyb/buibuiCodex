@@ -242,6 +242,12 @@ func toHistoryTurns(list []db.SessionTurn) []protocol.HistoryTurn {
 			Completed: t.IsCompleted,
 			CreatedAt: millis(t.CreatedAt),
 		}
+		if t.SourceChannel != "" {
+			item.Source = &protocol.TaskSourceData{
+				Channel:   t.SourceChannel,
+				AccountID: t.SourceAccountID,
+			}
+		}
 		if t.CompletedAt != nil {
 			item.CompletedAt = millis(*t.CompletedAt)
 		}

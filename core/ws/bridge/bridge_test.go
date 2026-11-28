@@ -58,6 +58,26 @@ func TestConvertMessageCompleted(t *testing.T) {
 	}
 }
 
+func TestConvertIncludesDelegationSource(t *testing.T) {
+	b := New(Options{Channel: "ws"})
+	env := b.convert(&types.Event{
+		SessionID: "ws_u1_twin_viewer-a",
+		Type:      types.EventUserMessageCompleted,
+		Channel:   "ws",
+		Message:   &types.Message{Role: types.RoleUser, Content: "查询订单"},
+		Delegation: &types.DelegationContext{
+			Origin: types.DelegationOrigin{Channel: "wxcom:work", AccountID: "bot-1"},
+		},
+	})
+	var data protocol.AgentData
+	if err := env.DecodeData(&data); err != nil {
+		t.Fatalf("解析载荷失败: %v", err)
+	}
+	if data.Source == nil || data.Source.Channel != "wxcom:work" || data.Source.AccountID != "bot-1" {
+		t.Fatalf("来源字段不符合预期: %+v", data.Source)
+	}
+}
+
 func TestConvertError(t *testing.T) {
 	b := New(Options{Channel: "ws"})
 	env := b.convert(&types.Event{

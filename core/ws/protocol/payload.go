@@ -10,7 +10,7 @@ import (
 )
 
 // AgentData KindAgent 的载荷。
-// 只暴露前端需要的字段，避免 channel / accountID 等内部概念外泄。
+// 只暴露前端需要的字段；数字分身来源统一收敛在 Source，不直接暴露内部会话字段。
 //
 // # 流式渲染语义
 //
@@ -61,6 +61,8 @@ type AgentData struct {
 	ToolCalls []types.ToolCall `json:"toolCalls,omitempty"`
 	// Media 媒体文件
 	Media []types.Media `json:"media,omitempty"`
+	// Source 数字分身任务的来源渠道；普通 Web 会话为空。
+	Source *TaskSourceData `json:"source,omitempty"`
 	// Approval 审批信息，仅 approval 事件携带
 	Approval *ApprovalData `json:"approval,omitempty"`
 	// UserInput 结构化提问，仅 user_input 事件携带
@@ -76,6 +78,12 @@ type AgentData struct {
 	// 回放为避免一次拉爆载荷，会对超长文本（思考、命令输出、工具结果）做截断。
 	// 实时事件不会置位。
 	Truncated bool `json:"truncated,omitempty"`
+}
+
+// TaskSourceData 归一化后的任务来源，用于前端展示动态来源标签。
+type TaskSourceData struct {
+	Channel   string `json:"channel"`
+	AccountID string `json:"accountID,omitempty"`
 }
 
 // ApprovalData 审批请求
@@ -373,6 +381,8 @@ type HistoryTurn struct {
 	Completed   bool   `json:"completed"`
 	CreatedAt   int64  `json:"createdAt"`
 	CompletedAt int64  `json:"completedAt,omitempty"`
+	// Source 本轮任务的来源渠道；普通 Web 轮次为空。
+	Source *TaskSourceData `json:"source,omitempty"`
 	// Usage 本轮 token 用量：只有 Last（本轮）与 ModelContextWindow 有值，
 	// Total 留空，对话累计看 HistoryThread.Usage。老数据没有记录时为 nil。
 	Usage *types.TokenUsage `json:"usage,omitempty"`

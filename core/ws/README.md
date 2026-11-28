@@ -221,7 +221,9 @@ server ──> command ──> replay ──> protocol
 | `finished` | 本轮结束 |
 | `token_usage` | token 用量更新（`data.usage`，见 3.3.1） |
 
-data 结构见 `protocol.AgentData`：`event`、`agent`、`role`、`delta`、`content`、`reasoning`、`toolCalls`、`media`、`approval`、`usage`、`error`、`meta`、`truncated`。
+data 结构见 `protocol.AgentData`：`event`、`agent`、`role`、`delta`、`content`、`reasoning`、`toolCalls`、`media`、`source`、`approval`、`usage`、`error`、`meta`、`truncated`。
+
+数字分身任务的 `source` 为受信任来源 `{channel, accountID}`，前端按渠道动态展示来源标签；普通 Web 会话为空。
 
 `toolCalls[].type` 标明工具来源，前端据此区分渲染：`command`（Shell 命令）、`web_search`（联网搜索）、
 `function`（本服务执行的动态工具，工具组在 `extra.namespace`）、
@@ -798,6 +800,7 @@ WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根
 - `completed=false` 的轮次表示请求已落库但未完成（例如进程重启导致中断），可展示为「已中断」。
 - 补发基于**数据库轮次**而非事件缓冲：断线期间正在生成的那一轮不补逐帧内容，重连后由后续事件或 `message_completed` 覆盖收敛。
 - `usage` 分两级：`threads[].usage.total` 是对话累计，`turns[].usage.last` 是该轮消耗（另含 `modelContextWindow`）；没有用量记录时字段省略。`frames` 里不重放 `token_usage`，用量看这两处即可。
+- `turns[].source` 记录该轮任务的来源渠道与账号，历史用户消息据此显示动态来源。
 
 #### 执行过程（frames）
 

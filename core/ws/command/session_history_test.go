@@ -51,7 +51,7 @@ func TestSessionHistoryGroupsByThread(t *testing.T) {
 			{ThreadID: "t2", SessionID: "s1", Agent: "coder"}, // 无轮次，应被跳过
 		},
 		turns: map[string][]db.SessionTurn{
-			"t1": {{ReqID: "r1", ThreadID: "t1", TurnID: "u1", Agent: "codex", Question: "q1", Answer: "a1", IsCompleted: true, Seq: 7}},
+			"t1": {{ReqID: "r1", ThreadID: "t1", TurnID: "u1", Agent: "codex", Question: "q1", Answer: "a1", IsCompleted: true, Seq: 7, SourceChannel: "wxcom:work", SourceAccountID: "bot-1"}},
 		},
 	}
 	reg, hub := newTestRegistryWithTurns(nil, nil, reader)
@@ -74,6 +74,9 @@ func TestSessionHistoryGroupsByThread(t *testing.T) {
 	}
 	if th.Turns[0].ReqID != "r1" || th.Turns[0].Seq != 7 || !th.Turns[0].Completed {
 		t.Fatalf("轮次内容不符合预期: %+v", th.Turns[0])
+	}
+	if th.Turns[0].Source == nil || th.Turns[0].Source.Channel != "wxcom:work" || th.Turns[0].Source.AccountID != "bot-1" {
+		t.Fatalf("历史轮次应携带任务来源: %+v", th.Turns[0].Source)
 	}
 	if hub.SessionCount() != 1 {
 		t.Fatalf("拉取历史后应订阅该会话，实际订阅数 %d", hub.SessionCount())

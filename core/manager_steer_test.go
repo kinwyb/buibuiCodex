@@ -109,7 +109,7 @@ func TestCancelSessionCompletesRunningTurn(t *testing.T) {
 	ctx := context.Background()
 	sessionID := "ws_u1_c1"
 	reqID := "req-running"
-	if err := manager.dataStorage.Session().RequestSave(ctx, sessionID, reqID, "问题", agent.AgentID()); err != nil {
+	if err := manager.dataStorage.Session().RequestSave(ctx, sessionID, reqID, "问题", agent.AgentID(), "", ""); err != nil {
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	if err := manager.dataStorage.Session().TurnSave(ctx, &db.SessionTurn{
@@ -146,7 +146,7 @@ func TestCancelSessionFailureKeepsTurnRunning(t *testing.T) {
 	ctx := context.Background()
 	sessionID := "ws_u1_c1"
 	reqID := "req-running"
-	if err := manager.dataStorage.Session().RequestSave(ctx, sessionID, reqID, "问题", agent.AgentID()); err != nil {
+	if err := manager.dataStorage.Session().RequestSave(ctx, sessionID, reqID, "问题", agent.AgentID(), "", ""); err != nil {
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	manager.sequence = &sessionSequence{

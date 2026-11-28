@@ -16,7 +16,7 @@ func TestListBySeqOrderTakesDescPageButReturnsAscending(t *testing.T) {
 	s := data.Session()
 	ctx := context.Background()
 	for _, reqID := range []string{"r1", "r2", "r3", "r4", "r5"} {
-		if err := s.RequestSave(ctx, "s1", reqID, "问题", "codex"); err != nil {
+		if err := s.RequestSave(ctx, "s1", reqID, "问题", "codex", "", ""); err != nil {
 			t.Fatalf("保存请求失败: %v", err)
 		}
 	}

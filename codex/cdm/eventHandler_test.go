@@ -170,7 +170,7 @@ func TestTurnEventInterruptedKeepsRecoveryStatus(t *testing.T) {
 	defer data.Close()
 	sess := data.Session()
 	ctx := context.Background()
-	if err := sess.RequestSave(ctx, "s1", "r1", "问题", "codex"); err != nil {
+	if err := sess.RequestSave(ctx, "s1", "r1", "问题", "codex", "", ""); err != nil {
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	if err := sess.TurnSave(ctx, &db.SessionTurn{

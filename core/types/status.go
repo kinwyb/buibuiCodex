@@ -70,6 +70,7 @@ func (s *State) BuildEvent() *Event {
 		ret.SenderID = s.SessionID
 		ret.ChatID = s.Input.ChatID
 		ret.Metadata = s.Input.Metadata
+		ret.Delegation = s.Input.Delegation
 	}
 	return ret
 }
