@@ -533,18 +533,22 @@ core.Manager          mapMediaToContainer 把文件移到该 agent 的 <WorkSpac
 ```
 agent 调 send_file 工具
   ↓ 工具层已做 ToHost（容器路径 → 宿主机路径）
-bus.SyncMessage(send_file)  按 event.Channel 路由
-  ↓
-server.handleSyncRequest    登记文件 → 推一帧 kind=agent / type=tool_completed
-  ↓                          data.media[0].url = /ws/files/<id>
-浏览器收到附件卡片，可下载或内联预览
+  ├─ bus.SyncMessage(channel=ws)
+  │    ↓
+  │  server.handleSyncRequest  登记文件 → 推一帧 kind=agent / type=tool_completed
+  │    ↓                        data.media[0].url = /ws/files/<id>
+  │  浏览器收到附件卡片，可下载或内联预览
+  │
+  └─ 数字分身任务额外投递 Delegation.Origin.Channel
+       ↓
+     wxcom.handleSendFileRequest  上传并发送到企业微信来源会话
 ```
 
-这条路由的键就是渠道标识 `channel`。**它必须是 `ws`**：与 wxcom 共用标识
-（例如 `wxcom:work`）时，`send_file` 会被企业微信通道接管，文件真的发到
-企业微信会话里，web 端收不到任何东西。改这个值等于关掉文件回传，
-同时会话键前缀从 `ws_<userID>_<chatID>` 变成 `<channel>_<userID>_<chatID>`，
-历史会话会对不上——确有需要时再改。
+普通 Web 会话只有一个目标，仍按 `event.Channel=ws` 发送。数字分身任务会同时
+投递 Web 检测台和 `Delegation.Origin.Channel`，但成功与否只看来源渠道：
+Web 检测台失败仅记日志，不影响工具结果；来源渠道失败则工具返回失败。
+WS 的 `channel` 配置本身仍应保持 `ws`，因为它同时决定会话键前缀；
+不要为了给企业微信发文件而修改这个值。
 
 安全约定：
 
@@ -1006,8 +1010,8 @@ r.Register(protocol.TypeSessionPin, r.sessionPin)
     `ui request timeout after 2s`）。正确做法是 `routeQueue.submit` 排队，见 3.7 与 `command/preflow_queue.go`。
     同理，agent 的界面工具走的是另一条链路（`core.UIBridge` → `Server.Request`），不在读循环上，才允许同步等。
 13. **`channel` 不要随便改**。它同时是会话键前缀和 `bus.SyncMessage` 的路由键（见 3.8）。
-    改成 `wxcom:work` 之类会立刻失去两点：`send_file` 的文件被对应通道接管、web 端收不到；
-    以及历史会话因为前缀不一致而查不出来。要改就得同时迁移 `sessions` 里的旧键。
+    改成 `wxcom:work` 之类会导致历史会话因为前缀不一致而查不出来。数字分身任务的文件
+    双投递由 `SendFileTool` 根据 `Delegation.Origin` 单独路由，不靠修改 WS channel。
 14. **文件路径不要在命令层转成容器路径**。`chat.send` 执行时还不知道最终哪个 agent 处理，
     各 agent 的工作区映射也不同。统一交给 `core.Manager.mapMediaToContainer`（投递前调用），
     它会移动文件并换成 `/tmp/...`。提前转换会得到一个容器里不存在、宿主机上也找不到的路径。

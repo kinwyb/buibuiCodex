@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"mime"
 	"net/url"
 	"os"
@@ -101,11 +102,36 @@ func (t *SendFileTool) Execute(ctx context.Context, state *types.State, params m
 			},
 		},
 	}
-	resp, err := t.bus.SyncMessage(ctx, types.SyncMessageTypeSendFile, request)
+	sendFile := func(target *types.Event) (*types.InputMessage, error) {
+		resp, err := t.bus.SyncMessage(ctx, types.SyncMessageTypeSendFile, target)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", target.Channel, err)
+		}
+		if resp == nil {
+			return nil, fmt.Errorf("%s 不支持发送文件", target.Channel)
+		}
+		return resp, nil
+	}
+
+	if state.Input == nil || state.Input.Delegation == nil {
+		return sendFile(request)
+	}
+
+	// Web 检测台只做旁路观测，失败不影响企业微信来源的成功判定。
+	if _, err := sendFile(request); err != nil {
+		slog.Warn("send_file web observer failed", "channel", request.Channel, "chat_id", request.ChatID, "error", err)
+	}
+
+	origin := state.Input.Delegation.Origin
+	originRequest := *request
+	originRequest.Channel = origin.Channel
+	originRequest.AccountID = origin.AccountID
+	originRequest.SenderID = origin.SenderID
+	originRequest.ChatID = origin.ChatID
+	resp, err := sendFile(&originRequest)
 	if err != nil {
 		return nil, fmt.Errorf("发送失败: %w", err)
 	}
-
 	return resp, nil
 }
 
