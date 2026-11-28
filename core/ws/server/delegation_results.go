@@ -1,0 +1,135 @@
+package server
+
+import (
+	"context"
+	"time"
+
+	"github.com/kinwyb/buibuiCodex/core/types"
+)
+
+const delegatedReplyTimeout = 10 * time.Second
+
+type delegatedTask struct {
+	ReqID     string
+	UserID    string
+	SessionID string
+	TargetID  string
+	Origin    types.DelegationOrigin
+	LastText  string
+}
+
+func (s *Server) trackDelegatedTask(task *delegatedTask) {
+	s.delegationMu.Lock()
+	s.delegatedTasks[task.ReqID] = task
+	s.delegationMu.Unlock()
+}
+
+func (s *Server) dropDelegatedTask(reqID string) {
+	s.delegationMu.Lock()
+	delete(s.delegatedTasks, reqID)
+	s.delegationMu.Unlock()
+}
+
+func (s *Server) takeDelegatedTask(reqID string) (*delegatedTask, bool) {
+	s.delegationMu.Lock()
+	defer s.delegationMu.Unlock()
+	task, ok := s.delegatedTasks[reqID]
+	if ok {
+		delete(s.delegatedTasks, reqID)
+	}
+	return task, ok
+}
+
+func (s *Server) hasActiveDelegatedTask(userID string) bool {
+	s.delegationMu.Lock()
+	defer s.delegationMu.Unlock()
+	for _, task := range s.delegatedTasks {
+		if task.UserID == userID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) runDelegationResults(ctx context.Context) {
+	defer s.delegationWG.Done()
+	if s.opts.Bus == nil {
+		return
+	}
+	sub, err := s.opts.Bus.SubscribeEvent()
+	if err != nil {
+		s.log.Error("delegation result subscription failed", "error", err)
+		return
+	}
+	defer sub.Close()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case event, ok := <-sub.Channel:
+			if !ok {
+				return
+			}
+			s.handleDelegationResult(event)
+		}
+	}
+}
+
+func (s *Server) handleDelegationResult(event *types.Event) {
+	if event == nil || event.ReqID == "" {
+		return
+	}
+	switch event.Type {
+	case types.EventMessageCompleted:
+		if event.Message == nil || event.Message.Content == "" {
+			return
+		}
+		s.delegationMu.Lock()
+		if task := s.delegatedTasks[event.ReqID]; task != nil {
+			task.LastText = event.Message.Content
+		}
+		s.delegationMu.Unlock()
+	case types.EventError:
+		if !event.Terminal {
+			return
+		}
+		task, ok := s.takeDelegatedTask(event.ReqID)
+		if !ok {
+			return
+		}
+		content := "分身执行失败"
+		if event.Message != nil && event.Message.Content != "" {
+			content = "分身执行失败：" + event.Message.Content
+		}
+		s.sendDelegatedResult(task, content)
+	case types.EventFinished:
+		task, ok := s.takeDelegatedTask(event.ReqID)
+		if !ok {
+			return
+		}
+		content := task.LastText
+		if content == "" {
+			content = "任务已完成，但系统未返回文本结果"
+		}
+		s.sendDelegatedResult(task, content)
+	}
+}
+
+func (s *Server) sendDelegatedResult(task *delegatedTask, content string) {
+	if s.opts.DelegationReplies == nil {
+		s.log.Warn("delegation reply sink unavailable", "task", task.ReqID, "target", task.TargetID)
+		return
+	}
+	go func() {
+		parent := s.ctx
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(parent, delegatedReplyTimeout)
+		defer cancel()
+		if err := s.opts.DelegationReplies.SendDelegatedText(ctx, task.Origin.Channel, task.Origin.ChatID, content); err != nil {
+			s.log.Error("send delegation result failed", "task", task.ReqID, "channel", task.Origin.Channel, "error", err)
+		}
+	}()
+}

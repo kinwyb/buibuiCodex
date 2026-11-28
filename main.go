@@ -94,23 +94,24 @@ func main() {
 
 	// WS 与通道管理器先完成装配，外部通道最后启动；数字分身实现可通过
 	// channel.Manager.SetDelegator 在 StartAll 之前注入。
+	channelManager := channel.NewManager(msgBus)
 	var wsServer *ws.Server
 	if cfg.WebSocket != nil && cfg.WebSocket.Enabled {
 		wsServer = ws.New(ws.Options{
-			Config:     cfg.WebSocket,
-			Delegation: cfg.Delegation,
-			Bus:        msgBus,
-			Canceller:  manager,
-			Approver:   manager,
-			Agents:     manager,
-			Turns:      dataStorage.Session(),
+			Config:            cfg.WebSocket,
+			Delegation:        cfg.Delegation,
+			Bus:               msgBus,
+			Canceller:         manager,
+			Approver:          manager,
+			Agents:            manager,
+			Turns:             dataStorage.Session(),
+			DelegationReplies: channelManager,
 			// agent 工作区浏览（配置 websocket.agent_files 才生效）
 			AgentFiles: manager,
 			Logger:     slog.Default(),
 		})
 	}
 
-	channelManager := channel.NewManager(msgBus)
 	delegationBus := delegation.NewBus()
 	if wsServer != nil {
 		if err = delegationBus.Register(types.ExecutorWeb, wsServer); err != nil {

@@ -253,6 +253,19 @@ func (m *Manager) SetDelegator(d Delegator) {
 	m.delegator = d
 }
 
+// SendDelegatedText 把数字分身最终结果发回指定来源通道。
+func (m *Manager) SendDelegatedText(ctx context.Context, channelName, chatID, text string) error {
+	ch, ok := m.Get(channelName)
+	if !ok {
+		return fmt.Errorf("channel %s not found", channelName)
+	}
+	sender, ok := ch.(TextSender)
+	if !ok {
+		return fmt.Errorf("channel %s does not support delegated text", channelName)
+	}
+	return sender.SendText(ctx, chatID, text)
+}
+
 // InitializeFromConfig 从配置自动初始化所有 Channel
 // 每个工厂从 ChannelsConfig 中提取自己需要的配置字段
 func (m *Manager) InitializeFromConfig(ctx context.Context, cfg *config.ChannelsConfig) error {

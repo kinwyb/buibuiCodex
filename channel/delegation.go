@@ -13,3 +13,8 @@ type Delegator interface {
 	Delegate(ctx context.Context, req types.DelegationRequest) (*types.DelegationResult, error)
 	CancelLatest(ctx context.Context, executor types.ExecutorType, origin types.DelegationOrigin) (bool, error)
 }
+
+// TextSender 向通道主动发送一段最终文本。
+type TextSender interface {
+	SendText(ctx context.Context, chatID string, content string) error
+}
