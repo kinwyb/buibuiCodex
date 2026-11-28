@@ -18,3 +18,8 @@ type Delegator interface {
 type TextSender interface {
 	SendText(ctx context.Context, chatID string, content string) error
 }
+
+// DigitalTwinSwitch 支持运行时启停数字分身的通道。
+type DigitalTwinSwitch interface {
+	SetDigitalTwinEnabled(enabled bool)
+}
