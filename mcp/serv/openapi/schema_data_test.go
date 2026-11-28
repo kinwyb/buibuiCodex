@@ -106,6 +106,42 @@ func TestEncodeSchemaDataEmptyArrayOmitsSchemaAndPage(t *testing.T) {
 	}
 }
 
+func TestCompactSchemaWireIncludesFieldIndexes(t *testing.T) {
+	schema := CompactSchema{
+		Kind: "object",
+		Fields: []CompactField{
+			{Name: "ProductName", Type: CompactSchema{Kind: "string", Description: "款式名称"}},
+			{Name: "Details", Type: CompactSchema{
+				Kind: "array",
+				Items: &CompactSchema{
+					Kind: "object",
+					Fields: []CompactField{
+						{Name: "StyleCode", Type: CompactSchema{Kind: "string", Description: "款号"}},
+						{Name: "Qty", Type: CompactSchema{Kind: "integer", Description: "数量"}},
+					},
+				},
+			}},
+		},
+	}
+	wire := compactSchemaWire(&schema).([]any)
+	fields := wire[2].([]any)
+	if fields[0].([]any)[0] != 0 || fields[0].([]any)[1] != "ProductName" {
+		t.Fatalf("first field = %#v", fields[0])
+	}
+	details := fields[1].([]any)
+	if details[0] != 1 || details[1] != "Details" {
+		t.Fatalf("details field = %#v", details)
+	}
+	item := details[3].([]any)[2].([]any)
+	itemFields := item[2].([]any)
+	if itemFields[0].([]any)[0] != 0 || itemFields[0].([]any)[1] != "StyleCode" {
+		t.Fatalf("nested first field = %#v", itemFields[0])
+	}
+	if itemFields[1].([]any)[0] != 1 || itemFields[1].([]any)[1] != "Qty" {
+		t.Fatalf("nested second field = %#v", itemFields[1])
+	}
+}
+
 func TestEncodeSchemaDataObjectFallsBackForDuplicateDescription(t *testing.T) {
 	schema := CompactSchema{
 		Kind: "object",
@@ -190,7 +226,7 @@ func TestEncodeSchemaDataLargeResultUsesFile(t *testing.T) {
 		t.Fatalf("meta = %+v", preview.Meta)
 	}
 	if preview.Meta["fileHint"] != "文件内容是上方 data 数组本身：顶层就是 JSON 数组（[...]），不含 format/layout/schema/page；"+
-		"请用脚本或代码筛选、聚合、分页读取，只加载回答所需的字段和记录，不要一次性读取完整文件" {
+		"每条记录的列对应上方 schema 字段的 index；请用脚本或代码筛选、聚合、分页读取，只加载回答所需的字段和记录，不要一次性读取完整文件" {
 		t.Fatalf("file metadata = %+v", preview.Meta)
 	}
 	if len(preview.Data) != 3 {

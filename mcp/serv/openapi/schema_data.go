@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	schemaDataFormat       = "schema-data/v1"
+	schemaDataFormat       = "schema-data/v2"
 	schemaDataInlineLimit  = 5 * 1024
 	schemaDataPreviewLimit = 3
 )
@@ -164,7 +164,7 @@ func EncodeSchemaData(schema CompactSchema, data, page json.RawMessage) (string,
 			Shown: shown,
 			File:  fileURL,
 			FileHint: "文件内容是上方 data 数组本身：顶层就是 JSON 数组（[...]），不含 format/layout/schema/page；" +
-				"请用脚本或代码筛选、聚合、分页读取，只加载回答所需的字段和记录，不要一次性读取完整文件",
+				"每条记录的列对应上方 schema 字段的 index；请用脚本或代码筛选、聚合、分页读取，只加载回答所需的字段和记录，不要一次性读取完整文件",
 		},
 	}
 	previewBytes, err := json.Marshal(preview)
@@ -323,8 +323,9 @@ func hasRepeatedObject(schema *CompactSchema) bool {
 
 func schemaDataLayout() map[string]any {
 	return map[string]any{
-		"field": []string{"name", "required", "type"},
+		"field": []string{"index", "name", "required", "type"},
 		"type":  []string{"kind", "description", "children?"},
+		"data":  "记录值按 schema 字段的 index 排列",
 	}
 }
 
@@ -339,7 +340,7 @@ func compactSchemaWire(schema *CompactSchema) any {
 			if field.Required {
 				required = 1
 			}
-			fields = append(fields, []any{field.Name, required, compactSchemaWire(&field.Type)})
+			fields = append(fields, []any{i, field.Name, required, compactSchemaWire(&field.Type)})
 		}
 		wire = append(wire, fields)
 	case "array":

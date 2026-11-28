@@ -1,23 +1,24 @@
 # OpenAPI 紧凑输出协议
 
-`schema-data/v1` 用于把 typed API 响应转换成大模型易读、低 token 的位置数组。
+`schema-data/v2` 用于把 typed API 响应转换成大模型易读、低 token 的位置数组。
 字段名和描述只出现一次，数据行只保留值。
 
 ## 协议
 
 ```json
 {
-  "format": "schema-data/v1",
+  "format": "schema-data/v2",
   "layout": {
-    "field": ["name", "required", "type"],
-    "type": ["kind", "description", "children?"]
+    "field": ["index", "name", "required", "type"],
+    "type": ["kind", "description", "children?"],
+    "data": "记录值按 schema 字段的 index 排列"
   },
   "schema": ["array", "", [
-    ["name", 1, ["string", "物料名称"]],
-    ["code", 1, ["string", "物料编码"]],
-    ["materialconvert", 0, ["array", "计量单位集合", ["object", "", [
-      ["measdoc", 1, ["string", "单位名称"]],
-      ["measrate", 1, ["string", "转换率"]]
+    [0, "name", 1, ["string", "物料名称"]],
+    [1, "code", 1, ["string", "物料编码"]],
+    [2, "materialconvert", 0, ["array", "计量单位集合", ["object", "", [
+      [0, "measdoc", 1, ["string", "单位名称"]],
+      [1, "measrate", 1, ["string", "转换率"]]
     ]]]]
   ]],
   "data": [
@@ -26,8 +27,9 @@
 }
 ```
 
-- `field` 元组固定为字段名、必填标记、类型。
+- `field` 元组固定为字段下标、字段名、必填标记、类型。
 - `type` 元组固定为类型、中文描述、子类型。
+- `index` 从 `0` 开始，每条记录直接按下标取值，不需要手数字段位置；嵌套对象各自从 `0` 开始。
 - `required` 使用 `1/0`。
 - 位置格式中，object 的数据是位置数组，顺序与 schema 字段顺序一致。
 - array 保持原顺序；map 保持 JSON 对象；raw 保留原始 JSON 值。
@@ -81,7 +83,7 @@
     "total": 300,
     "shown": 3,
     "file": "http://host/tmp_file?file=20261106xxx.json",
-    "fileHint": "文件内容是上方 data 数组本身：顶层就是 JSON 数组（[...]），不含 format/layout/schema/page；请用脚本或代码筛选、聚合、分页读取，只加载回答所需的字段和记录，不要一次性读取完整文件"
+    "fileHint": "文件内容是上方 data 数组本身：顶层就是 JSON 数组（[...]），不含 format/layout/schema/page；每条记录的列对应上方 schema 字段的 index；请用脚本或代码筛选、聚合、分页读取，只加载回答所需的字段和记录，不要一次性读取完整文件"
   }
 }
 ```

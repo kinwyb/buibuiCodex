@@ -57,3 +57,70 @@ func TestDyOrderListAcceptsDateRange(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDyOrderListSchemaIndexesMatchData(t *testing.T) {
+	oldDir, oldURL := serv.TmpDir, serv.TmpUrl
+	serv.TmpDir = t.TempDir()
+	serv.TmpUrl = "http://example.test/tmp_file"
+	t.Cleanup(func() {
+		serv.TmpDir = oldDir
+		serv.TmpUrl = oldURL
+	})
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"code": 0,
+			"data": [{
+				"DyOrderID": "order-1",
+				"ProductName": "女文胸",
+				"Qty": 45,
+				"SimpleTypeName": "开发样",
+				"StyleCode": "LM194A"
+			}],
+			"page": {"page": 1, "total": 1}
+		}`))
+	}))
+	defer server.Close()
+	edp.NewAPIClient(server.URL)
+
+	output, err := dyOrderList().Execute(&serv.UserInfo{Token: "token-1"}, serv.Param{
+		"StartDate": "2026-01-01",
+		"EndDate":   "2026-01-31",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct {
+		Schema []any `json:"schema"`
+		Data   []any `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(output), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	itemSchema := envelope.Schema[2].([]any)
+	fields := itemSchema[2].([]any)
+	row := envelope.Data[0].([]any)
+	want := map[string]any{
+		"DyOrderID":      "order-1",
+		"ProductName":    "女文胸",
+		"Qty":            float64(45),
+		"SimpleTypeName": "开发样",
+		"StyleCode":      "LM194A",
+	}
+	for _, rawField := range fields {
+		field := rawField.([]any)
+		name := field[1].(string)
+		expected, ok := want[name]
+		if !ok {
+			continue
+		}
+		index := int(field[0].(float64))
+		if row[index] != expected {
+			t.Fatalf("%s index %d = %#v, want %#v", name, index, row[index], expected)
+		}
+		delete(want, name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("fields not found in schema: %#v", want)
+	}
+}
