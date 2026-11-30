@@ -284,7 +284,7 @@ clientFromUserData()
 
 - WebSocket 开关、Host、Port、Path、超时、连接数、上传大小、文件保留时间。
 - Page Router。
-- Delegation 数字分身总开关和来源路由。
+- Delegation 数字分身总开关。
 - MCP Server。
 - Docker 镜像等运行级参数。
 

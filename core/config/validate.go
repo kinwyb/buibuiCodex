@@ -139,7 +139,7 @@ func (cfg *RuntimeConfig) validateChannels(agentNames map[string]struct{}) error
 	}
 
 	if cfg.Channels == nil {
-		return cfg.validateDelegationChannels(channelNames)
+		return nil
 	}
 
 	channels := cfg.Channels
@@ -224,26 +224,6 @@ func (cfg *RuntimeConfig) validateChannels(agentNames map[string]struct{}) error
 		}
 	}
 
-	return cfg.validateDelegationChannels(channelNames)
-}
-
-func (cfg *RuntimeConfig) validateDelegationChannels(channelNames map[string]struct{}) error {
-	if cfg.Delegation == nil {
-		return nil
-	}
-	for i, channelName := range cfg.Delegation.AllowedChannels {
-		channelName = strings.TrimSpace(channelName)
-		if channelName == "" {
-			continue
-		}
-		if _, ok := channelNames[channelName]; !ok {
-			return newValidationError(
-				fmt.Sprintf("delegation.allowed_channels[%d]", i),
-				"channel %q is not enabled or defined",
-				channelName,
-			)
-		}
-	}
 	return nil
 }
 

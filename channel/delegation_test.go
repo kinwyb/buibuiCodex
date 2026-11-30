@@ -335,7 +335,6 @@ func TestBaseChannelStopFallsBackToNormalSession(t *testing.T) {
 func TestDigitalTwinErrorText(t *testing.T) {
 	cases := []error{
 		delegation.ErrDelegationDisabled,
-		delegation.ErrChannelDenied,
 		delegation.ErrIdentityInvalid,
 		delegation.ErrTargetUnavailable,
 		errors.New("boom"),

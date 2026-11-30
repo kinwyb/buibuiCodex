@@ -2,29 +2,10 @@ package config
 
 import "testing"
 
-func TestDelegationConfigDefaultsClosedAndDeniesSources(t *testing.T) {
+func TestDelegationConfigDefaultsClosed(t *testing.T) {
 	var cfg *DelegationConfig
 	if cfg.IsEnabled() {
 		t.Fatal("未配置 delegation 时应默认关闭")
-	}
-	if cfg.AllowsChannel("wxcom:bot-main") {
-		t.Fatal("nil 数字分身配置不应放行来源渠道")
-	}
-}
-
-func TestDelegationConfigAllowsExactRegisteredChannel(t *testing.T) {
-	cfg := &DelegationConfig{
-		Enabled:         true,
-		AllowedChannels: []string{" wxcom:bot-main ", ""},
-	}
-	if !cfg.AllowsChannel("wxcom:bot-main") {
-		t.Fatal("配置的来源通道应允许")
-	}
-	if cfg.AllowsChannel("wxcom:other") {
-		t.Fatal("多账号来源必须精确匹配，不能按前缀放行")
-	}
-	if cfg.AllowsChannel("") {
-		t.Fatal("空来源通道不允许")
 	}
 }
 

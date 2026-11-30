@@ -89,33 +89,39 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 		}
 		ui.Column(c).Fill().Children(func() {
 			toolbar(c, s, actions)
-			ui.Divider(c)
+			ui.Divider(c).Margin(4, 12)
 			if s.Err != "" {
 				errorBanner(c, s, actions.Reload)
 			}
 			if s.Loading {
 				loadingRow(c)
 			}
-			ui.Scroll(c).Fill().Children(func() {
-				ui.Column(c).FillWidth().Padding(26, 30).Gap(20).Children(func() {
-					switch s.Page {
-					case state.PageAgents:
-						agentsPage(c, s.Agents, actions)
-					case state.PageProviders:
-						providersPage(c, s.Providers, actions)
-					case state.PageMCP:
-						mcpPage(c, s.MCP, actions)
-					case state.PageChannels:
-						channelsPage(c, s.Channels, actions)
-					case state.PageRuntime:
-						runtimePage(c, s.Runtime, actions)
-					case state.PageHistory:
-						historyPage(c, s.History, actions)
-					default:
-						overviewPage(c, s.Overview)
-					}
+			pageContent := func() {
+				switch s.Page {
+				case state.PageAgents:
+					agentsPage(c, s.Agents, actions)
+				case state.PageProviders:
+					providersPage(c, s.Providers, actions)
+				case state.PageMCP:
+					mcpPage(c, s.MCP, actions)
+				case state.PageChannels:
+					channelsPage(c, s.Channels, actions)
+				case state.PageRuntime:
+					runtimePage(c, s.Runtime, actions)
+				case state.PageHistory:
+					historyPage(c, s.History, actions)
+				default:
+					overviewPage(c, s.Overview)
+				}
+			}
+			switch s.Page {
+			case state.PageAgents, state.PageProviders, state.PageMCP, state.PageChannels, state.PageHistory:
+				ui.Column(c).FillWidth().Grow(1).Padding(26, 30).Gap(20).Children(pageContent)
+			default:
+				ui.Scroll(c).FillWidth().Grow(1).Children(func() {
+					ui.Column(c).FillWidth().Padding(26, 30).Gap(20).Children(pageContent)
 				})
-			})
+			}
 		})
 	})
 	connectionDialog(c, actions.Connection, actions)
@@ -128,7 +134,7 @@ func sidebar(c *ui.Context, page *state.Page, actions Actions) {
 			ui.Icon(c, iconOverview).Size(18, 18).TextColor(t.Accent)
 			ui.Text(c, "Buibui Config").Bold()
 		})
-		ui.Divider(c)
+		ui.Divider(c).Margin(4, 12)
 		selected := string(*page)
 		nav := ui.Sidebar(c, &selected, func() {
 			ui.SidebarSection(c, "配置", nil, func() {
@@ -143,7 +149,7 @@ func sidebar(c *ui.Context, page *state.Page, actions Actions) {
 		}).Grow(1).Label("配置模块")
 		nav.Changed()
 		*page = state.Page(selected)
-		ui.Divider(c)
+		ui.Divider(c).Margin(6, 12)
 		ui.Column(c).Padding(10, 12).Gap(8).Children(func() {
 			ui.Text(c, "服务连接").FontSize(11).TextColor(t.TextMuted)
 			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
@@ -293,9 +299,9 @@ func overviewPage(c *ui.Context, o api.Overview) {
 	}
 
 	ui.Text(c, "版本状态").FontSize(13).Bold().TextColor(t.TextMuted)
-	ui.Row(c).Gap(12).Wrap().Children(func() {
-		metric(c, "active revision", versionValue(o.RuntimeLoaded, o.ActiveRevision), 190, "active-revision")
-		metric(c, "running revision", versionValue(o.RuntimeLoaded, o.RunningRevision), 190, "running-revision")
+	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
+		metric(c, "active revision", versionValue(o.RuntimeLoaded, o.ActiveRevision), "active-revision")
+		metric(c, "running revision", versionValue(o.RuntimeLoaded, o.RunningRevision), "running-revision")
 		status := "状态未知"
 		hint := "尚未读取运行状态"
 		if o.RuntimeLoaded {
@@ -307,11 +313,11 @@ func overviewPage(c *ui.Context, o api.Overview) {
 				hint = "running revision 已是最新"
 			}
 		}
-		metricWithHint(c, "待重启状态", status, hint, 250, "restart-status")
+		metricWithHint(c, "待重启状态", status, hint, "restart-status")
 	})
 
 	ui.Text(c, "配置数量").FontSize(13).Bold().TextColor(t.TextMuted)
-	ui.Row(c).Gap(12).Wrap().Children(func() {
+	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
 		countMetric(c, "Agent", o.ConfigLoaded, o.AgentCount, "agent-count")
 		countMetric(c, "Provider", o.ConfigLoaded, o.ProviderCount, "provider-count")
 		countMetric(c, "MCP", o.ConfigLoaded, o.MCPCount, "mcp-count")
@@ -319,13 +325,13 @@ func overviewPage(c *ui.Context, o api.Overview) {
 	})
 }
 
-func metric(c *ui.Context, label, value string, width float32, testLabel string) {
-	metricWithHint(c, label, value, "", width, testLabel)
+func metric(c *ui.Context, label, value, testLabel string) {
+	metricWithHint(c, label, value, "", testLabel)
 }
 
-func metricWithHint(c *ui.Context, label, value, hint string, width float32, testLabel string) {
+func metricWithHint(c *ui.Context, label, value, hint, testLabel string) {
 	t := c.Theme()
-	ui.Column(c).Width(width).Padding(15, 16).Gap(5).Radius(8).
+	ui.Column(c).Grow(1).Padding(15, 16).Gap(5).Radius(8).
 		Background(t.Surface).Border(1, t.Border).Children(func() {
 		ui.Text(c, label).FontSize(12).TextColor(t.TextMuted)
 		ui.Text(c, value).FontSize(24).Bold().SingleLine()
@@ -340,12 +346,12 @@ func countMetric(c *ui.Context, label string, loaded bool, count int, testLabel 
 	if loaded {
 		value = strconv.Itoa(count)
 	}
-	metric(c, label, value, 150, testLabel)
+	metric(c, label, value, testLabel)
 }
 
 func agentsPage(c *ui.Context, page state.AgentPage, actions Actions) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, "Agent 配置").FontSize(26).Bold()
 			ui.Text(c, "编辑、保存候选版本并显式激活").TextColor(t.TextMuted)
@@ -404,7 +410,7 @@ func agentsPage(c *ui.Context, page state.AgentPage, actions Actions) {
 		agentListPanel(c, page, actions)
 	}, func() {
 		agentInspector(c, page, actions)
-	}).FillWidth().MinHeight(430).Disabled(page.Busy)
+	}).FillWidth().Grow(1).MinHeight(260).Disabled(page.Busy)
 }
 
 func moduleSplit(c *ui.Context, preferred *float32, fallback float32) *float32 {
@@ -426,7 +432,7 @@ func moduleSplit(c *ui.Context, preferred *float32, fallback float32) *float32 {
 
 func agentListPanel(c *ui.Context, page state.AgentPage, actions Actions) {
 	t := c.Theme()
-	ui.Column(c).FillHeight().Gap(10).Children(func() {
+	ui.Column(c).FillHeight().Gap(10).Padding(0, 18, 0, 0).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "Agent 列表").FontSize(14).Bold()
 			ui.Spacer(c)
@@ -452,12 +458,12 @@ func agentListPanel(c *ui.Context, page state.AgentPage, actions Actions) {
 			return page.Agents[row].Name
 		}
 		columns := []ui.TableColumn{
-			{Title: "名称", Width: 125, MinWidth: 90},
-			{Title: "默认", Width: 52, MinWidth: 46},
-			{Title: "Provider", Width: 90, MinWidth: 72},
-			{Title: "模型", Width: 110, MinWidth: 82},
-			{Title: "MCP", Width: 45, MinWidth: 38, Align: ui.End},
-			{Title: "记忆", Width: 45, MinWidth: 38},
+			{Title: "名称", Width: 100, MinWidth: 90},
+			{Title: "默认", Width: 50, MinWidth: 46},
+			{Title: "Provider", Width: 82, MinWidth: 72},
+			{Title: "模型", MinWidth: 80},
+			{Title: "MCP", Width: 58, MinWidth: 52, Align: ui.End},
+			{Title: "记忆", Width: 58, MinWidth: 52},
 		}
 		table := ui.Table(c, list, columns, len(page.Agents), func(row, col int) {
 			agent := page.Agents[row]
@@ -495,7 +501,7 @@ func agentListPanel(c *ui.Context, page state.AgentPage, actions Actions) {
 					ui.Text(c, "关").TextColor(t.TextMuted)
 				}
 			}
-		}).Height(430).Label("Agent 列表").Disabled(page.Busy || page.Dirty)
+		}).Grow(1).Label("Agent 列表").Disabled(page.Busy || page.Dirty)
 		if table.Changed() && selected >= 0 && selected < len(page.Agents) && actions.SelectAgent != nil {
 			actions.SelectAgent(page.Agents[selected].Name)
 		}
@@ -506,7 +512,7 @@ func agentInspector(c *ui.Context, page state.AgentPage, actions Actions) {
 	t := c.Theme()
 	draft := page.Draft
 	if !draft.New && draft.OriginalName == "" {
-		ui.Column(c).FillHeight().Center().Gap(8).Children(func() {
+		ui.Column(c).FillHeight().Center().Gap(8).Padding(0, 0, 0, 18).Children(func() {
 			ui.Text(c, "选择 Agent 开始编辑").Bold()
 			ui.Text(c, "也可以新增一个 Agent。").FontSize(12).TextColor(t.TextMuted)
 		})
@@ -518,103 +524,105 @@ func agentInspector(c *ui.Context, page state.AgentPage, actions Actions) {
 		}
 	}
 
-	ui.Column(c).FillHeight().Gap(14).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if draft.New {
-				ui.Text(c, "新增 Agent").FontSize(18).Bold()
-			} else {
-				ui.Text(c, "编辑 "+draft.OriginalName).FontSize(18).Bold()
-			}
-			ui.Spacer(c)
+	ui.Scroll(c).FillHeight().Children(func() {
+		ui.Column(c).FillWidth().Padding(0, 0, 0, 18).Gap(14).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				if draft.New {
+					ui.Text(c, "新增 Agent").FontSize(18).Bold()
+				} else {
+					ui.Text(c, "编辑 "+draft.OriginalName).FontSize(18).Bold()
+				}
+				ui.Spacer(c)
+				if page.CandidateRevision != 0 {
+					ui.Badge(c, "候选 v"+strconv.FormatUint(page.CandidateRevision, 10))
+				}
+			})
+
+			ui.Form(c, func() {
+				ui.Field(c, "名称", func() {
+					ui.TextInput(c, &draft.Name).ReadOnly(!draft.New).OnChange(update)
+				})
+				ui.Field(c, "描述", func() {
+					ui.TextArea(c, &draft.Description).Lines(3, 4).OnChange(update)
+				})
+				ui.Field(c, "Provider", func() {
+					ui.Combobox(c, &draft.Provider, page.ProviderOptions).OnChange(update)
+				})
+				ui.Field(c, "模型", func() {
+					ui.TextInput(c, &draft.Model).Label("Agent 模型").OnChange(update)
+				})
+				ui.Field(c, "Docker 镜像", func() {
+					ui.TextInput(c, &draft.DockerImage).OnChange(update)
+				})
+				ui.Field(c, "记忆", func() {
+					ui.Switch(c, &draft.EnableMemory).OnChange(update)
+				})
+				ui.Field(c, "默认 Agent", func() {
+					ui.Checkbox(c, &draft.IsDefault, "设为默认").OnChange(update)
+				})
+				ui.Field(c, "MCP", func() {
+					options := append([]string(nil), page.MCPOptions...)
+					if len(options) == 0 {
+						ui.Text(c, "当前配置中没有 MCP").FontSize(12).TextColor(t.TextMuted)
+						return
+					}
+					ui.Checkbox(c, &draft.UseAllMCP, "使用全部已启用 MCP").OnChange(func() {
+						switch {
+						case draft.UseAllMCP:
+							draft.MCP = nil
+						case len(draft.MCP) == 0:
+							draft.MCP = append([]string(nil), page.MCPOptions...)
+						}
+						update()
+					})
+					if draft.UseAllMCP {
+						ui.Text(c, "新 Agent 默认继承全部已启用 MCP。").FontSize(12).TextColor(t.TextMuted)
+						return
+					}
+					ui.Column(c).Gap(4).Children(func() {
+						for _, name := range options {
+							selected := slices.Contains(draft.MCP, name)
+							option := name
+							ui.Checkbox(c, &selected, option).OnChange(func() {
+								draft.MCP = toggleStrings(draft.MCP, option, selected)
+								if len(draft.MCP) == 0 {
+									draft.UseAllMCP = true
+								}
+								update()
+							})
+						}
+					})
+				})
+				ui.Field(c, "发布备注", func() {
+					ui.TextInput(c, &draft.Note).Placeholder("说明本次修改").OnChange(update)
+				})
+			})
+
 			if page.CandidateRevision != 0 {
-				ui.Badge(c, "候选 v"+strconv.FormatUint(page.CandidateRevision, 10))
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(10, 12).Radius(8).
+					Background(t.Warning.Alpha(0.1)).Border(1, t.Warning.Alpha(0.25)).Children(func() {
+					ui.Column(c).Gap(2).Children(func() {
+						ui.Text(c, fmt.Sprintf("候选 v%d 已保存，尚未激活。", page.CandidateRevision)).Bold()
+						ui.Text(c, "激活后 active 更新，running 保持不变直到服务重启。").FontSize(12).TextColor(t.TextMuted)
+					})
+				})
 			}
-		})
 
-		ui.Form(c, func() {
-			ui.Field(c, "名称", func() {
-				ui.TextInput(c, &draft.Name).ReadOnly(!draft.New).OnChange(update)
-			})
-			ui.Field(c, "描述", func() {
-				ui.TextArea(c, &draft.Description).Lines(3, 4).OnChange(update)
-			})
-			ui.Field(c, "Provider", func() {
-				ui.Combobox(c, &draft.Provider, page.ProviderOptions).OnChange(update)
-			})
-			ui.Field(c, "模型", func() {
-				ui.TextInput(c, &draft.Model).Label("Agent 模型").OnChange(update)
-			})
-			ui.Field(c, "Docker 镜像", func() {
-				ui.TextInput(c, &draft.DockerImage).OnChange(update)
-			})
-			ui.Field(c, "记忆", func() {
-				ui.Switch(c, &draft.EnableMemory).OnChange(update)
-			})
-			ui.Field(c, "默认 Agent", func() {
-				ui.Checkbox(c, &draft.IsDefault, "设为默认").OnChange(update)
-			})
-			ui.Field(c, "MCP", func() {
-				options := append([]string(nil), page.MCPOptions...)
-				if len(options) == 0 {
-					ui.Text(c, "当前配置中没有 MCP").FontSize(12).TextColor(t.TextMuted)
-					return
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				if page.Busy {
+					ui.Spinner(c).Size(16, 16)
+					ui.Text(c, "正在提交").FontSize(12).TextColor(t.TextMuted)
 				}
-				ui.Checkbox(c, &draft.UseAllMCP, "使用全部已启用 MCP").OnChange(func() {
-					switch {
-					case draft.UseAllMCP:
-						draft.MCP = nil
-					case len(draft.MCP) == 0:
-						draft.MCP = append([]string(nil), page.MCPOptions...)
-					}
+				ui.Spacer(c)
+				activate := ui.Button(c, "激活候选").Disabled(page.Busy || page.CandidateRevision == 0 || page.Dirty)
+				if activate.Clicked() && actions.ActivateAgent != nil {
+					actions.ActivateAgent()
+				}
+				if ui.PrimaryButton(c, "保存候选").Disabled(page.Busy).Clicked() && actions.SaveAgent != nil {
 					update()
-				})
-				if draft.UseAllMCP {
-					ui.Text(c, "新 Agent 默认继承全部已启用 MCP。").FontSize(12).TextColor(t.TextMuted)
-					return
+					actions.SaveAgent(draft)
 				}
-				ui.Column(c).Gap(4).Children(func() {
-					for _, name := range options {
-						selected := slices.Contains(draft.MCP, name)
-						option := name
-						ui.Checkbox(c, &selected, option).OnChange(func() {
-							draft.MCP = toggleStrings(draft.MCP, option, selected)
-							if len(draft.MCP) == 0 {
-								draft.UseAllMCP = true
-							}
-							update()
-						})
-					}
-				})
 			})
-			ui.Field(c, "发布备注", func() {
-				ui.TextInput(c, &draft.Note).Placeholder("说明本次修改").OnChange(update)
-			})
-		})
-
-		if page.CandidateRevision != 0 {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(10, 12).Radius(8).
-				Background(t.Warning.Alpha(0.1)).Border(1, t.Warning.Alpha(0.25)).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					ui.Text(c, fmt.Sprintf("候选 v%d 已保存，尚未激活。", page.CandidateRevision)).Bold()
-					ui.Text(c, "激活后 active 更新，running 保持不变直到服务重启。").FontSize(12).TextColor(t.TextMuted)
-				})
-			})
-		}
-
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if page.Busy {
-				ui.Spinner(c).Size(16, 16)
-				ui.Text(c, "正在提交").FontSize(12).TextColor(t.TextMuted)
-			}
-			ui.Spacer(c)
-			activate := ui.Button(c, "激活候选").Disabled(page.Busy || page.CandidateRevision == 0 || page.Dirty)
-			if activate.Clicked() && actions.ActivateAgent != nil {
-				actions.ActivateAgent()
-			}
-			if ui.PrimaryButton(c, "保存候选").Disabled(page.Busy).Clicked() && actions.SaveAgent != nil {
-				update()
-				actions.SaveAgent(draft)
-			}
 		})
 	})
 }

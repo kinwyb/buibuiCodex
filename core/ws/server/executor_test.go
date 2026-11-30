@@ -17,7 +17,7 @@ func executorTestServer(t *testing.T) *Server {
 	t.Cleanup(func() { msgBus.Close() })
 	return New(Options{
 		Config:     &config.WebSocketConfig{Enabled: true, SendBuffer: 8},
-		Delegation: &config.DelegationConfig{Enabled: true, AllowedChannels: []string{"wxcom:bot"}},
+		Delegation: &config.DelegationConfig{Enabled: true},
 		Bus:        msgBus,
 		Agents:     fakeAgents{"codex"},
 		Channel:    "ws",

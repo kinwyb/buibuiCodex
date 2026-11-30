@@ -16,7 +16,7 @@ type RuntimeConfig struct {
 	ManagerConfig
 	Channels   *ChannelsConfig   `json:"channels"`
 	WebSocket  *WebSocketConfig  `json:"websocket"`  // WebSocket 服务配置
-	Delegation *DelegationConfig `json:"delegation"` // 数字分身总开关与来源路由
+	Delegation *DelegationConfig `json:"delegation"` // 数字分身总开关
 	McpServer  *MCPServerConfig  `json:"mcp_server"`
 }
 

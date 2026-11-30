@@ -61,7 +61,7 @@ func newApp() *app {
 		agentSplit:    520,
 		providerSplit: 520,
 		mcpSplit:      520,
-		channelSplit:  470,
+		channelSplit:  500,
 		clientPath:    userDataClientPath,
 	}
 	a.load = a.loadFromUserData

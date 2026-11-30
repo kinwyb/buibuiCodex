@@ -64,12 +64,6 @@ func runtimeToTables(runtime *RuntimeConfig, key []byte) (*db.ConfigTables, erro
 
 	if runtime.Delegation != nil {
 		tables.Delegation = &db.ConfigDelegation{Enabled: runtime.Delegation.Enabled}
-		for i, channel := range runtime.Delegation.AllowedChannels {
-			tables.DelegationChannels = append(tables.DelegationChannels, db.ConfigDelegationChannel{
-				Position: i,
-				Value:    channel,
-			})
-		}
 	}
 
 	if runtime.McpServer != nil {
@@ -534,9 +528,6 @@ func tablesToRuntime(tables *db.ConfigTables, key []byte, workspace string) (*Ru
 	}
 	if tables.Delegation != nil {
 		runtime.Delegation = &DelegationConfig{Enabled: tables.Delegation.Enabled}
-		for _, channel := range tables.DelegationChannels {
-			runtime.Delegation.AllowedChannels = append(runtime.Delegation.AllowedChannels, channel.Value)
-		}
 	}
 	if tables.MCPServer != nil {
 		secret, err := decryptOptionalSecret(key, tables.MCPServer.ClientSecretCiphertext)

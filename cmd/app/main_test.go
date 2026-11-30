@@ -1164,7 +1164,7 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 					APIKey:     "[REDACTED]",
 				},
 			},
-			Delegation: &api.Delegation{Enabled: true, AllowedChannels: []string{"wxcom"}},
+			Delegation: &api.Delegation{Enabled: true},
 			MCPServer: &api.MCPServerConfig{
 				Name:         "buibui",
 				Port:         9090,
@@ -1173,25 +1173,29 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 				Audience:     "http://127.0.0.1:9090",
 				ClientSecret: "[REDACTED]",
 			},
+			DockerImage: "codex:latest",
 		},
 		ConfiguredSecrets: []string{
 			"websocket.page_router.api_key",
 			"mcp_server.clientSecret",
 		},
-		ChannelOptions: []string{"wxcom"},
 	})
 	a.store.SetPage(state.PageRuntime)
 	tt := ui.NewTester(a.view, 1120, 1400)
 	for _, text := range []string{
-		"运行参数", "WebSocket", "Page Router", "Delegation", "MCP Server",
+		"运行参数", "WebSocket", "Agent 运行环境", "Docker 镜像", "Page Router", "Delegation", "MCP Server",
 		"单文件上限（MB）", "最大连接数", "最大动作数", "Client Secret", "已配置", "待重启",
 	} {
 		if !tt.HasText(text) {
 			t.Errorf("view has no %q; texts: %q", text, tt.Texts())
 		}
 	}
+	if tt.HasText("Allowed Channels") {
+		t.Fatalf("数字分身不应再显示来源白名单: %q", tt.Texts())
+	}
 	page := a.store.Snapshot().Runtime
-	if page.Draft.Value.WebSocket.PageRouter.APIKey != "" ||
+	if page.Draft.Value.DockerImage != "codex:latest" ||
+		page.Draft.Value.WebSocket.PageRouter.APIKey != "" ||
 		page.Draft.Value.MCPServer.ClientSecret != "" {
 		t.Fatalf("runtime draft retained redacted secrets: %+v", page.Draft.Value)
 	}
@@ -1358,9 +1362,15 @@ func TestRuntimeFormEditsReachStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Type("-test")
+	if err := tt.Click("Docker 镜像"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("codex:test")
 	page := a.store.Snapshot().Runtime
-	if !strings.Contains(page.Draft.Value.WebSocket.PageRouter.Model, "-test") || !page.Dirty {
-		t.Fatalf("runtime edit did not reach store: %+v", page.Draft.Value.WebSocket.PageRouter)
+	if !strings.Contains(page.Draft.Value.WebSocket.PageRouter.Model, "-test") ||
+		page.Draft.Value.DockerImage != "codex:test" ||
+		!page.Dirty {
+		t.Fatalf("runtime edit did not reach store: %+v", page.Draft.Value)
 	}
 }
 

@@ -135,8 +135,7 @@ reqID -> 最后一条 message_completed 文本
 ```json
 {
   "delegation": {
-    "enabled": true,
-    "allowed_channels": ["wxcom"]
+    "enabled": true
   }
 }
 ```
@@ -146,7 +145,6 @@ reqID -> 最后一条 message_completed 文本
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | false | 通用数字分身总线是否启用 |
-| `allowed_channels` | 空 | 允许向数字分身总线委派任务的来源渠道；空表示默认拒绝 |
 
 ### 4.2 企业微信账号配置
 
@@ -380,13 +378,12 @@ wxcom.accounts.<account>.digital_twin.enabled = true
 
 委派入口行为：
 
-1. 校验来源渠道在 `allowed_channels` 中。
-2. 校验企业微信账号分身开关。
-3. 校验私聊和白名单。
-4. 通过 `user_map` 得到 Web `userID`，未配置时使用原 `userid`。
-5. 查找该用户活动执行器。
-6. 生成独立 `taskID/reqID`。
-7. 构造 `InputMessage`：
+1. 校验企业微信账号分身开关。
+2. 校验私聊和白名单。
+3. 通过 `user_map` 得到 Web `userID`，未配置时使用原 `userid`。
+4. 查找该用户活动执行器。
+5. 生成独立 `taskID/reqID`。
+6. 构造 `InputMessage`：
 
 ```text
 ID          = taskID

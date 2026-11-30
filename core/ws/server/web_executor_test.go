@@ -69,7 +69,7 @@ func TestWebExecutorDelegatesToActiveExecutor(t *testing.T) {
 	}
 }
 
-func TestWebExecutorRejectsMissingTargetAndDeniedChannel(t *testing.T) {
+func TestWebExecutorRejectsMissingTarget(t *testing.T) {
 	s := executorTestServer(t)
 	req := types.DelegationRequest{
 		UserID:   "u1",
@@ -82,12 +82,5 @@ func TestWebExecutorRejectsMissingTargetAndDeniedChannel(t *testing.T) {
 	}
 	if got := s.opts.Bus.InboundCount(); got != 0 {
 		t.Fatalf("无在线执行器时不应发布 InputMessage，实际队列长度 %d", got)
-	}
-	req.Origin.Channel = "wxcom:other"
-	if _, err := s.Delegate(context.Background(), req); !errors.Is(err, delegation.ErrChannelDenied) {
-		t.Fatalf("来源渠道不允许应返回 ErrChannelDenied，实际 %v", err)
-	}
-	if got := s.opts.Bus.InboundCount(); got != 0 {
-		t.Fatalf("来源渠道拒绝时不应发布 InputMessage，实际队列长度 %d", got)
 	}
 }

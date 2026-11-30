@@ -425,7 +425,7 @@ func TestClientLoadsChannelsAndRuntimeModules(t *testing.T) {
 			io.WriteString(w, `{"data":{
 				"value":{
 					"websocket":{"enabled":true,"host":"127.0.0.1","port":8765,"page_router":{"enabled":true,"api_key":"[REDACTED]","model":"decision-model-preview","timeout":8,"max_actions":40}},
-					"delegation":{"enabled":true,"allowed_channels":["wxcom"]},
+					"delegation":{"enabled":true},
 					"mcp_server":{"name":"buibui","port":9090,"baseURL":"http://localhost","clientSecret":"[REDACTED]"},
 					"docker_image":"codex:latest"
 				},

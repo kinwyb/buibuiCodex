@@ -329,10 +329,9 @@ type WebSocket struct {
 	PageRouter             *PageRouter `json:"page_router"`
 }
 
-// Delegation 是数字分身总开关与来源渠道白名单。
+// Delegation 是数字分身总开关。
 type Delegation struct {
-	Enabled         bool     `json:"enabled"`
-	AllowedChannels []string `json:"allowed_channels"`
+	Enabled bool `json:"enabled"`
 }
 
 // MCPServerConfig 是 MCP Server 配置。
@@ -366,7 +365,6 @@ type RuntimeSnapshot struct {
 	RunningRevision   uint64
 	WorkingRevision   uint64
 	PendingRestart    bool
-	ChannelOptions    []string
 }
 
 // Client 使用派生认证密钥为每个管理 REST 请求生成 AES-GCM 认证信封。
@@ -587,7 +585,7 @@ func (c *Client) LoadChannels(ctx context.Context) (ChannelsSnapshot, error) {
 	return snap, nil
 }
 
-// LoadRuntime 读取运行参数模块和可选渠道。
+// LoadRuntime 读取运行参数模块。
 func (c *Client) LoadRuntime(ctx context.Context) (RuntimeSnapshot, error) {
 	var snap RuntimeSnapshot
 	var module struct {
@@ -607,12 +605,6 @@ func (c *Client) LoadRuntime(ctx context.Context) (RuntimeSnapshot, error) {
 	snap.RunningRevision = module.RunningRevision
 	snap.WorkingRevision = module.Revision
 	snap.PendingRestart = module.PendingRestart
-
-	var cfg runtimeConfig
-	if err := c.get(ctx, "/admin/v1/config", nil, &cfg); err != nil {
-		return snap, fmt.Errorf("读取运行参数渠道选项: %w", err)
-	}
-	snap.ChannelOptions = cfg.channelOptions()
 	return snap, nil
 }
 

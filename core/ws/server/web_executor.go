@@ -16,9 +16,6 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 	if !s.opts.Delegation.IsEnabled() {
 		return nil, delegation.ErrDelegationDisabled
 	}
-	if !s.opts.Delegation.AllowsChannel(req.Origin.Channel) {
-		return nil, delegation.ErrChannelDenied
-	}
 	if strings.TrimSpace(req.UserID) == "" {
 		return nil, delegation.ErrIdentityInvalid
 	}

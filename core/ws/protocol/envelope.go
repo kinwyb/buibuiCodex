@@ -104,7 +104,6 @@ const (
 	CodeExecutorBusy           = "executor_busy"            // 执行器正在处理任务
 	CodeExecutorNotFound       = "executor_not_found"       // 用户没有在线执行器
 	CodeIdentityMismatch       = "identity_mismatch"        // 来源身份无法映射到 Web 用户
-	CodeDelegationDenied       = "delegation_denied"        // 来源渠道或用户无权委派
 )
 
 // Envelope 传输信封，上下行统一结构

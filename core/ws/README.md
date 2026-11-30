@@ -632,13 +632,12 @@ WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根
 ```json
 {
   "delegation": {
-    "enabled": true,
-    "allowed_channels": ["wxcom:work"]
+    "enabled": true
   }
 }
 ```
 
-- `allowed_channels` 使用实际 `Channel.Name()` 精确匹配。
+- `delegation.enabled` 只控制数字分身总线与 WS 执行器能力；来源是否触发委派由具体 Channel/账号自己的数字分身开关决定。
 - 用户只在页面桥就绪后发送 `executor.ready`，服务端才登记活动执行器。
 - 同一用户只保留一个执行器；忙碌时拒绝接管和 unready。
 - 委派任务使用独立会话 `ws_<userID>_twin_<viewerID>`。

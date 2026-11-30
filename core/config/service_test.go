@@ -482,7 +482,6 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 		t.Fatalf("websocket roundtrip = %#v", got.WebSocket)
 	}
 	if !got.Delegation.Enabled ||
-		len(got.Delegation.AllowedChannels) != 1 ||
 		got.McpServer.ClientSecret != "client-secret" ||
 		got.McpServer.UserMap["u1"] != "mapped" {
 		t.Fatalf("runtime roundtrip = %#v %#v", got.Delegation, got.McpServer)

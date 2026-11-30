@@ -54,8 +54,6 @@ func digitalTwinErrorText(err error) string {
 	switch {
 	case errors.Is(err, delegation.ErrDelegationDisabled):
 		return "数字分身未启用"
-	case errors.Is(err, delegation.ErrChannelDenied):
-		return "当前渠道没有数字分身权限"
 	case errors.Is(err, delegation.ErrIdentityInvalid):
 		return "未找到你的 Web 账号绑定，请联系管理员"
 	case errors.Is(err, delegation.ErrTargetUnavailable), errors.Is(err, delegation.ErrExecutorUnavailable):

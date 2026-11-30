@@ -26,7 +26,6 @@ type RuntimePage struct {
 	PendingRestart    bool
 	Value             api.RuntimeValue
 	Draft             RuntimeDraft
-	ChannelOptions    []string
 	ConfiguredSecrets map[string]bool
 	CandidateRevision uint64
 	Dirty             bool
@@ -73,7 +72,6 @@ func (s *Store) FinishRuntime(snapshot api.RuntimeSnapshot, err error) {
 		Value:        cloneRuntimeValue(value),
 		ClearSecrets: make(map[string]bool),
 	}
-	s.runtime.ChannelOptions = append([]string(nil), snapshot.ChannelOptions...)
 	s.runtime.ConfiguredSecrets = secretSet(snapshot.ConfiguredSecrets)
 	s.runtime.CandidateRevision = candidateRevision(snapshot.ActiveRevision, snapshot.WorkingRevision)
 	s.runtime.Dirty = false
@@ -256,9 +254,6 @@ func normalizeRuntimeValue(value api.RuntimeValue) api.RuntimeValue {
 	if value.Delegation == nil {
 		value.Delegation = &api.Delegation{}
 	}
-	if len(value.Delegation.AllowedChannels) == 0 {
-		value.Delegation.AllowedChannels = nil
-	}
 	if value.MCPServer == nil {
 		value.MCPServer = &api.MCPServerConfig{}
 	}
@@ -345,7 +340,6 @@ func cloneRuntimeValue(value api.RuntimeValue) api.RuntimeValue {
 	}
 	if value.Delegation != nil {
 		delegation := *value.Delegation
-		delegation.AllowedChannels = append([]string(nil), delegation.AllowedChannels...)
 		value.Delegation = &delegation
 	}
 	if value.MCPServer != nil {
@@ -361,7 +355,6 @@ func cloneRuntimeValue(value api.RuntimeValue) api.RuntimeValue {
 func cloneRuntimePage(page RuntimePage) RuntimePage {
 	page.Value = cloneRuntimeValue(page.Value)
 	page.Draft = cloneRuntimeDraft(page.Draft)
-	page.ChannelOptions = append([]string(nil), page.ChannelOptions...)
 	page.ConfiguredSecrets = cloneBoolMap(page.ConfiguredSecrets)
 	page.FieldErrors = append([]api.ErrorField(nil), page.FieldErrors...)
 	return page

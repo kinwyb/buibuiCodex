@@ -11,7 +11,7 @@ import (
 
 func historyPage(c *ui.Context, page state.HistoryPage, actions Actions) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, "发布历史").FontSize(26).Bold()
 			ui.Text(c, "查看不可变版本摘要并回滚 active revision").TextColor(t.TextMuted)
@@ -55,7 +55,7 @@ func historyPage(c *ui.Context, page state.HistoryPage, actions Actions) {
 		return
 	}
 
-	ui.Row(c).Gap(12).Wrap().Children(func() {
+	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
 		historyMetric(c, "active revision", page.ActiveRevision, "history-active")
 		historyMetric(c, "running revision", page.RunningRevision, "history-running")
 		status := "已同步"
@@ -64,7 +64,7 @@ func historyPage(c *ui.Context, page state.HistoryPage, actions Actions) {
 			status = "待重启"
 			hint = "回滚已生效，业务服务重启后加载"
 		}
-		ui.Column(c).Width(260).Padding(15, 16).Gap(5).Radius(8).
+		ui.Column(c).Grow(1).Padding(15, 16).Gap(5).Radius(8).
 			Background(t.Surface).Border(1, t.Border).Children(func() {
 			ui.Text(c, "运行状态").FontSize(12).TextColor(t.TextMuted)
 			ui.Text(c, status).FontSize(20).Bold().
@@ -73,7 +73,7 @@ func historyPage(c *ui.Context, page state.HistoryPage, actions Actions) {
 		}).Label("运行状态: " + status + " history-status")
 	})
 
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
+	ui.Column(c).FillWidth().Grow(1).Gap(10).Children(func() {
 		ui.Text(c, "版本列表").FontSize(14).Bold()
 		selected := -1
 		for i, item := range page.Items {
@@ -126,7 +126,7 @@ func historyPage(c *ui.Context, page state.HistoryPage, actions Actions) {
 					ui.Text(c, "—").TextColor(t.TextMuted)
 				}
 			}
-		}).Height(390).Label("发布历史列表").Disabled(page.Busy)
+		}).Grow(1).Label("发布历史列表").Disabled(page.Busy)
 		if table.Changed() && selected >= 0 && selected < len(page.Items) &&
 			actions.SelectHistory != nil {
 			actions.SelectHistory(page.Items[selected].Revision)
@@ -184,7 +184,7 @@ func historyPage(c *ui.Context, page state.HistoryPage, actions Actions) {
 func historyMetric(c *ui.Context, label string, revision uint64, testLabel string) {
 	t := c.Theme()
 	value := "v" + strconv.FormatUint(revision, 10)
-	ui.Column(c).Width(190).Padding(15, 16).Gap(5).Radius(8).
+	ui.Column(c).Grow(1).Padding(15, 16).Gap(5).Radius(8).
 		Background(t.Surface).Border(1, t.Border).Children(func() {
 		ui.Text(c, label).FontSize(12).TextColor(t.TextMuted)
 		ui.Text(c, value).FontSize(24).Bold().SingleLine()

@@ -52,7 +52,7 @@
 | 写操作 | 第一阶段不开放 | 写前确认、幂等和审计尚不完整 |
 | 持久化 | 第一阶段不新增数据库表 | 任务与执行器均为运行时状态 |
 | 部署形态 | 单进程单实例 | 当前 Hub 和任务表在内存，不跨实例路由 |
-| 来源默认值 | `allowed_channels` 为空时拒绝委派 | 默认拒绝比“开启后允许所有来源”更安全 |
+| 来源控制 | 由各 Channel/账号自己的数字分身开关决定 | 来源配置和来源主体放在一起，避免全局白名单重复维护 |
 
 ## 2. Architecture
 
@@ -104,7 +104,7 @@ channel.Manager.SendDelegatedText
 
 | Component | Responsibility | Must Not Do |
 | --- | --- | --- |
-| `core/config` | 保存双端开关、来源白名单、发送者白名单、身份映射 | 不保存运行期连接状态 |
+| `core/config` | 保存双端开关、发送者白名单、身份映射 | 不保存运行期连接状态 |
 | `core/ws/protocol` | 定义执行器与 targetID 协议 | 不包含企业微信业务字段 |
 | `conn.Hub` | 维护活动执行器、精确投递、断开清理 | 不直接发送企业微信消息 |
 | `server.ExecutorCommands` | 校验 ready/unready、创建执行会话、撤销旧执行器 | 不接受模型指定执行会话 |
@@ -599,7 +599,6 @@ type TextSender interface {
 | `executor_busy` | 当前执行器有活动任务 | 当前有任务执行中，请稍后再操作 |
 | `executor_not_found` | 用户没有活动执行器 | 当前没有在线数字分身 |
 | `identity_mismatch` | 企业微信身份无法映射 | 未找到对应的 Web 用户 |
-| `delegation_denied` | 群聊、白名单或来源渠道不允许 | 当前会话不允许使用数字分身 |
 
 企业微信用户消息映射：
 
@@ -618,8 +617,7 @@ type TextSender interface {
 ```json
 {
   "delegation": {
-    "enabled": true,
-    "allowed_channels": ["wxcom:bot-main"]
+    "enabled": true
   }
 }
 ```
@@ -627,8 +625,7 @@ type TextSender interface {
 Validation:
 
 - `enabled=false` 时数字分身总线不接收委派，WS ready 等能力按关闭处理。
-- `allowed_channels` 必须非空才允许来源委派，默认拒绝来源。
-- 去空白、去重；通道名按实际 `Channel.Name()` 精确比较，多账号场景使用 `wxcom:<account-key>`。
+- 来源是否触发委派由具体 Channel/账号自己的数字分身开关决定。
 
 #### WxCom
 
@@ -736,8 +733,6 @@ Takeover 规则：
 Delegate(req):
   if !ws digital twin enabled:
     return digital_twin_disabled
-  if req.Origin.Channel not in allowed_channels:
-    return delegation_denied
   if req.UserID invalid:
     return identity_mismatch
 
@@ -921,7 +916,6 @@ WebSocket 层使用 `system/error`。企业微信层使用普通文本回复。
 | `executor_busy` | ready/unready | yes after task end | UI 显示忙碌 |
 | `executor_not_found` | delegation | yes after ready | 企业微信提示先登录并开启分身 |
 | `identity_mismatch` | delegation | no | 企业微信提示联系管理员 |
-| `delegation_denied` | delegation | no | 提示仅支持私聊/无权限 |
 | `ui request timeout` | UI tool | conditional | 模型收到工具错误，任务最终失败 |
 | `no ui host` | UI tool | conditional | 类似 timeout，提示执行器不可用 |
 | PublishInput failure | delegation | no | 企业微信回复投递失败 |
@@ -952,14 +946,14 @@ WebSocket 层使用 `system/error`。企业微信层使用普通文本回复。
 
 - Web `userID` 必须来自已校验 WS token。
 - 企业微信 `SenderID` 必须来自企业微信回调，不接受正文声明。
-- 双开关、来源白名单、发送者白名单、私聊限制全部为 AND 关系。
+- 双开关、发送者白名单、私聊限制全部为 AND 关系；来源开关在具体 Channel/账号上配置。
 - targetID 必须等于当前连接 viewerID。
 - `ui.response` 必须来自原请求 clientID。
 - 模型不能选择 userID、targetID 或 sessionID。
 
 ### 7.2 Input Validation
 
-- `allowed_channels`、`allowed_senders` 去空白。
+- `allowed_senders` 去空白。
 - `user_map` 结果必须满足 `validUserID`。
 - `mode` 只允许 `read`。
 - `targetID` 复用 `viewerID` 校验。
@@ -1047,7 +1041,7 @@ digital_twin_reject task_id reason
 
 | Package | Cases |
 | --- | --- |
-| `core/config` | 默认关闭、allowed_channels 去重、WX 默认值、user_map 发现 |
+| `core/config` | 默认关闭、WX 默认值、user_map 发现 |
 | `core/types` | DelegationContext 序列化、Terminal 不进入 JSON |
 | `core/ws/protocol` | 新类型、payload、旧消息兼容 |
 | `core/ws/conn` | executor 注册、替换、删除、精确投递、断开清理 |

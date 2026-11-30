@@ -10,7 +10,7 @@ import (
 
 func providersPage(c *ui.Context, page state.ProviderPage, actions Actions) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, "Provider 配置").FontSize(26).Bold()
 			ui.Text(c, "维护模型供应商、默认模型和只写 API Key").TextColor(t.TextMuted)
@@ -68,12 +68,12 @@ func providersPage(c *ui.Context, page state.ProviderPage, actions Actions) {
 		providerListPanel(c, page, actions)
 	}, func() {
 		providerInspector(c, page, actions)
-	}).FillWidth().MinHeight(430).Disabled(page.Busy)
+	}).FillWidth().Grow(1).MinHeight(260).Disabled(page.Busy)
 }
 
 func providerListPanel(c *ui.Context, page state.ProviderPage, actions Actions) {
 	t := c.Theme()
-	ui.Column(c).FillHeight().Gap(10).Children(func() {
+	ui.Column(c).FillHeight().Gap(10).Padding(0, 18, 0, 0).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "Provider 列表").FontSize(14).Bold()
 			ui.Spacer(c)
@@ -98,12 +98,12 @@ func providerListPanel(c *ui.Context, page state.ProviderPage, actions Actions) 
 			return page.Items[row].Name
 		}
 		columns := []ui.TableColumn{
-			{Title: "名称", Width: 95, MinWidth: 75},
-			{Title: "默认", Width: 45, MinWidth: 42},
-			{Title: "类型", Width: 65, MinWidth: 56},
-			{Title: "API Base URL", Width: 130, MinWidth: 90},
-			{Title: "默认模型", Width: 100, MinWidth: 78},
-			{Title: "Secret", Width: 65, MinWidth: 58},
+			{Title: "名称", Width: 90, MinWidth: 74},
+			{Title: "默认", Width: 56, MinWidth: 50},
+			{Title: "类型", Width: 72, MinWidth: 62},
+			{Title: "API Base URL", MinWidth: 90},
+			{Title: "默认模型", MinWidth: 92},
+			{Title: "Secret", Width: 62, MinWidth: 56},
 		}
 		table := ui.Table(c, list, columns, len(page.Items), func(row, col int) {
 			item := page.Items[row]
@@ -129,7 +129,7 @@ func providerListPanel(c *ui.Context, page state.ProviderPage, actions Actions) 
 					ui.Text(c, "未配置").TextColor(t.TextMuted)
 				}
 			}
-		}).Height(430).Label("Provider 列表").Disabled(page.Busy || page.Dirty)
+		}).Grow(1).Label("Provider 列表").Disabled(page.Busy || page.Dirty)
 		if table.Changed() && selected >= 0 && selected < len(page.Items) && actions.SelectProvider != nil {
 			actions.SelectProvider(page.Items[selected].Name)
 		}
@@ -140,7 +140,7 @@ func providerInspector(c *ui.Context, page state.ProviderPage, actions Actions) 
 	t := c.Theme()
 	draft := page.Draft
 	if !draft.New && draft.OriginalName == "" {
-		ui.Column(c).FillHeight().Center().Gap(8).Children(func() {
+		ui.Column(c).FillHeight().Center().Gap(8).Padding(0, 0, 0, 18).Children(func() {
 			ui.Text(c, "选择 Provider 开始编辑").Bold()
 			ui.Text(c, "也可以新增一个 Provider。").FontSize(12).TextColor(t.TextMuted)
 		})
@@ -152,77 +152,79 @@ func providerInspector(c *ui.Context, page state.ProviderPage, actions Actions) 
 		}
 	}
 
-	ui.Column(c).FillHeight().Gap(14).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if draft.New {
-				ui.Text(c, "新增 Provider").FontSize(18).Bold()
-			} else {
-				ui.Text(c, "编辑 "+draft.OriginalName).FontSize(18).Bold()
-			}
-			ui.Spacer(c)
-			if page.CandidateRevision != 0 {
-				ui.Badge(c, "候选 v"+strconv.FormatUint(page.CandidateRevision, 10))
-			}
-		})
-
-		ui.Form(c, func() {
-			ui.Field(c, "名称", func() {
-				ui.TextInput(c, &draft.Name).ReadOnly(!draft.New).OnChange(update)
-			})
-			ui.Field(c, "类型", func() {
-				ui.Combobox(c, &draft.Kind, []string{"openai", "anthropic"}).OnChange(update)
-			})
-			ui.Field(c, "API Base URL", func() {
-				ui.TextInput(c, &draft.APIBaseURL).OnChange(update)
-			})
-			ui.Field(c, "默认模型", func() {
-				ui.TextInput(c, &draft.DefaultModel).OnChange(update)
-			})
-			ui.Field(c, "API Key", func() {
-				status := "未配置"
-				if draft.APIKeyConfigured {
-					status = "已配置"
+	ui.Scroll(c).FillHeight().Children(func() {
+		ui.Column(c).FillWidth().Padding(0, 0, 0, 18).Gap(14).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				if draft.New {
+					ui.Text(c, "新增 Provider").FontSize(18).Bold()
+				} else {
+					ui.Text(c, "编辑 "+draft.OriginalName).FontSize(18).Bold()
 				}
-				ui.Text(c, status).FontSize(12).TextColor(t.TextMuted)
-				ui.TextInput(c, &draft.APIKey).Password().Placeholder("输入新 Key，留空表示不修改").OnChange(update)
-				if draft.APIKeyConfigured {
-					ui.Checkbox(c, &draft.ClearAPIKey, "清空已配置 API Key").
-						Disabled(draft.APIKey != "").
-						OnChange(update)
+				ui.Spacer(c)
+				if page.CandidateRevision != 0 {
+					ui.Badge(c, "候选 v"+strconv.FormatUint(page.CandidateRevision, 10))
 				}
 			})
-			ui.Field(c, "默认 Provider", func() {
-				ui.Checkbox(c, &draft.IsDefault, "设为默认").OnChange(update)
-			})
-			ui.Field(c, "发布备注", func() {
-				ui.TextInput(c, &draft.Note).Placeholder("说明本次修改").OnChange(update)
-			})
-		})
 
-		if page.CandidateRevision != 0 {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(10, 12).Radius(8).
-				Background(t.Warning.Alpha(0.1)).Border(1, t.Warning.Alpha(0.25)).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					ui.Text(c, fmt.Sprintf("候选 v%d 已保存，尚未激活。", page.CandidateRevision)).Bold()
-					ui.Text(c, "激活后 active 更新，running 保持不变直到服务重启。").FontSize(12).TextColor(t.TextMuted)
+			ui.Form(c, func() {
+				ui.Field(c, "名称", func() {
+					ui.TextInput(c, &draft.Name).ReadOnly(!draft.New).OnChange(update)
+				})
+				ui.Field(c, "类型", func() {
+					ui.Combobox(c, &draft.Kind, []string{"openai", "anthropic"}).OnChange(update)
+				})
+				ui.Field(c, "API Base URL", func() {
+					ui.TextInput(c, &draft.APIBaseURL).OnChange(update)
+				})
+				ui.Field(c, "默认模型", func() {
+					ui.TextInput(c, &draft.DefaultModel).OnChange(update)
+				})
+				ui.Field(c, "API Key", func() {
+					status := "未配置"
+					if draft.APIKeyConfigured {
+						status = "已配置"
+					}
+					ui.Text(c, status).FontSize(12).TextColor(t.TextMuted)
+					ui.TextInput(c, &draft.APIKey).Password().Placeholder("输入新 Key，留空表示不修改").OnChange(update)
+					if draft.APIKeyConfigured {
+						ui.Checkbox(c, &draft.ClearAPIKey, "清空已配置 API Key").
+							Disabled(draft.APIKey != "").
+							OnChange(update)
+					}
+				})
+				ui.Field(c, "默认 Provider", func() {
+					ui.Checkbox(c, &draft.IsDefault, "设为默认").OnChange(update)
+				})
+				ui.Field(c, "发布备注", func() {
+					ui.TextInput(c, &draft.Note).Placeholder("说明本次修改").OnChange(update)
 				})
 			})
-		}
 
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if page.Busy {
-				ui.Spinner(c).Size(16, 16)
-				ui.Text(c, "正在提交").FontSize(12).TextColor(t.TextMuted)
+			if page.CandidateRevision != 0 {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(10, 12).Radius(8).
+					Background(t.Warning.Alpha(0.1)).Border(1, t.Warning.Alpha(0.25)).Children(func() {
+					ui.Column(c).Gap(2).Children(func() {
+						ui.Text(c, fmt.Sprintf("候选 v%d 已保存，尚未激活。", page.CandidateRevision)).Bold()
+						ui.Text(c, "激活后 active 更新，running 保持不变直到服务重启。").FontSize(12).TextColor(t.TextMuted)
+					})
+				})
 			}
-			ui.Spacer(c)
-			activate := ui.Button(c, "激活候选").Disabled(page.Busy || page.CandidateRevision == 0 || page.Dirty)
-			if activate.Clicked() && actions.ActivateProvider != nil {
-				actions.ActivateProvider()
-			}
-			if ui.PrimaryButton(c, "保存候选").Disabled(page.Busy).Clicked() && actions.SaveProvider != nil {
-				update()
-				actions.SaveProvider(draft)
-			}
+
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				if page.Busy {
+					ui.Spinner(c).Size(16, 16)
+					ui.Text(c, "正在提交").FontSize(12).TextColor(t.TextMuted)
+				}
+				ui.Spacer(c)
+				activate := ui.Button(c, "激活候选").Disabled(page.Busy || page.CandidateRevision == 0 || page.Dirty)
+				if activate.Clicked() && actions.ActivateProvider != nil {
+					actions.ActivateProvider()
+				}
+				if ui.PrimaryButton(c, "保存候选").Disabled(page.Busy).Clicked() && actions.SaveProvider != nil {
+					update()
+					actions.SaveProvider(draft)
+				}
+			})
 		})
 	})
 }

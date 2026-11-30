@@ -178,13 +178,6 @@ func TestValidateRuntimeReferences(t *testing.T) {
 			path: "websocket.default_agent",
 		},
 		{
-			name: "delegation channel",
-			edit: func(cfg *RuntimeConfig) {
-				cfg.Delegation.AllowedChannels = []string{"missing"}
-			},
-			path: "delegation.allowed_channels[0]",
-		},
-		{
 			name: "websocket default agent without channels",
 			edit: func(cfg *RuntimeConfig) {
 				cfg.Channels = nil
@@ -203,25 +196,6 @@ func TestValidateRuntimeReferences(t *testing.T) {
 	}
 }
 
-func TestValidateRuntimeNormalizesDelegationChannels(t *testing.T) {
-	cfg := validRuntimeConfig(t.TempDir())
-	cfg.Delegation.AllowedChannels = []string{" wxcom:work ", ""}
-
-	if err := cfg.ValidateRuntime(); err != nil {
-		t.Fatalf("ValidateRuntime() error = %v", err)
-	}
-}
-
-func TestValidateRuntimeAllowsWebSocketWithoutChannelsConfig(t *testing.T) {
-	cfg := validRuntimeConfig(t.TempDir())
-	cfg.Channels = nil
-	cfg.Delegation.AllowedChannels = []string{"ws"}
-
-	if err := cfg.ValidateRuntime(); err != nil {
-		t.Fatalf("ValidateRuntime() error = %v", err)
-	}
-}
-
 func TestValidateRuntimeIgnoresDisabledAccountReference(t *testing.T) {
 	cfg := validRuntimeConfig(t.TempDir())
 	account := cfg.Channels.WxCom.Accounts["work"]
@@ -229,7 +203,6 @@ func TestValidateRuntimeIgnoresDisabledAccountReference(t *testing.T) {
 	account.DefaultAgent = "missing"
 	cfg.Channels.WxCom.Accounts["work"] = account
 	cfg.Channels.ThreadBindings = nil
-	cfg.Delegation.AllowedChannels = nil
 
 	if err := cfg.ValidateRuntime(); err != nil {
 		t.Fatalf("disabled account should not be validated: %v", err)
@@ -304,8 +277,7 @@ func validRuntimeConfig(workspace string) *RuntimeConfig {
 			DefaultAgent: "main",
 		},
 		Delegation: &DelegationConfig{
-			Enabled:         true,
-			AllowedChannels: []string{"wxcom:work"},
+			Enabled: true,
 		},
 	}
 }

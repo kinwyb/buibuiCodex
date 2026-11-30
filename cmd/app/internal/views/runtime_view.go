@@ -1,7 +1,6 @@
 package views
 
 import (
-	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -11,10 +10,10 @@ import (
 
 func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, "运行参数").FontSize(26).Bold()
-			ui.Text(c, "维护 WebSocket、Page Router、Delegation 和 MCP Server").TextColor(t.TextMuted)
+			ui.Text(c, "维护 WebSocket、Page Router、Delegation、Docker 和 MCP Server").TextColor(t.TextMuted)
 		})
 		ui.Spacer(c)
 		if page.Dirty {
@@ -117,6 +116,16 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 			})
 		})
 
+		runtimeSection(c, "Agent 运行环境", func() {
+			ui.Form(c, func() {
+				ui.Field(c, "Docker 镜像", func() {
+					ui.TextInput(c, &draft.Value.DockerImage).
+						Placeholder("留空使用 Agent 默认镜像").
+						OnChange(update)
+				})
+			})
+		})
+
 		runtimeSection(c, "Page Router", func() {
 			ui.Form(c, func() {
 				ui.Field(c, "启用", func() {
@@ -143,26 +152,6 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 			ui.Form(c, func() {
 				ui.Field(c, "启用", func() {
 					ui.Switch(c, &delegation.Enabled).OnChange(update)
-				})
-				ui.Field(c, "Allowed Channels", func() {
-					if len(page.ChannelOptions) == 0 {
-						ui.Text(c, "当前没有已启用的可委派渠道。").FontSize(12).TextColor(t.TextMuted)
-						return
-					}
-					ui.Column(c).Gap(4).Children(func() {
-						for _, name := range page.ChannelOptions {
-							selected := slices.Contains(delegation.AllowedChannels, name)
-							option := name
-							ui.Checkbox(c, &selected, option).OnChange(func() {
-								delegation.AllowedChannels = toggleStrings(
-									delegation.AllowedChannels,
-									option,
-									selected,
-								)
-								update()
-							})
-						}
-					})
 				})
 			})
 		})
@@ -212,5 +201,5 @@ func runtimeSection(c *ui.Context, title string, body func()) {
 		ui.Text(c, title).FontSize(14).Bold()
 		body()
 	})
-	ui.Divider(c)
+	ui.Divider(c).Margin(6, 12)
 }

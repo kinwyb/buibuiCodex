@@ -14,7 +14,7 @@ var channelTabs = []string{"企业微信", "飞书", "Telegram", "WhatsApp", "CL
 
 func channelsPage(c *ui.Context, page state.ChannelPage, actions Actions) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, "Channel 配置").FontSize(26).Bold()
 			ui.Text(c, "按接入类型维护渠道、企业微信多账号和会话绑定").TextColor(t.TextMuted)
@@ -71,7 +71,7 @@ func channelsPage(c *ui.Context, page state.ChannelPage, actions Actions) {
 		actions.SetChannelTab(tab)
 	}
 
-	ui.Column(c).FillWidth().Disabled(page.Busy).Children(func() {
+	ui.Column(c).FillWidth().Grow(1).Gap(14).Disabled(page.Busy).Children(func() {
 		switch tab {
 		case 1:
 			feishuTab(c, page, draft, saveDraft)
@@ -133,7 +133,7 @@ func wxComTab(
 	update := func() {
 		save(draft)
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "企业微信").FontSize(14).Bold()
 		ui.Text(c, "启用").FontSize(12).TextColor(c.Theme().TextMuted)
 		ui.Switch(c, &draft.Value.Channels.WxCom.Enabled).OnChange(update)
@@ -147,7 +147,7 @@ func wxComTab(
 		wxComList(c, page, actions)
 	}, func() {
 		wxComInspector(c, page, draft, actions, save)
-	}).FillWidth().MinHeight(430).Disabled(page.Busy)
+	}).FillWidth().Grow(1).MinHeight(260).Disabled(page.Busy)
 }
 
 func wxComList(c *ui.Context, page state.ChannelPage, actions Actions) {
@@ -157,7 +157,7 @@ func wxComList(c *ui.Context, page state.ChannelPage, actions Actions) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	ui.Column(c).FillHeight().Gap(10).Children(func() {
+	ui.Column(c).FillHeight().Gap(10).Padding(0, 18, 0, 0).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "企业微信账号").FontSize(14).Bold()
 			ui.Spacer(c)
@@ -210,7 +210,7 @@ func wxComList(c *ui.Context, page state.ChannelPage, actions Actions) {
 					ui.Text(c, "关").TextColor(t.TextMuted)
 				}
 			}
-		}).Height(430).Label("企业微信账号列表").Disabled(page.Busy || page.Dirty)
+		}).Grow(1).Label("企业微信账号列表").Disabled(page.Busy || page.Dirty)
 		if table.Changed() && selected >= 0 && selected < len(names) && actions.SelectWxComAccount != nil {
 			actions.SelectWxComAccount(names[selected])
 		}
@@ -230,7 +230,7 @@ func wxComInspector(
 	t := c.Theme()
 	account := draft.Account
 	if !account.New && account.OriginalID == "" {
-		ui.Column(c).FillHeight().Center().Gap(8).Children(func() {
+		ui.Column(c).FillHeight().Center().Gap(8).Padding(0, 0, 0, 18).Children(func() {
 			ui.Text(c, "选择企业微信账号开始编辑").Bold()
 			ui.Text(c, "也可以新增一个账号。").FontSize(12).TextColor(t.TextMuted)
 		})
@@ -241,63 +241,65 @@ func wxComInspector(
 		save(draft)
 	}
 
-	ui.Column(c).FillHeight().Gap(14).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if account.New {
-				ui.Text(c, "新增企业微信账号").FontSize(18).Bold()
-			} else {
-				ui.Text(c, "编辑 "+account.OriginalID).FontSize(18).Bold()
-			}
-			ui.Spacer(c)
-			if page.CandidateRevision != 0 {
-				ui.Badge(c, "候选 v"+strconv.FormatUint(page.CandidateRevision, 10))
-			}
-		})
-
-		ui.Form(c, func() {
-			ui.Field(c, "账号 ID", func() {
-				ui.TextInput(c, &account.ID).ReadOnly(!account.New).OnChange(updateAccount)
-			})
-			ui.Field(c, "启用", func() {
-				ui.Switch(c, &account.Enabled).OnChange(updateAccount)
-			})
-			ui.Field(c, "Bot ID", func() {
-				ui.TextInput(c, &account.BotID).OnChange(updateAccount)
-			})
-			ui.Field(c, "Secret", func() {
-				path := state.SecretPath("channels", "wxcom", "accounts", account.ID, "secret")
-				secretEditor(c, &account.Secret, account.SecretConfigured, draft.ClearSecrets, path,
-					"输入新 Secret，留空表示不修改", updateAccount)
-			})
-			ui.Field(c, "Allowed IDs", func() {
-				ui.TextArea(c, &account.AllowedIDs).Lines(3, 5).Placeholder("每行一个 ID").OnChange(updateAccount)
-			})
-			ui.Field(c, "默认 Agent", func() {
-				ui.Combobox(c, &account.DefaultAgent, page.AgentOptions).OnChange(updateAccount)
-			})
-			ui.Field(c, "数字分身", func() {
-				ui.Switch(c, &account.DigitalTwin).OnChange(updateAccount)
-			})
-			if account.DigitalTwin {
-				ui.Field(c, "仅私聊", func() {
-					ui.Checkbox(c, &account.PrivateChatOnly, "只允许私聊触发").OnChange(updateAccount)
-				})
-				ui.Field(c, "允许发送者", func() {
-					ui.TextArea(c, &account.AllowedSenders).Lines(2, 4).
-						Placeholder("每行一个发送者 ID").OnChange(updateAccount)
-				})
-			}
-		})
-
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if !account.New {
-				remove := ui.Button(c, "删除账号").Disabled(page.Busy || page.Dirty)
-				if remove.Clicked() && actions.DeleteWxComAccount != nil {
-					actions.DeleteWxComAccount(account.OriginalID)
+	ui.Scroll(c).FillHeight().Children(func() {
+		ui.Column(c).FillWidth().Padding(0, 0, 0, 18).Gap(14).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				if account.New {
+					ui.Text(c, "新增企业微信账号").FontSize(18).Bold()
+				} else {
+					ui.Text(c, "编辑 "+account.OriginalID).FontSize(18).Bold()
 				}
-			}
-			ui.Spacer(c)
-			ui.Text(c, "修改后保存候选版本，再显式激活。").FontSize(12).TextColor(t.TextMuted)
+				ui.Spacer(c)
+				if page.CandidateRevision != 0 {
+					ui.Badge(c, "候选 v"+strconv.FormatUint(page.CandidateRevision, 10))
+				}
+			})
+
+			ui.Form(c, func() {
+				ui.Field(c, "账号 ID", func() {
+					ui.TextInput(c, &account.ID).ReadOnly(!account.New).OnChange(updateAccount)
+				})
+				ui.Field(c, "启用", func() {
+					ui.Switch(c, &account.Enabled).OnChange(updateAccount)
+				})
+				ui.Field(c, "Bot ID", func() {
+					ui.TextInput(c, &account.BotID).OnChange(updateAccount)
+				})
+				ui.Field(c, "Secret", func() {
+					path := state.SecretPath("channels", "wxcom", "accounts", account.ID, "secret")
+					secretEditor(c, &account.Secret, account.SecretConfigured, draft.ClearSecrets, path,
+						"输入新 Secret，留空表示不修改", updateAccount)
+				})
+				ui.Field(c, "Allowed IDs", func() {
+					ui.TextArea(c, &account.AllowedIDs).Lines(3, 5).Placeholder("每行一个 ID").OnChange(updateAccount)
+				})
+				ui.Field(c, "默认 Agent", func() {
+					ui.Combobox(c, &account.DefaultAgent, page.AgentOptions).OnChange(updateAccount)
+				})
+				ui.Field(c, "数字分身", func() {
+					ui.Switch(c, &account.DigitalTwin).OnChange(updateAccount)
+				})
+				if account.DigitalTwin {
+					ui.Field(c, "仅私聊", func() {
+						ui.Checkbox(c, &account.PrivateChatOnly, "只允许私聊触发").OnChange(updateAccount)
+					})
+					ui.Field(c, "允许发送者", func() {
+						ui.TextArea(c, &account.AllowedSenders).Lines(2, 4).
+							Placeholder("每行一个发送者 ID").OnChange(updateAccount)
+					})
+				}
+			})
+
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				if !account.New {
+					remove := ui.Button(c, "删除账号").Disabled(page.Busy || page.Dirty)
+					if remove.Clicked() && actions.DeleteWxComAccount != nil {
+						actions.DeleteWxComAccount(account.OriginalID)
+					}
+				}
+				ui.Spacer(c)
+				ui.Text(c, "修改后保存候选版本，再显式激活。").FontSize(12).TextColor(t.TextMuted)
+			})
 		})
 	})
 }
@@ -444,7 +446,7 @@ func bindingsTab(
 	}
 	t := c.Theme()
 	bindings := draft.Value.Channels.ThreadBindings
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "会话绑定").FontSize(14).Bold()
 		ui.Spacer(c)
 		if ui.PrimaryButton(c, "新增绑定").Clicked() && actions.NewBinding != nil {
@@ -490,7 +492,7 @@ func bindingsTab(
 			case 3:
 				ui.Textf(c, "%d", binding.Priority)
 			}
-		}).Height(380).Label("会话绑定列表")
+		}).Grow(1).Label("会话绑定列表")
 		if table.Changed() && selected >= 0 && actions.SelectBinding != nil {
 			actions.SelectBinding(selected)
 		}
@@ -524,7 +526,7 @@ func bindingsTab(
 				intNumber(c, &binding.Priority, 0, 1000, 1, updateBinding)
 			})
 		})
-	}).FillWidth().MinHeight(380)
+	}).FillWidth().Grow(1).MinHeight(260)
 }
 
 func splitChannelList(value string) []string {
