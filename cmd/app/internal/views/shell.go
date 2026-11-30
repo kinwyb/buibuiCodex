@@ -14,6 +14,10 @@ import (
 type Actions struct {
 	SetPage             func(state.Page)
 	Reload              func()
+	Connection          ConnectionSettings
+	OpenSettings        func()
+	CloseSettings       func()
+	SaveSettings        func()
 	ReloadAgents        func()
 	SelectAgent         func(string)
 	DiscardAgent        func()
@@ -78,7 +82,7 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 		if page == "" {
 			page = state.PageOverview
 		}
-		sidebar(c, &page)
+		sidebar(c, &page, actions)
 		s.Page = page
 		if page != previous && actions.SetPage != nil {
 			actions.SetPage(page)
@@ -114,9 +118,10 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 			})
 		})
 	})
+	connectionDialog(c, actions.Connection, actions)
 }
 
-func sidebar(c *ui.Context, page *state.Page) {
+func sidebar(c *ui.Context, page *state.Page, actions Actions) {
 	t := c.Theme()
 	ui.Column(c).Width(222).FillHeight().Background(t.Surface).Children(func() {
 		ui.Row(c).Padding(14, 18).Gap(9).AlignItems(ui.Center).Children(func() {
@@ -138,6 +143,16 @@ func sidebar(c *ui.Context, page *state.Page) {
 		}).Grow(1).Label("配置模块")
 		nav.Changed()
 		*page = state.Page(selected)
+		ui.Divider(c)
+		ui.Column(c).Padding(10, 12).Gap(8).Children(func() {
+			ui.Text(c, "服务连接").FontSize(11).TextColor(t.TextMuted)
+			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconSettings).Size(15, 15).TextColor(t.TextMuted)
+				if ui.Button(c, "连接设置").Clicked() && actions.OpenSettings != nil {
+					actions.OpenSettings()
+				}
+			})
+		})
 	})
 }
 

@@ -45,6 +45,7 @@ type MCPPage struct {
 	Loading           bool
 	ActiveRevision    uint64
 	RunningRevision   uint64
+	WorkingRevision   uint64
 	PendingRestart    bool
 	Items             []MCPItem
 	ConfiguredSecrets map[string]bool
@@ -87,10 +88,11 @@ func (s *Store) FinishMCP(snapshot api.MCPSnapshot, err error) {
 	s.mcp.Loaded = true
 	s.mcp.ActiveRevision = snapshot.ActiveRevision
 	s.mcp.RunningRevision = snapshot.RunningRevision
+	s.mcp.WorkingRevision = snapshot.WorkingRevision
 	s.mcp.PendingRestart = snapshot.PendingRestart
 	s.mcp.ConfiguredSecrets = secretSet(snapshot.ConfiguredSecrets)
 	s.mcp.Items = mcpItems(snapshot.Value, s.mcp.ConfiguredSecrets)
-	s.mcp.CandidateRevision = 0
+	s.mcp.CandidateRevision = candidateRevision(snapshot.ActiveRevision, snapshot.WorkingRevision)
 	s.mcp.Dirty = false
 	s.mcp.Busy = false
 	s.mcp.Err = ""
@@ -190,6 +192,7 @@ func (s *Store) FinishMCPSave(
 	s.updateMCPConfiguredLocked(value, draft)
 	s.mcp.ActiveRevision = result.ActiveRevision
 	s.mcp.RunningRevision = result.RunningRevision
+	s.mcp.WorkingRevision = result.Revision
 	s.mcp.PendingRestart = result.PendingRestart
 	s.mcp.Items = mcpItems(value, s.mcp.ConfiguredSecrets)
 	s.mcp.CandidateRevision = result.Revision
@@ -210,6 +213,7 @@ func (s *Store) FinishMCPDelete(result api.ModuleSaveResult, value api.MCPValue,
 	s.removeMCPConfiguredLocked(deleted)
 	s.mcp.ActiveRevision = result.ActiveRevision
 	s.mcp.RunningRevision = result.RunningRevision
+	s.mcp.WorkingRevision = result.Revision
 	s.mcp.PendingRestart = result.PendingRestart
 	s.mcp.Items = mcpItems(value, s.mcp.ConfiguredSecrets)
 	s.mcp.CandidateRevision = result.Revision
@@ -226,8 +230,15 @@ func (s *Store) FinishMCPDelete(result api.ModuleSaveResult, value api.MCPValue,
 func (s *Store) FinishMCPActivate(result api.ActivationResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.invalidateModuleViewsExceptLocked(
+		PageMCP,
+		result.ActiveRevision,
+		result.RunningRevision,
+		result.PendingRestart,
+	)
 	s.mcp.ActiveRevision = result.ActiveRevision
 	s.mcp.RunningRevision = result.RunningRevision
+	s.mcp.WorkingRevision = result.ActiveRevision
 	s.mcp.PendingRestart = result.PendingRestart
 	s.mcp.CandidateRevision = 0
 	s.mcp.Dirty = false

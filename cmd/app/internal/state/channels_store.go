@@ -46,6 +46,7 @@ type ChannelPage struct {
 	Loading           bool
 	ActiveRevision    uint64
 	RunningRevision   uint64
+	WorkingRevision   uint64
 	PendingRestart    bool
 	Value             api.ChannelsValue
 	Draft             ChannelsDraft
@@ -93,13 +94,14 @@ func (s *Store) FinishChannels(snapshot api.ChannelsSnapshot, err error) {
 	s.channels.Loaded = true
 	s.channels.ActiveRevision = snapshot.ActiveRevision
 	s.channels.RunningRevision = snapshot.RunningRevision
+	s.channels.WorkingRevision = snapshot.WorkingRevision
 	s.channels.PendingRestart = snapshot.PendingRestart
 	s.channels.Value = value
 	s.channels.Draft = newChannelsDraft(value)
 	s.channels.AgentOptions = append([]string(nil), snapshot.AgentOptions...)
 	s.channels.ChannelOptions = append([]string(nil), snapshot.ChannelOptions...)
 	s.channels.ConfiguredSecrets = secretSet(snapshot.ConfiguredSecrets)
-	s.channels.CandidateRevision = 0
+	s.channels.CandidateRevision = candidateRevision(snapshot.ActiveRevision, snapshot.WorkingRevision)
 	s.channels.SelectedBinding = 0
 	s.channels.Dirty = false
 	s.channels.Busy = false
@@ -275,6 +277,7 @@ func (s *Store) FinishChannelsSave(
 	}
 	s.channels.ActiveRevision = result.ActiveRevision
 	s.channels.RunningRevision = result.RunningRevision
+	s.channels.WorkingRevision = result.Revision
 	s.channels.PendingRestart = result.PendingRestart
 	s.channels.Value = cloneChannelsValue(value)
 	s.channels.Draft = newChannelsDraft(value)
@@ -297,8 +300,15 @@ func (s *Store) FinishChannelsSave(
 func (s *Store) FinishChannelsActivate(result api.ActivationResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.invalidateModuleViewsExceptLocked(
+		PageChannels,
+		result.ActiveRevision,
+		result.RunningRevision,
+		result.PendingRestart,
+	)
 	s.channels.ActiveRevision = result.ActiveRevision
 	s.channels.RunningRevision = result.RunningRevision
+	s.channels.WorkingRevision = result.ActiveRevision
 	s.channels.PendingRestart = result.PendingRestart
 	s.channels.CandidateRevision = 0
 	s.channels.Dirty = false

@@ -58,6 +58,7 @@ type AgentPage struct {
 	Loading           bool
 	ActiveRevision    uint64
 	RunningRevision   uint64
+	WorkingRevision   uint64
 	PendingRestart    bool
 	DefaultAgent      string
 	Agents            []api.Agent
@@ -147,12 +148,13 @@ func (s *Store) FinishAgents(snapshot api.AgentsSnapshot, err error) {
 	s.agents.Loaded = true
 	s.agents.ActiveRevision = snapshot.ActiveRevision
 	s.agents.RunningRevision = snapshot.RunningRevision
+	s.agents.WorkingRevision = snapshot.WorkingRevision
 	s.agents.PendingRestart = snapshot.PendingRestart
 	s.agents.DefaultAgent = snapshot.Value.Agent
 	s.agents.Agents = cloneAgents(snapshot.Value.Agents)
 	s.agents.ProviderOptions = append([]string(nil), snapshot.Providers...)
 	s.agents.MCPOptions = append([]string(nil), snapshot.MCP...)
-	s.agents.CandidateRevision = 0
+	s.agents.CandidateRevision = candidateRevision(snapshot.ActiveRevision, snapshot.WorkingRevision)
 	s.agents.Dirty = false
 	s.agents.Busy = false
 	s.agents.Err = ""
@@ -258,6 +260,7 @@ func (s *Store) FinishAgentSave(result api.ModuleSaveResult, value api.AgentsVal
 	defer s.mu.Unlock()
 	s.agents.ActiveRevision = result.ActiveRevision
 	s.agents.RunningRevision = result.RunningRevision
+	s.agents.WorkingRevision = result.Revision
 	s.agents.PendingRestart = result.PendingRestart
 	s.agents.DefaultAgent = value.Agent
 	s.agents.Agents = cloneAgents(value.Agents)
@@ -277,8 +280,15 @@ func (s *Store) FinishAgentSave(result api.ModuleSaveResult, value api.AgentsVal
 func (s *Store) FinishAgentActivate(result api.ActivationResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.invalidateModuleViewsExceptLocked(
+		PageAgents,
+		result.ActiveRevision,
+		result.RunningRevision,
+		result.PendingRestart,
+	)
 	s.agents.ActiveRevision = result.ActiveRevision
 	s.agents.RunningRevision = result.RunningRevision
+	s.agents.WorkingRevision = result.ActiveRevision
 	s.agents.PendingRestart = result.PendingRestart
 	s.agents.CandidateRevision = 0
 	s.agents.Dirty = false
@@ -338,6 +348,40 @@ func cloneAgentPage(page AgentPage) AgentPage {
 	page.Draft = cloneAgentDraft(page.Draft)
 	page.FieldErrors = append([]api.ErrorField(nil), page.FieldErrors...)
 	return page
+}
+
+func candidateRevision(active, working uint64) uint64 {
+	if working != 0 && working != active {
+		return working
+	}
+	return 0
+}
+
+func (s *Store) invalidateModuleViewsExceptLocked(
+	keep Page,
+	active, running uint64,
+	pending bool,
+) {
+	if s.overview.RuntimeLoaded {
+		s.overview.ActiveRevision = active
+		s.overview.RunningRevision = running
+		s.overview.PendingRestart = pending
+	}
+	if keep != PageAgents {
+		s.agents = AgentPage{}
+	}
+	if keep != PageProviders {
+		s.providers = ProviderPage{}
+	}
+	if keep != PageMCP {
+		s.mcp = MCPPage{}
+	}
+	if keep != PageChannels {
+		s.channels = ChannelPage{}
+	}
+	if keep != PageRuntime {
+		s.runtime = RuntimePage{}
+	}
 }
 
 func cloneChannelPage(page ChannelPage) ChannelPage {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -67,29 +66,36 @@ func IsConfigModule(name string) bool {
 	}
 }
 
-// Module 返回 active revision 中指定模块的脱敏内容。
-func (s *Service) Module(ctx context.Context, name string) (uint64, *ModuleSnapshot, error) {
+// Module 返回 working revision 中指定模块的脱敏内容。
+func (s *Service) Module(
+	ctx context.Context,
+	name string,
+) (activeRevision, workRevision uint64, snapshot *ModuleSnapshot, err error) {
 	if !IsConfigModule(name) {
-		return 0, nil, newValidationError("module", "unsupported config module %q", name)
+		return 0, 0, nil, newValidationError("module", "unsupported config module %q", name)
 	}
-	revisionID, runtime, err := s.LoadActive(ctx)
+	activeRevision, err = s.ActiveRevision(ctx)
 	if err != nil {
-		return 0, nil, err
+		return 0, 0, nil, err
+	}
+	workRevision, runtime, err := s.loadWorkingRuntime(ctx)
+	if err != nil {
+		return 0, 0, nil, err
 	}
 	secretPaths := ConfiguredSecretPaths(runtime)
 	RedactRuntime(runtime)
 	value, err := moduleValue(name, runtime)
 	if err != nil {
-		return 0, nil, err
+		return 0, 0, nil, err
 	}
-	return revisionID, &ModuleSnapshot{
+	return activeRevision, workRevision, &ModuleSnapshot{
 		Module:            name,
 		Value:             value,
 		ConfiguredSecrets: secretPaths,
 	}, nil
 }
 
-// UpdateModule 基于指定 active revision 替换目标模块并创建候选 revision，不激活。
+// UpdateModule 基于指定 working revision 替换目标模块并创建候选 revision，不激活。
 func (s *Service) UpdateModule(
 	ctx context.Context,
 	name string,
@@ -99,11 +105,15 @@ func (s *Service) UpdateModule(
 	if !IsConfigModule(name) {
 		return 0, 0, newValidationError("module", "unsupported config module %q", name)
 	}
-	activeRevision, runtime, err := s.LoadActive(ctx)
+	activeRevision, err = s.ActiveRevision(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
-	if activeRevision != expectedRevision {
+	workRevision, runtime, err := s.loadWorkingRuntime(ctx)
+	if err != nil {
+		return 0, activeRevision, err
+	}
+	if workRevision != expectedRevision {
 		return 0, activeRevision, ErrConfigVersionConflict
 	}
 
@@ -126,11 +136,58 @@ func (s *Service) UpdateModule(
 		}
 	}
 
-	candidateRevision, err = s.createRevision(ctx, runtime, db.ConfigActionUpdate, update.Note)
+	candidateRevision, err = s.createRevision(
+		ctx,
+		runtime,
+		db.ConfigActionUpdate,
+		update.Note,
+		workRevision,
+	)
 	if err != nil {
 		return 0, activeRevision, err
 	}
 	return candidateRevision, activeRevision, nil
+}
+
+// loadWorkingRuntime 从字段级配置表组装当前工作配置；旧库首次读取时从 active 回填。
+func (s *Service) loadWorkingRuntime(ctx context.Context) (uint64, *RuntimeConfig, error) {
+	tables, err := s.tables.LoadConfigTables(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(tables.Agents) == 0 {
+		activeRevision, runtime, err := s.LoadActive(ctx)
+		if err != nil {
+			return 0, nil, err
+		}
+		tables, err := runtimeToTables(runtime, s.key)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := s.tables.ReplaceConfigTables(ctx, tables, activeRevision); err != nil {
+			return 0, nil, err
+		}
+		return activeRevision, runtime, nil
+	}
+	workRevision, err := s.tables.WorkRevision(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	if workRevision == 0 {
+		activeRevision, err := s.ActiveRevision(ctx)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := s.tables.ReplaceConfigTables(ctx, tables, activeRevision); err != nil {
+			return 0, nil, err
+		}
+		workRevision = activeRevision
+	}
+	runtime, err := tablesToRuntime(tables, s.key, s.workspace)
+	if err != nil {
+		return 0, nil, err
+	}
+	return workRevision, runtime, nil
 }
 
 func moduleValue(name string, runtime *RuntimeConfig) (any, error) {
@@ -238,19 +295,21 @@ func (s *Service) ActivateIfMatch(
 	expectedRevision uint64,
 	note string,
 ) (previousRevisionID uint64, err error) {
-	if _, err := s.Load(ctx, revisionID); err != nil {
+	runtime, err := s.Load(ctx, revisionID)
+	if err != nil {
 		return 0, err
 	}
-	activator, ok := s.store.(db.IConfigActivator)
-	if !ok {
-		return 0, errors.New("config storage does not support conditional activation")
+	tables, err := runtimeToTables(runtime, s.key)
+	if err != nil {
+		return 0, err
 	}
-	previousRevisionID, err = activator.ActivateIfActive(
+	previousRevisionID, err = s.tables.ActivateIfActiveWithTables(
 		ctx,
 		revisionID,
 		expectedRevision,
 		AdminActor,
 		note,
+		tables,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("activate config revision %d: %w", revisionID, err)

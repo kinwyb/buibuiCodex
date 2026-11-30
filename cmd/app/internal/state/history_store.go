@@ -138,17 +138,7 @@ func (s *Store) FailHistoryAction(err error) {
 }
 
 func (s *Store) invalidateModuleViewsLocked(active, running uint64, pending bool) {
-	if s.overview.RuntimeLoaded {
-		s.overview.ActiveRevision = active
-		s.overview.RunningRevision = running
-		s.overview.PendingRestart = pending
-	}
-	// 回滚会改变所有配置域的完整快照，旧页面内容不能再用于保存。
-	s.agents = AgentPage{}
-	s.providers = ProviderPage{}
-	s.mcp = MCPPage{}
-	s.channels = ChannelPage{}
-	s.runtime = RuntimePage{}
+	s.invalidateModuleViewsExceptLocked(PageHistory, active, running, pending)
 }
 
 func cloneHistoryPage(page HistoryPage) HistoryPage {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -19,7 +20,10 @@ import (
 	"github.com/kinwyb/buibuiCodex/cmd/app/internal/views"
 )
 
-const adminClientFile = "admin-client.json"
+const (
+	adminClientFile     = "admin-client.json"
+	defaultAdminBaseURL = "http://127.0.0.1:9091"
+)
 
 type clientConfig struct {
 	BaseURL      string `json:"base_url"`
@@ -41,6 +45,14 @@ type app struct {
 	bindingList   ui.ListState
 	historyList   ui.ListState
 	win           *mygo.Window
+
+	clientPath      func() (string, error)
+	settingsOpen    bool
+	settingsBaseURL string
+	settingsAuthKey string
+	settingsHasKey  bool
+	settingsErr     string
+	settingsPath    string
 }
 
 func newApp() *app {
@@ -50,6 +62,7 @@ func newApp() *app {
 		providerSplit: 520,
 		mcpSplit:      520,
 		channelSplit:  470,
+		clientPath:    userDataClientPath,
 	}
 	a.load = a.loadFromUserData
 	a.newClient = a.clientFromUserData
@@ -58,8 +71,19 @@ func newApp() *app {
 
 func (a *app) view(c *ui.Context) {
 	views.Shell(c, a.store.Snapshot(), views.Actions{
-		SetPage:             a.setPage,
-		Reload:              a.reload,
+		SetPage: a.setPage,
+		Reload:  a.reload,
+		Connection: views.ConnectionSettings{
+			Open:    &a.settingsOpen,
+			BaseURL: &a.settingsBaseURL,
+			AuthKey: &a.settingsAuthKey,
+			HasKey:  &a.settingsHasKey,
+			Error:   &a.settingsErr,
+			Path:    &a.settingsPath,
+		},
+		OpenSettings:        a.openConnectionSettings,
+		CloseSettings:       a.closeConnectionSettings,
+		SaveSettings:        a.saveConnectionSettings,
 		ReloadAgents:        a.reloadAgents,
 		SelectAgent:         a.store.SelectAgent,
 		DiscardAgent:        a.store.DiscardAgentDraft,
@@ -182,7 +206,7 @@ func (a *app) saveAgent(draft state.AgentDraft) {
 		client, err := a.newClient(ctx)
 		if err == nil {
 			var result api.ModuleSaveResult
-			result, err = client.SaveAgents(ctx, value, page.ActiveRevision, draft.Note)
+			result, err = client.SaveAgents(ctx, value, revisionForSave(page.ActiveRevision, page.WorkingRevision), draft.Note)
 			if err == nil {
 				a.store.FinishAgentSave(result, value)
 			}
@@ -276,7 +300,15 @@ func (a *app) saveProvider(draft state.ProviderDraft) {
 		client, err := a.newClient(ctx)
 		if err == nil {
 			var result api.ModuleSaveResult
-			result, err = client.SaveModule(ctx, "providers", value, secrets, clearSecrets, page.ActiveRevision, draft.Note)
+			result, err = client.SaveModule(
+				ctx,
+				"providers",
+				value,
+				secrets,
+				clearSecrets,
+				revisionForSave(page.ActiveRevision, page.WorkingRevision),
+				draft.Note,
+			)
 			if err == nil {
 				a.store.FinishProviderSave(result, value, configured)
 			}
@@ -352,7 +384,15 @@ func (a *app) saveMCP(draft state.MCPDraft) {
 		client, err := a.newClient(ctx)
 		if err == nil {
 			var result api.ModuleSaveResult
-			result, err = client.SaveModule(ctx, "mcp", value, secrets, clearSecrets, page.ActiveRevision, draft.Note)
+			result, err = client.SaveModule(
+				ctx,
+				"mcp",
+				value,
+				secrets,
+				clearSecrets,
+				revisionForSave(page.ActiveRevision, page.WorkingRevision),
+				draft.Note,
+			)
 			if err == nil {
 				a.store.FinishMCPSave(result, value, draft)
 			}
@@ -384,7 +424,15 @@ func (a *app) deleteMCP() {
 		client, err := a.newClient(ctx)
 		if err == nil {
 			var result api.ModuleSaveResult
-			result, err = client.SaveModule(ctx, "mcp", value, nil, nil, page.ActiveRevision, "删除 MCP "+name)
+			result, err = client.SaveModule(
+				ctx,
+				"mcp",
+				value,
+				nil,
+				nil,
+				revisionForSave(page.ActiveRevision, page.WorkingRevision),
+				"删除 MCP "+name,
+			)
 			if err == nil {
 				a.store.FinishMCPDelete(result, value, name)
 			}
@@ -475,7 +523,7 @@ func (a *app) saveChannels() {
 				value,
 				secrets,
 				clearSecrets,
-				page.ActiveRevision,
+				revisionForSave(page.ActiveRevision, page.WorkingRevision),
 				draft.Note,
 			)
 			if err == nil {
@@ -567,7 +615,7 @@ func (a *app) saveRuntime() {
 				value,
 				secrets,
 				clearSecrets,
-				page.ActiveRevision,
+				revisionForSave(page.ActiveRevision, page.WorkingRevision),
 				draft.Note,
 			)
 			if err == nil {
@@ -981,6 +1029,13 @@ func splitArgs(value string) []string {
 	return args
 }
 
+func revisionForSave(active, working uint64) uint64 {
+	if working != 0 {
+		return working
+	}
+	return active
+}
+
 func (a *app) loadFromUserData(ctx context.Context) (api.Overview, error) {
 	client, err := a.newClient(ctx)
 	if err != nil {
@@ -990,31 +1045,156 @@ func (a *app) loadFromUserData(ctx context.Context) (api.Overview, error) {
 }
 
 func (a *app) clientFromUserData(ctx context.Context) (*api.Client, error) {
+	path, err := a.resolveClientPath()
+	if err != nil {
+		return nil, err
+	}
+	return readClient(path)
+}
+
+func userDataClientPath() (string, error) {
 	dir, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil {
-		return nil, fmt.Errorf("定位 MyGo 用户数据目录: %w", err)
+		return "", fmt.Errorf("定位 MyGo 用户数据目录: %w", err)
 	}
-	return readClient(filepath.Join(dir, adminClientFile))
+	return filepath.Join(dir, adminClientFile), nil
+}
+
+func (a *app) resolveClientPath() (string, error) {
+	if a.clientPath != nil {
+		return a.clientPath()
+	}
+	return userDataClientPath()
+}
+
+func (a *app) openConnectionSettings() {
+	a.settingsOpen = true
+	a.settingsBaseURL = defaultAdminBaseURL
+	a.settingsAuthKey = ""
+	a.settingsHasKey = false
+	a.settingsErr = ""
+	a.settingsPath = ""
+
+	path, err := a.resolveClientPath()
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	a.settingsPath = path
+	cfg, err := readClientConfig(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	a.settingsBaseURL = cfg.BaseURL
+	a.settingsHasKey = strings.TrimSpace(cfg.AdminAuthKey) != ""
+}
+
+func (a *app) closeConnectionSettings() {
+	a.settingsOpen = false
+	a.settingsAuthKey = ""
+	a.settingsErr = ""
+}
+
+func (a *app) saveConnectionSettings() {
+	path, err := a.resolveClientPath()
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+
+	keyValue := strings.TrimSpace(a.settingsAuthKey)
+	if keyValue == "" && a.settingsHasKey {
+		cfg, readErr := readClientConfig(path)
+		if readErr != nil {
+			a.settingsErr = readErr.Error()
+			return
+		}
+		keyValue = strings.TrimSpace(cfg.AdminAuthKey)
+	}
+	if keyValue == "" {
+		a.settingsErr = "请输入认证密钥"
+		return
+	}
+	key, err := decodeAdminKey(keyValue)
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	baseURL := strings.TrimSpace(a.settingsBaseURL)
+	if _, err := api.New(baseURL, key); err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+
+	cfg := clientConfig{BaseURL: baseURL, AdminAuthKey: keyValue}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		a.settingsErr = fmt.Sprintf("生成连接配置: %v", err)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		a.settingsErr = fmt.Sprintf("创建用户数据目录: %v", err)
+		return
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
+		a.settingsErr = fmt.Sprintf("写入连接配置: %v", err)
+		return
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		a.settingsErr = fmt.Sprintf("设置连接配置权限: %v", err)
+		return
+	}
+
+	a.settingsOpen = false
+	a.settingsBaseURL = baseURL
+	a.settingsAuthKey = ""
+	a.settingsHasKey = true
+	a.settingsErr = ""
+	a.settingsPath = path
+	a.reload()
+	if a.win != nil {
+		a.win.Invalidate()
+	}
 }
 
 func readClient(path string) (*api.Client, error) {
-	data, err := os.ReadFile(path)
+	cfg, err := readClientConfig(path)
 	if err != nil {
-		return nil, fmt.Errorf("读取 %s: %w", path, err)
+		return nil, err
 	}
-	var cfg clientConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("解析 %s: %w", path, err)
-	}
-	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cfg.AdminAuthKey))
+	key, err := decodeAdminKey(cfg.AdminAuthKey)
 	if err != nil {
-		return nil, fmt.Errorf("%s 的 admin_auth_key 不是有效 base64: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	client, err := api.New(cfg.BaseURL, key)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return client, nil
+}
+
+func readClientConfig(path string) (clientConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return clientConfig{}, fmt.Errorf("读取 %s: %w", path, err)
+	}
+	var cfg clientConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return clientConfig{}, fmt.Errorf("解析 %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+func decodeAdminKey(value string) ([]byte, error) {
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(value))
+	if err != nil {
+		return nil, fmt.Errorf("admin_auth_key 不是有效 base64: %w", err)
+	}
+	return key, nil
 }
 
 func main() {

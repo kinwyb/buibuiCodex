@@ -22,6 +22,7 @@ type RuntimePage struct {
 	Loading           bool
 	ActiveRevision    uint64
 	RunningRevision   uint64
+	WorkingRevision   uint64
 	PendingRestart    bool
 	Value             api.RuntimeValue
 	Draft             RuntimeDraft
@@ -65,6 +66,7 @@ func (s *Store) FinishRuntime(snapshot api.RuntimeSnapshot, err error) {
 	s.runtime.Loaded = true
 	s.runtime.ActiveRevision = snapshot.ActiveRevision
 	s.runtime.RunningRevision = snapshot.RunningRevision
+	s.runtime.WorkingRevision = snapshot.WorkingRevision
 	s.runtime.PendingRestart = snapshot.PendingRestart
 	s.runtime.Value = value
 	s.runtime.Draft = RuntimeDraft{
@@ -73,7 +75,7 @@ func (s *Store) FinishRuntime(snapshot api.RuntimeSnapshot, err error) {
 	}
 	s.runtime.ChannelOptions = append([]string(nil), snapshot.ChannelOptions...)
 	s.runtime.ConfiguredSecrets = secretSet(snapshot.ConfiguredSecrets)
-	s.runtime.CandidateRevision = 0
+	s.runtime.CandidateRevision = candidateRevision(snapshot.ActiveRevision, snapshot.WorkingRevision)
 	s.runtime.Dirty = false
 	s.runtime.Busy = false
 	s.runtime.Err = ""
@@ -133,6 +135,7 @@ func (s *Store) FinishRuntimeSave(
 	value = sanitizeRuntimeValue(normalizeRuntimeValue(value))
 	s.runtime.ActiveRevision = result.ActiveRevision
 	s.runtime.RunningRevision = result.RunningRevision
+	s.runtime.WorkingRevision = result.Revision
 	s.runtime.PendingRestart = result.PendingRestart
 	s.runtime.Value = cloneRuntimeValue(value)
 	s.runtime.Draft = RuntimeDraft{
@@ -150,8 +153,15 @@ func (s *Store) FinishRuntimeSave(
 func (s *Store) FinishRuntimeActivate(result api.ActivationResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.invalidateModuleViewsExceptLocked(
+		PageRuntime,
+		result.ActiveRevision,
+		result.RunningRevision,
+		result.PendingRestart,
+	)
 	s.runtime.ActiveRevision = result.ActiveRevision
 	s.runtime.RunningRevision = result.RunningRevision
+	s.runtime.WorkingRevision = result.ActiveRevision
 	s.runtime.PendingRestart = result.PendingRestart
 	s.runtime.CandidateRevision = 0
 	s.runtime.Dirty = false

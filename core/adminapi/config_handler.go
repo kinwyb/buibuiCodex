@@ -61,22 +61,27 @@ func (s *Server) handleConfigModule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "module_not_found", "配置模块不存在")
 		return
 	}
-	revision, snapshot, err := s.opts.Config.Module(r.Context(), moduleName)
+	activeRevision, workRevision, snapshot, err := s.opts.Config.Module(r.Context(), moduleName)
 	if err != nil {
 		writeConfigServiceError(w, err)
 		return
 	}
-	etag := fmt.Sprintf("%q", fmt.Sprint(revision))
+	etag := fmt.Sprintf("%q", fmt.Sprint(workRevision))
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "no-store")
+	var candidateRevision uint64
+	if workRevision != activeRevision {
+		candidateRevision = workRevision
+	}
 	writeJSON(w, http.StatusOK, dataResponse{Data: map[string]any{
 		"module":            snapshot.Module,
 		"value":             snapshot.Value,
 		"configuredSecrets": snapshot.ConfiguredSecrets,
-		"revision":          revision,
-		"activeRevision":    revision,
+		"revision":          workRevision,
+		"activeRevision":    activeRevision,
+		"candidateRevision": candidateRevision,
 		"runningRevision":   s.opts.RunningRevision,
-		"pendingRestart":    revision != s.opts.RunningRevision,
+		"pendingRestart":    activeRevision != s.opts.RunningRevision,
 		"etag":              etag,
 	}})
 }
@@ -89,7 +94,7 @@ func (s *Server) handleConfigModuleUpdate(w http.ResponseWriter, r *http.Request
 	}
 	expectedRevision, ok := parseIfMatch(r.Header.Get("If-Match"))
 	if !ok {
-		writeError(w, http.StatusConflict, "config_version_conflict", "If-Match 与 active revision 不一致")
+		writeError(w, http.StatusConflict, "config_version_conflict", "If-Match 与工作版本不一致")
 		return
 	}
 	var update config.ModuleUpdate
@@ -202,7 +207,7 @@ func decodeRequestJSON(r *http.Request, target any, allowEmpty bool) error {
 func writeConfigServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, config.ErrConfigVersionConflict):
-		writeError(w, http.StatusConflict, "config_version_conflict", "If-Match 与 active revision 不一致")
+		writeError(w, http.StatusConflict, "config_version_conflict", "If-Match 与当前配置版本不一致")
 	case errors.Is(err, db.ErrConfigRevisionNotFound), errors.Is(err, db.ErrConfigActiveNotFound):
 		writeError(w, http.StatusNotFound, "revision_not_found", "配置版本不存在")
 	case errors.Is(err, config.ErrConfigDecrypt):

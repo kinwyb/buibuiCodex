@@ -25,6 +25,7 @@ var (
 
 type Service struct {
 	store     db.IConfig
+	tables    db.IConfigTables
 	key       []byte
 	workspace string
 }
@@ -39,8 +40,13 @@ func NewService(store db.IConfig, key []byte, workspace string) (*Service, error
 	if workspace == "" {
 		return nil, newValidationError("workspace", "workspace is required")
 	}
+	tables, ok := store.(db.IConfigTables)
+	if !ok {
+		return nil, errors.New("config storage does not support field-level config tables")
+	}
 	return &Service{
 		store:     store,
+		tables:    tables,
 		key:       key,
 		workspace: workspace,
 	}, nil
@@ -48,7 +54,7 @@ func NewService(store db.IConfig, key []byte, workspace string) (*Service, error
 
 // Import 校验完整运行配置后创建不可变 revision，不自动激活。
 func (s *Service) Import(ctx context.Context, runtime *RuntimeConfig, note string) (uint64, error) {
-	return s.createRevision(ctx, runtime, db.ConfigActionImport, note)
+	return s.createRevision(ctx, runtime, db.ConfigActionImport, note, 0)
 }
 
 func (s *Service) createRevision(
@@ -56,6 +62,7 @@ func (s *Service) createRevision(
 	runtime *RuntimeConfig,
 	action string,
 	note string,
+	expectedWorkRevision uint64,
 ) (uint64, error) {
 	if runtime == nil {
 		return 0, newValidationError("runtime", "runtime config is required")
@@ -64,6 +71,10 @@ func (s *Service) createRevision(
 		runtime.Workspace = s.workspace
 	}
 	if err := runtime.ValidateRuntime(); err != nil {
+		return 0, err
+	}
+	tables, err := runtimeToTables(runtime, s.key)
+	if err != nil {
 		return 0, err
 	}
 	plaintext, err := json.Marshal(runtime)
@@ -83,7 +94,15 @@ func (s *Service) createRevision(
 		CreatedBy:     AdminActor,
 		CreatedAt:     time.Now().UTC(),
 	}
-	if err := s.store.CreateRevision(ctx, revision, action, AdminActor, note); err != nil {
+	if err := s.tables.CreateRevisionWithTables(
+		ctx,
+		revision,
+		action,
+		AdminActor,
+		note,
+		tables,
+		expectedWorkRevision,
+	); err != nil {
 		return 0, err
 	}
 	return revision.ID, nil
@@ -145,10 +164,34 @@ func (s *Service) ActiveRevision(ctx context.Context) (uint64, error) {
 
 // Activate 先解密并完整校验目标 revision，再事务化切换 active 指针。
 func (s *Service) Activate(ctx context.Context, revisionID uint64, note string) (uint64, error) {
-	if _, err := s.Load(ctx, revisionID); err != nil {
+	runtime, err := s.Load(ctx, revisionID)
+	if err != nil {
 		return 0, err
 	}
-	return s.store.Activate(ctx, revisionID, AdminActor, note)
+	tables, err := runtimeToTables(runtime, s.key)
+	if err != nil {
+		return 0, err
+	}
+	var expectedRevision uint64
+	active, err := s.store.GetActive(ctx)
+	switch {
+	case err == nil:
+		expectedRevision = active.RevisionID
+	case !errors.Is(err, db.ErrConfigActiveNotFound):
+		return 0, err
+	}
+	previous, err := s.tables.ActivateIfActiveWithTables(
+		ctx,
+		revisionID,
+		expectedRevision,
+		AdminActor,
+		note,
+		tables,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("activate config revision %d: %w", revisionID, err)
+	}
+	return previous, nil
 }
 
 func (s *Service) ListRevisions(ctx context.Context) ([]db.ConfigRevision, error) {

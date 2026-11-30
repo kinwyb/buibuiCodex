@@ -5,6 +5,11 @@ Last updated: 2026-11-30
 Discussion at: 当前配置管理方案评审  
 Status: Under review
 
+配套文档：
+
+- [生产迁移手册](./config-production-migration.md)
+- [管理端功能与代码导读](./config-admin-app-guide.md)
+
 ## Abstract / 摘要
 
 我们决定把 Agent、Provider、MCP、Channel、WebSocket 业务参数等运行配置迁入数据库，并通过独立 REST 管理面读写。数据库保存不可变完整配置快照，使用“版本 + 激活指针”发布；业务服务重启后加载 active revision。
@@ -77,9 +82,11 @@ adminapi.Server  127.0.0.1:9091
         │
         │ ConfigService
         ▼
-config_revision + config_active + config_audit
+config_* 模块字段表 + config_work
         │
-        │ 加密的完整配置快照
+        │ 组装、校验、发布
+        ▼
+config_revision + config_active + config_audit
         ▼
 数据库
 
@@ -154,9 +161,39 @@ mcp_server
 - `file`：继续从旧版 `buibui.json` 加载完整配置，保持现有行为。
 - `db`：只读取 bootstrap 字段，运行配置从 `config_active` 加载。
 
-### 数据表保存完整快照，接口按模块暴露
+### 模块数据按字段拆表，发布件保存完整快照
 
-管理界面按配置域拆分，不代表数据库也拆成同数量的业务表。当前配置是一个跨资源聚合，Agent 引用 Provider 和 MCP，Channel 引用 Agent。完整快照可以让跨模块校验、激活和回滚保持原子。
+配置数据按业务模块和字段拆表，便于直接比较数据库内容。非敏感字段使用普通列；Secret 字段使用独立密文列。发布时从这些表组装完整 runtime，校验后写入不可变 revision。
+
+核心模块表：
+
+```text
+config_agents                  Agent 主字段
+config_agent_mcps              Agent 选择的 MCP
+config_agent_mcp_overrides     Agent 级 MCP 覆盖
+config_providers               Provider 字段
+config_mcps                    MCP 主字段
+config_mcp_args/envs/headers   MCP 参数、环境变量、Header
+config_channel_telegram        Telegram 主配置
+config_channel_whatsapp        WhatsApp 主配置
+config_channel_feishu          飞书主配置
+config_channel_cli             CLI 主配置
+config_channel_wxcom           企业微信通道开关
+config_channel_accounts        通用多账号
+config_channel_allowed_ids     Channel 白名单
+config_wxcom_accounts          企业微信账号
+config_wxcom_allowed_ids       企业微信账号白名单
+config_wxcom_digital_twin      企业微信数字分身
+config_thread_bindings         会话绑定
+config_websocket               WebSocket 字段
+config_page_router             Page Router 字段
+config_delegation              数字分身总开关
+config_mcp_server              MCP Server 字段
+config_runtime                 Docker 等运行字段
+config_work                    当前工作 revision
+```
+
+发布件仍然使用三张版本表：
 
 ```text
 config_revision
@@ -184,13 +221,11 @@ config_audit
   created_at            datetime not null
 ```
 
-`config_revision.id` 同时作为对外版本号。`payload` 是完整 runtime 配置的密文。`created_by` 和 `actor` 在没有账号体系时固定记录为 `admin-key`。
+`config_revision.id` 同时作为对外版本号。`payload` 是完整 runtime 配置的密文，用于历史、激活和回滚；模块字段表用于直接查看、查询和比较当前工作配置。`created_by` 和 `actor` 在没有账号体系时固定记录为 `admin-key`。
 
-第一版不创建 `agents`、`providers`、`mcp`、`channels` 等独立配置表。只有出现模块级权限、模块独立发布或大量实体查询需求时，才升级为“模块编辑表 + 发布快照”的混合模型。
+### 模块接口更新字段表并生成完整发布件
 
-### 模块接口只改变快照的一部分
-
-原生管理端每个模块读取和提交自己的配置域，但服务端生成的是完整 revision：
+原生管理端每个模块读取和提交自己的配置域：
 
 ```text
 GET /admin/v1/config/agents
@@ -212,11 +247,13 @@ PUT /admin/v1/config/runtime
 模块保存流程：
 
 ```text
-读取 active revision
-→ 解密完整 runtime 配置
-→ 只替换目标模块
+读取 config_work 和全部模块字段表
+→ 组装当前工作 runtime
+→ 替换目标模块
 → 对完整配置执行类型和引用校验
+→ 在同一事务中写回全部模块字段表
 → 生成新的完整 revision
+→ config_work 指向候选 revision
 → 等待管理员激活
 ```
 
@@ -228,27 +265,27 @@ PUT /admin/v1/config/runtime
 | `providers` | `providers`、`provider` |
 | `mcp` | `mcp` |
 | `channels` | `channels` |
-| `runtime` | `websocket`、`delegation`、`mcp_server`、`docker_image` |
+| `runtime` | WebSocket、Delegation、MCP Server、Docker Image |
 
 ### 配置生命周期只有保存、激活和重启三步
 
 ```text
-原生管理端读取 active revision 42
+原生管理端读取 work revision 42
         │
         ▼
 提交一个模块的完整内容
         │ If-Match: "42"
         ▼
-服务端校验完整配置
+服务端组装并校验完整配置
         │
         ▼
-插入不可变 revision 43，但仍未激活
+字段表写回，插入不可变 revision 43，但仍未激活
         │
         ▼
 管理员显式激活 revision 43
         │
         ▼
-config_active 从 42 切换到 43
+目标 revision 写回全部字段表，config_active 从 42 切换到 43
         │
         ▼
 原生管理端显示 pending_restart
@@ -260,7 +297,7 @@ config_active 从 42 切换到 43
 running revision 从 42 变成 43
 ```
 
-保存不会自动激活。同一 active revision 可以产生多个候选 revision；激活操作使用 `If-Match` 串行化，只有一个并发激活能成功。
+保存不会自动激活。模块保存使用 work revision 做 `If-Match`，同一个工作版本只能串行产生一个候选；激活和回滚使用 active revision 做 `If-Match`。激活或回滚在一个事务中把目标 revision 的完整配置写回全部模块字段表，再切换 `config_active`。
 
 ### 配置 payload 继续使用 AES-256-GCM 加密
 
@@ -338,6 +375,8 @@ MyGo 原生应用通过独立配置文件获得：
 ```
 
 该文件位于应用用户数据目录，权限要求 `0600`。它不打进 MyGo 二进制，也不通过源码提交。部署时由管理员单独分发；轮换时同时替换服务端根密钥派生结果和客户端配置。
+
+原生应用左下角提供“连接设置”，可创建或修改 `base_url` 和 `admin_auth_key`。已保存的认证密钥不会回显；只修改地址时密钥留空即可沿用原值。保存成功后写回同一文件并重新加载当前页面。
 
 第一版没有账号身份，因此审计 actor 固定为 `admin-key`。如果以后需要区分多个管理端，可以增加多个派生密钥和 `keyId`，但仍不需要账号体系。
 
@@ -563,7 +602,7 @@ go tool mygo build
 ### 原生客户端启动流程
 
 ```text
-1. 读取 MyGo 用户数据目录下的 admin-client.json
+1. 读取 MyGo 用户数据目录下的 admin-client.json；缺失时可在“连接设置”中创建
 2. 校验 base_url 和 admin_auth_key
 3. 创建原生窗口和 Sidebar
 4. 请求 GET /admin/v1/config 与 runtime/config
@@ -571,7 +610,7 @@ go tool mygo build
 6. 请求失败时显示错误状态并允许重试
 ```
 
-没有登录页。客户端配置缺失或认证失败时显示部署配置错误，不提供用户名密码输入。
+没有登录页。客户端配置缺失或认证失败时显示部署配置错误，并在左下角“连接设置”中编辑 REST 地址与认证密钥，不提供用户名密码输入。
 
 ### 启动流程在配置加载前不创建业务对象
 
@@ -631,13 +670,19 @@ cmd/app/
 
 ## Rationale / 理由与取舍
 
-### 我们保留完整快照，因为跨模块引用需要一次校验
+### 字段表和完整快照同时保留
 
-如果数据库直接拆成 Agent、Provider、MCP、Channel 多张独立配置表，一次保存会出现模块级草稿、跨表引用和半发布状态。
+只存一份完整加密 payload 无法直接比较 Agent 模型、Provider 地址、MCP 命令等字段，排查业务问题时必须先把整段密文解出来。只存模块字段表又会让跨模块引用校验、原子激活和历史回滚分散到多张表。
 
-完整快照的代价是每次保存都写完整 payload。当前配置规模远小于会话和历史数据，这个成本可以接受。收益是保存、激活、回滚和跨模块校验都围绕一个 revision 原子完成。
+因此当前方案把职责拆开：
 
-模块化接口解决使用体验，完整快照解决一致性，两者不冲突。
+- 模块字段表：可读、可查询、可直接比较当前工作配置。
+- Secret 密文列：只保护敏感值，不把整张配置表变成密文。
+- `config_revision`：不可变发布件，用于激活和回滚。
+- `config_active`：运行时版本指针。
+- `config_work`：当前工作版本，用于串行保存。
+
+字段表解决可读性，完整快照解决一致性，两者同时保留。
 
 ### 我们选择 MyGo 原生应用，因为它符合当前工具型后台场景
 
@@ -759,6 +804,10 @@ cmd/app/
 - 认证信封正确签名、错误密钥、路径不匹配、body 哈希不匹配、时间过期和 Nonce 重放。
 - revision 创建、激活、回滚和审计。
 - `If-Match` 并发冲突。
+- 模块字段表保存可读业务字段，Secret 列只保存密文。
+- 保存模块时字段表与候选 revision 同事务写入。
+- 激活和回滚用目标 revision 覆盖全部字段表。
+- work revision 串行化并发保存。
 
 HTTP 测试：
 
@@ -766,6 +815,7 @@ HTTP 测试：
 - 缺失、伪造、过期或重放信封返回 `401`。
 - 模块读取和保存只替换目标模块。
 - 保存生成候选 revision 但不自动激活。
+- 模块 GET 同时返回 work、active 和 candidate revision。
 - 激活后 pendingRestart 状态正确。
 
 MyGo 原生测试：

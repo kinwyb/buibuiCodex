@@ -86,6 +86,7 @@ type AgentsSnapshot struct {
 	ConfiguredSecrets []string
 	ActiveRevision    uint64
 	RunningRevision   uint64
+	WorkingRevision   uint64
 	PendingRestart    bool
 	ETag              string
 	Providers         []string
@@ -145,6 +146,7 @@ type ProvidersSnapshot struct {
 	ConfiguredSecrets []string
 	ActiveRevision    uint64
 	RunningRevision   uint64
+	WorkingRevision   uint64
 	PendingRestart    bool
 }
 
@@ -171,6 +173,7 @@ type MCPSnapshot struct {
 	ConfiguredSecrets []string
 	ActiveRevision    uint64
 	RunningRevision   uint64
+	WorkingRevision   uint64
 	PendingRestart    bool
 }
 
@@ -282,6 +285,7 @@ type ChannelsSnapshot struct {
 	ConfiguredSecrets []string
 	ActiveRevision    uint64
 	RunningRevision   uint64
+	WorkingRevision   uint64
 	PendingRestart    bool
 	AgentOptions      []string
 	ChannelOptions    []string
@@ -360,6 +364,7 @@ type RuntimeSnapshot struct {
 	ConfiguredSecrets []string
 	ActiveRevision    uint64
 	RunningRevision   uint64
+	WorkingRevision   uint64
 	PendingRestart    bool
 	ChannelOptions    []string
 }
@@ -439,6 +444,7 @@ func (c *Client) LoadAgents(ctx context.Context) (AgentsSnapshot, error) {
 		ConfiguredSecrets []string    `json:"configuredSecrets"`
 		ActiveRevision    uint64      `json:"activeRevision"`
 		RunningRevision   uint64      `json:"runningRevision"`
+		Revision          uint64      `json:"revision"`
 		PendingRestart    bool        `json:"pendingRestart"`
 		ETag              string      `json:"etag"`
 	}
@@ -450,6 +456,7 @@ func (c *Client) LoadAgents(ctx context.Context) (AgentsSnapshot, error) {
 	snap.ConfiguredSecrets = module.ConfiguredSecrets
 	snap.ActiveRevision = module.ActiveRevision
 	snap.RunningRevision = module.RunningRevision
+	snap.WorkingRevision = module.Revision
 	snap.PendingRestart = module.PendingRestart
 	snap.ETag = module.ETag
 
@@ -512,6 +519,7 @@ func (c *Client) LoadProviders(ctx context.Context) (ProvidersSnapshot, error) {
 		ConfiguredSecrets []string       `json:"configuredSecrets"`
 		ActiveRevision    uint64         `json:"activeRevision"`
 		RunningRevision   uint64         `json:"runningRevision"`
+		Revision          uint64         `json:"revision"`
 		PendingRestart    bool           `json:"pendingRestart"`
 	}
 	if err := c.get(ctx, "/admin/v1/config/providers", nil, &module); err != nil {
@@ -521,6 +529,7 @@ func (c *Client) LoadProviders(ctx context.Context) (ProvidersSnapshot, error) {
 	snap.ConfiguredSecrets = module.ConfiguredSecrets
 	snap.ActiveRevision = module.ActiveRevision
 	snap.RunningRevision = module.RunningRevision
+	snap.WorkingRevision = module.Revision
 	snap.PendingRestart = module.PendingRestart
 	return snap, nil
 }
@@ -533,6 +542,7 @@ func (c *Client) LoadMCP(ctx context.Context) (MCPSnapshot, error) {
 		ConfiguredSecrets []string `json:"configuredSecrets"`
 		ActiveRevision    uint64   `json:"activeRevision"`
 		RunningRevision   uint64   `json:"runningRevision"`
+		Revision          uint64   `json:"revision"`
 		PendingRestart    bool     `json:"pendingRestart"`
 	}
 	if err := c.get(ctx, "/admin/v1/config/mcp", nil, &module); err != nil {
@@ -542,6 +552,7 @@ func (c *Client) LoadMCP(ctx context.Context) (MCPSnapshot, error) {
 	snap.ConfiguredSecrets = module.ConfiguredSecrets
 	snap.ActiveRevision = module.ActiveRevision
 	snap.RunningRevision = module.RunningRevision
+	snap.WorkingRevision = module.Revision
 	snap.PendingRestart = module.PendingRestart
 	return snap, nil
 }
@@ -554,6 +565,7 @@ func (c *Client) LoadChannels(ctx context.Context) (ChannelsSnapshot, error) {
 		ConfiguredSecrets []string      `json:"configuredSecrets"`
 		ActiveRevision    uint64        `json:"activeRevision"`
 		RunningRevision   uint64        `json:"runningRevision"`
+		Revision          uint64        `json:"revision"`
 		PendingRestart    bool          `json:"pendingRestart"`
 	}
 	if err := c.get(ctx, "/admin/v1/config/channels", nil, &module); err != nil {
@@ -563,6 +575,7 @@ func (c *Client) LoadChannels(ctx context.Context) (ChannelsSnapshot, error) {
 	snap.ConfiguredSecrets = module.ConfiguredSecrets
 	snap.ActiveRevision = module.ActiveRevision
 	snap.RunningRevision = module.RunningRevision
+	snap.WorkingRevision = module.Revision
 	snap.PendingRestart = module.PendingRestart
 
 	var cfg runtimeConfig
@@ -582,6 +595,7 @@ func (c *Client) LoadRuntime(ctx context.Context) (RuntimeSnapshot, error) {
 		ConfiguredSecrets []string     `json:"configuredSecrets"`
 		ActiveRevision    uint64       `json:"activeRevision"`
 		RunningRevision   uint64       `json:"runningRevision"`
+		Revision          uint64       `json:"revision"`
 		PendingRestart    bool         `json:"pendingRestart"`
 	}
 	if err := c.get(ctx, "/admin/v1/config/runtime", nil, &module); err != nil {
@@ -591,6 +605,7 @@ func (c *Client) LoadRuntime(ctx context.Context) (RuntimeSnapshot, error) {
 	snap.ConfiguredSecrets = module.ConfiguredSecrets
 	snap.ActiveRevision = module.ActiveRevision
 	snap.RunningRevision = module.RunningRevision
+	snap.WorkingRevision = module.Revision
 	snap.PendingRestart = module.PendingRestart
 
 	var cfg runtimeConfig

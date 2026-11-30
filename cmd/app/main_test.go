@@ -847,6 +847,92 @@ func TestReadClientConfigRejectsBadKey(t *testing.T) {
 	}
 }
 
+func TestConnectionSettingsSavesAddressAndKeepsExistingKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, adminClientFile)
+	key := bytes.Repeat([]byte{0x52}, 32)
+	encodedKey := base64.StdEncoding.EncodeToString(key)
+	initial := `{"base_url":"http://127.0.0.1:9091","admin_auth_key":"` + encodedKey + `"}`
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := testApp(api.Overview{}, errors.New("management API unavailable"))
+	a.clientPath = func() (string, error) { return path, nil }
+	a.load = func(context.Context) (api.Overview, error) { return api.Overview{}, nil }
+	tt := ui.NewTester(a.view, 760, 520)
+
+	if !tt.HasText("连接设置") {
+		t.Fatalf("connection settings entry is missing: %q", tt.Texts())
+	}
+	if err := tt.Click("连接设置"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.settingsOpen || !a.settingsHasKey || a.settingsAuthKey != "" {
+		t.Fatalf("settings did not load existing key state: %+v", a)
+	}
+	for _, text := range []string{"REST 服务端地址", "认证密钥", "已保存认证密钥", path} {
+		if !tt.HasText(text) {
+			t.Errorf("settings dialog has no %q; texts: %q", text, tt.Texts())
+		}
+	}
+
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("https://admin.example.com")
+	if err := tt.Click("保存连接"); err != nil {
+		t.Fatal(err)
+	}
+	if a.settingsOpen || a.settingsErr != "" {
+		t.Fatalf("settings did not close after save: open=%v err=%q", a.settingsOpen, a.settingsErr)
+	}
+
+	cfg, err := readClientConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BaseURL != "https://admin.example.com" {
+		t.Fatalf("base_url = %q", cfg.BaseURL)
+	}
+	if cfg.AdminAuthKey != encodedKey {
+		t.Fatalf("admin_auth_key changed: %q", cfg.AdminAuthKey)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("config mode = %o, want 600", got)
+	}
+}
+
+func TestConnectionSettingsRejectsInvalidAddressAndMissingKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), adminClientFile)
+	a := testApp(api.Overview{}, nil)
+	a.clientPath = func() (string, error) { return path, nil }
+	a.openConnectionSettings()
+	if a.settingsBaseURL != defaultAdminBaseURL {
+		t.Fatalf("default base URL = %q", a.settingsBaseURL)
+	}
+
+	a.settingsBaseURL = "ftp://admin.example.com"
+	a.settingsAuthKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x53}, 32))
+	a.saveConnectionSettings()
+	if !a.settingsOpen || !strings.Contains(a.settingsErr, "http") {
+		t.Fatalf("invalid address was accepted: open=%v err=%q", a.settingsOpen, a.settingsErr)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("invalid settings wrote a file: %v", err)
+	}
+
+	a.settingsBaseURL = defaultAdminBaseURL
+	a.settingsAuthKey = ""
+	a.settingsHasKey = false
+	a.saveConnectionSettings()
+	if !strings.Contains(a.settingsErr, "认证密钥") {
+		t.Fatalf("missing key error = %q", a.settingsErr)
+	}
+}
+
 func TestChannelViewShowsTabsWxComAccountsAndSecrets(t *testing.T) {
 	a := testApp(api.Overview{}, nil)
 	seedChannels(a, api.ChannelsSnapshot{

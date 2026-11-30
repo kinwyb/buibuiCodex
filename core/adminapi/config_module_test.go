@@ -119,6 +119,30 @@ func TestAdminAPIConfigModuleReplacesCandidateAndActivates(t *testing.T) {
 	if activeBeforeActivation != fixture.activeRevision {
 		t.Fatalf("active before activation = %d, want %d", activeBeforeActivation, fixture.activeRevision)
 	}
+	candidateGet := doSignedHandlerRequest(
+		t,
+		fixture.handler,
+		http.MethodGet,
+		"/admin/v1/config/agents",
+		nil,
+		fixture.authKey,
+		"",
+	)
+	var candidateBody struct {
+		Data struct {
+			Revision          uint64 `json:"revision"`
+			ActiveRevision    uint64 `json:"activeRevision"`
+			CandidateRevision uint64 `json:"candidateRevision"`
+			ETag              string `json:"etag"`
+		} `json:"data"`
+	}
+	decodeResponse(t, candidateGet, &candidateBody)
+	if candidateBody.Data.Revision != putResult.Data.Revision ||
+		candidateBody.Data.CandidateRevision != putResult.Data.Revision ||
+		candidateBody.Data.ActiveRevision != fixture.activeRevision ||
+		candidateBody.Data.ETag != fmt.Sprintf("%q", fmt.Sprint(putResult.Data.Revision)) {
+		t.Fatalf("candidate GET data = %#v", candidateBody.Data)
+	}
 
 	candidate, err := fixture.service.Load(t.Context(), putResult.Data.Revision)
 	if err != nil {
@@ -313,6 +337,7 @@ func TestAdminAPIConfigModuleSecretsInheritOverrideClear(t *testing.T) {
 		ifMatch,
 	)
 	inheritedRevision := revisionFromPut(t, inheritedResp)
+	ifMatch = fmt.Sprintf("%q", fmt.Sprint(inheritedRevision))
 	inherited, err := fixture.service.Load(t.Context(), inheritedRevision)
 	if err != nil {
 		t.Fatal(err)
@@ -337,12 +362,30 @@ func TestAdminAPIConfigModuleSecretsInheritOverrideClear(t *testing.T) {
 		ifMatch,
 	)
 	overrideRevision := revisionFromPut(t, overrideResp)
+	ifMatch = fmt.Sprintf("%q", fmt.Sprint(overrideRevision))
 	overridden, err := fixture.service.Load(t.Context(), overrideRevision)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if overridden.Providers["openai"].APIKey != updatedSecret {
 		t.Fatalf("overridden API key = %q", overridden.Providers["openai"].APIKey)
+	}
+
+	redactedResp := doSignedHandlerRequest(
+		t,
+		fixture.handler,
+		http.MethodGet,
+		"/admin/v1/config/providers",
+		nil,
+		fixture.authKey,
+		"",
+	)
+	raw := readResponseBody(t, redactedResp)
+	if strings.Contains(raw, testProviderSecret) || strings.Contains(raw, updatedSecret) {
+		t.Fatalf("GET providers leaked plaintext secret: %s", raw)
+	}
+	if !strings.Contains(raw, config.RedactedSecret) {
+		t.Fatalf("GET providers did not redact API key: %s", raw)
 	}
 
 	clearResp := doSignedJSONRequest(
@@ -359,6 +402,7 @@ func TestAdminAPIConfigModuleSecretsInheritOverrideClear(t *testing.T) {
 		ifMatch,
 	)
 	clearRevision := revisionFromPut(t, clearResp)
+	ifMatch = fmt.Sprintf("%q", fmt.Sprint(clearRevision))
 	cleared, err := fixture.service.Load(t.Context(), clearRevision)
 	if err != nil {
 		t.Fatal(err)
@@ -383,23 +427,6 @@ func TestAdminAPIConfigModuleSecretsInheritOverrideClear(t *testing.T) {
 			strings.Contains(revision.Payload, updatedSecret) {
 			t.Fatalf("revision %d payload contains plaintext secret", revisionID)
 		}
-	}
-
-	getResp := doSignedHandlerRequest(
-		t,
-		fixture.handler,
-		http.MethodGet,
-		"/admin/v1/config/providers",
-		nil,
-		fixture.authKey,
-		"",
-	)
-	raw := readResponseBody(t, getResp)
-	if strings.Contains(raw, testProviderSecret) || strings.Contains(raw, updatedSecret) {
-		t.Fatalf("GET providers leaked plaintext secret: %s", raw)
-	}
-	if !strings.Contains(raw, config.RedactedSecret) {
-		t.Fatalf("GET providers did not redact API key: %s", raw)
 	}
 
 	badSecretResp := doSignedJSONRequest(
@@ -514,6 +541,7 @@ func TestAdminAPIConfigModulesRoundTripAllModules(t *testing.T) {
 				ifMatch,
 			)
 			candidateID := revisionFromPut(t, putResp)
+			ifMatch = fmt.Sprintf("%q", fmt.Sprint(candidateID))
 			candidate, err := fixture.service.Load(t.Context(), candidateID)
 			if err != nil {
 				t.Fatal(err)

@@ -130,7 +130,44 @@ func newConfigStorage(db *gorm.DB) *configStorage {
 }
 
 func (s *configStorage) Init() {
-	if err := s.db.AutoMigrate(&ConfigRevision{}, &ConfigActive{}, &ConfigAudit{}); err != nil {
+	if err := s.db.AutoMigrate(
+		&ConfigRevision{},
+		&ConfigActive{},
+		&ConfigAudit{},
+		&ConfigWork{},
+		&ConfigRuntime{},
+		&ConfigWebSocket{},
+		&ConfigWebSocketAllowedOrigin{},
+		&ConfigPageRouter{},
+		&ConfigDelegation{},
+		&ConfigDelegationChannel{},
+		&ConfigMCPServer{},
+		&ConfigMCPServerUserMap{},
+		&ConfigProvider{},
+		&ConfigMCP{},
+		&ConfigMCPArg{},
+		&ConfigMCPEnv{},
+		&ConfigMCPHeader{},
+		&ConfigAgent{},
+		&ConfigAgentMCP{},
+		&ConfigAgentMCPOverride{},
+		&ConfigAgentMCPOverrideArg{},
+		&ConfigAgentMCPOverrideEnv{},
+		&ConfigAgentMCPOverrideHeader{},
+		&ConfigTelegramChannel{},
+		&ConfigWhatsAppChannel{},
+		&ConfigFeishuChannel{},
+		&ConfigCLIChannel{},
+		&ConfigWxComChannel{},
+		&ConfigChannelAccount{},
+		&ConfigChannelAllowedID{},
+		&ConfigWxComAccount{},
+		&ConfigWxComAllowedID{},
+		&ConfigWxComDigitalTwin{},
+		&ConfigWxComDigitalTwinAllowedSender{},
+		&ConfigWxComDigitalTwinUserMap{},
+		&ConfigThreadBinding{},
+	); err != nil {
 		slog.Warn("迁移配置版本表失败", "error", err)
 	}
 }

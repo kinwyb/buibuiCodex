@@ -37,6 +37,7 @@ type ProviderPage struct {
 	Loading           bool
 	ActiveRevision    uint64
 	RunningRevision   uint64
+	WorkingRevision   uint64
 	PendingRestart    bool
 	DefaultProvider   string
 	Items             []ProviderItem
@@ -80,11 +81,12 @@ func (s *Store) FinishProviders(snapshot api.ProvidersSnapshot, err error) {
 	s.providers.Loaded = true
 	s.providers.ActiveRevision = snapshot.ActiveRevision
 	s.providers.RunningRevision = snapshot.RunningRevision
+	s.providers.WorkingRevision = snapshot.WorkingRevision
 	s.providers.PendingRestart = snapshot.PendingRestart
 	s.providers.DefaultProvider = snapshot.Value.Provider
 	s.providers.ConfiguredSecrets = secretSet(snapshot.ConfiguredSecrets)
 	s.providers.Items = providerItems(snapshot.Value, s.providers.ConfiguredSecrets)
-	s.providers.CandidateRevision = 0
+	s.providers.CandidateRevision = candidateRevision(snapshot.ActiveRevision, snapshot.WorkingRevision)
 	s.providers.Dirty = false
 	s.providers.Busy = false
 	s.providers.Err = ""
@@ -184,6 +186,7 @@ func (s *Store) FinishProviderSave(result api.ModuleSaveResult, value api.Provid
 	defer s.mu.Unlock()
 	s.providers.ActiveRevision = result.ActiveRevision
 	s.providers.RunningRevision = result.RunningRevision
+	s.providers.WorkingRevision = result.Revision
 	s.providers.PendingRestart = result.PendingRestart
 	s.providers.DefaultProvider = value.Provider
 	name := s.providers.Draft.Name
@@ -209,8 +212,15 @@ func (s *Store) FinishProviderSave(result api.ModuleSaveResult, value api.Provid
 func (s *Store) FinishProviderActivate(result api.ActivationResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.invalidateModuleViewsExceptLocked(
+		PageProviders,
+		result.ActiveRevision,
+		result.RunningRevision,
+		result.PendingRestart,
+	)
 	s.providers.ActiveRevision = result.ActiveRevision
 	s.providers.RunningRevision = result.RunningRevision
+	s.providers.WorkingRevision = result.ActiveRevision
 	s.providers.PendingRestart = result.PendingRestart
 	s.providers.CandidateRevision = 0
 	s.providers.Dirty = false
