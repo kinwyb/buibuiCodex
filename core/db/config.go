@@ -12,6 +12,7 @@ import (
 
 const (
 	ConfigActionImport   = "import"
+	ConfigActionUpdate   = "update"
 	ConfigActionActivate = "activate"
 	configActiveID       = 1
 )
@@ -20,6 +21,7 @@ var (
 	ErrConfigStoreUnavailable = errors.New("config storage is unavailable")
 	ErrConfigRevisionNotFound = errors.New("config revision not found")
 	ErrConfigActiveNotFound   = errors.New("active config revision not found")
+	ErrConfigVersionConflict  = errors.New("config active revision changed")
 )
 
 type ConfigRevision struct {
@@ -71,6 +73,16 @@ type IConfig interface {
 	ListAudit(ctx context.Context, revisionID uint64) ([]ConfigAudit, error)
 }
 
+type IConfigActivator interface {
+	ActivateIfActive(
+		ctx context.Context,
+		revisionID uint64,
+		expectedRevisionID uint64,
+		actor,
+		note string,
+	) (previousRevisionID uint64, err error)
+}
+
 type configDefaultStorage struct{}
 
 func (s *configDefaultStorage) Init() {}
@@ -92,6 +104,16 @@ func (s *configDefaultStorage) GetActive(context.Context) (*ConfigActive, error)
 }
 
 func (s *configDefaultStorage) Activate(context.Context, uint64, string, string) (uint64, error) {
+	return 0, ErrConfigStoreUnavailable
+}
+
+func (s *configDefaultStorage) ActivateIfActive(
+	context.Context,
+	uint64,
+	uint64,
+	string,
+	string,
+) (uint64, error) {
 	return 0, ErrConfigStoreUnavailable
 }
 
@@ -216,6 +238,69 @@ func (s *configStorage) Activate(
 		}).Error
 	})
 	return previousRevisionID, err
+}
+
+func (s *configStorage) ActivateIfActive(
+	ctx context.Context,
+	revisionID uint64,
+	expectedRevisionID uint64,
+	actor string,
+	note string,
+) (uint64, error) {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.First(&ConfigRevision{}, revisionID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrConfigRevisionNotFound
+			}
+			return err
+		}
+
+		now := time.Now().UTC()
+		if expectedRevisionID == 0 {
+			var count int64
+			if err := tx.Model(&ConfigActive{}).Where("id = ?", configActiveID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 0 {
+				return ErrConfigVersionConflict
+			}
+			if err := tx.Create(&ConfigActive{
+				ID:          configActiveID,
+				RevisionID:  revisionID,
+				ActivatedBy: actor,
+				ActivatedAt: now,
+			}).Error; err != nil {
+				return ErrConfigVersionConflict
+			}
+		} else {
+			result := tx.Model(&ConfigActive{}).
+				Where("id = ? AND revision_id = ?", configActiveID, expectedRevisionID).
+				Updates(map[string]any{
+					"revision_id":  revisionID,
+					"activated_by": actor,
+					"activated_at": now,
+				})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return ErrConfigVersionConflict
+			}
+		}
+
+		return tx.Create(&ConfigAudit{
+			Action:             ConfigActionActivate,
+			RevisionID:         revisionID,
+			PreviousRevisionID: nullableRevisionID(expectedRevisionID),
+			Actor:              actor,
+			Note:               note,
+			CreatedAt:          now,
+		}).Error
+	})
+	if err != nil {
+		return 0, err
+	}
+	return expectedRevisionID, nil
 }
 
 func (s *configStorage) ListAudit(ctx context.Context, revisionID uint64) ([]ConfigAudit, error) {

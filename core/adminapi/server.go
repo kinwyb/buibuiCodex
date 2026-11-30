@@ -48,6 +48,9 @@ func New(opts Options) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/v1/config", s.handleConfig)
+	mux.HandleFunc("GET /admin/v1/config/{module}", s.handleConfigModule)
+	mux.HandleFunc("PUT /admin/v1/config/{module}", s.handleConfigModuleUpdate)
+	mux.HandleFunc("POST /admin/v1/config/revisions/{id}/activate", s.handleActivateRevision)
 	mux.HandleFunc("GET /admin/v1/runtime/config", s.handleRuntimeConfig)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := s.auth.Authenticate(r); err != nil {

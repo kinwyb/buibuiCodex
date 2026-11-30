@@ -108,6 +108,40 @@ func TestConfigStorageRejectsMissingRevision(t *testing.T) {
 	}
 }
 
+func TestConfigStorageActivateIfActiveRejectsStaleRevision(t *testing.T) {
+	store, _ := openTestConfigStore(t)
+	ctx := t.Context()
+	activator := store.(IConfigActivator)
+	first := createTestRevision(t, store, "first")
+	second := createTestRevision(t, store, "second")
+
+	if _, err := activator.ActivateIfActive(ctx, first.ID, 0, "admin-key", "initial"); err != nil {
+		t.Fatalf("ActivateIfActive(initial) error = %v", err)
+	}
+	previous, err := activator.ActivateIfActive(ctx, second.ID, first.ID, "admin-key", "second")
+	if err != nil {
+		t.Fatalf("ActivateIfActive(second) error = %v", err)
+	}
+	if previous != first.ID {
+		t.Fatalf("previous revision = %d, want %d", previous, first.ID)
+	}
+
+	third := createTestRevision(t, store, "third")
+	if _, err := activator.ActivateIfActive(ctx, third.ID, first.ID, "admin-key", "stale"); !errors.Is(
+		err,
+		ErrConfigVersionConflict,
+	) {
+		t.Fatalf("ActivateIfActive(stale) error = %v, want ErrConfigVersionConflict", err)
+	}
+	active, err := store.GetActive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.RevisionID != second.ID {
+		t.Fatalf("active revision = %d, want %d", active.RevisionID, second.ID)
+	}
+}
+
 func openTestConfigStore(t *testing.T) (IConfig, *gorm.DB) {
 	t.Helper()
 	storage, err := NewSQLiteStorage(filepath.Join(t.TempDir(), "config.db"))
@@ -117,4 +151,25 @@ func openTestConfigStore(t *testing.T) (IConfig, *gorm.DB) {
 	data := NewData(storage)
 	t.Cleanup(data.Close)
 	return data.Config(), storage.GetDB()
+}
+
+func createTestRevision(t *testing.T, store IConfig, note string) *ConfigRevision {
+	t.Helper()
+	revision := &ConfigRevision{
+		SchemaVersion: 1,
+		Payload:       "v1:" + note,
+		Checksum:      strings.Repeat("a", 64),
+		Note:          note,
+		CreatedBy:     "admin-key",
+	}
+	if err := store.CreateRevision(
+		t.Context(),
+		revision,
+		ConfigActionUpdate,
+		"admin-key",
+		note,
+	); err != nil {
+		t.Fatal(err)
+	}
+	return revision
 }

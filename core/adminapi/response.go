@@ -10,7 +10,13 @@ type dataResponse struct {
 }
 
 type errorDetail struct {
-	Code    string `json:"code"`
+	Code    string       `json:"code"`
+	Message string       `json:"message"`
+	Fields  []errorField `json:"fields,omitempty"`
+}
+
+type errorField struct {
+	Path    string `json:"path"`
 	Message string `json:"message"`
 }
 
@@ -29,6 +35,19 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 		Error: errorDetail{
 			Code:    code,
 			Message: message,
+		},
+	})
+}
+
+func writeFieldError(w http.ResponseWriter, status int, code, message, path, detail string) {
+	writeJSON(w, status, errorResponse{
+		Error: errorDetail{
+			Code:    code,
+			Message: message,
+			Fields: []errorField{{
+				Path:    path,
+				Message: detail,
+			}},
 		},
 	})
 }
