@@ -48,6 +48,35 @@ func TestLoadRuntimeConfigFileModeDoesNotRequireConfigKey(t *testing.T) {
 	}
 }
 
+func TestLoadRuntimeConfigFileModeAdminRequiresKey(t *testing.T) {
+	workspace := t.TempDir()
+	path := writeFileRuntimeConfigWithAdmin(t, workspace)
+	bootstrap, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadRuntimeConfig(t.Context(), bootstrap, func(string) string { return "" }); !errors.Is(err, config.ErrConfigKeyMissing) {
+		t.Fatalf("missing admin key error = %v, want ErrConfigKeyMissing", err)
+	}
+
+	key := configTestKey()
+	loaded, err := loadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(key))
+	if err != nil {
+		t.Fatalf("loadRuntimeConfig() error = %v", err)
+	}
+	defer loaded.Data.Close()
+	if loaded.AdminService == nil {
+		t.Fatal("admin config service is nil")
+	}
+	expectedAuthKey, err := config.DeriveAdminAuthKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(loaded.AdminAuthKey, expectedAuthKey) {
+		t.Fatal("admin auth key was not derived from BUIBUI_CONFIG_KEY")
+	}
+}
+
 func TestLoadRuntimeConfigDBModeUsesActiveRevision(t *testing.T) {
 	workspace := t.TempDir()
 	key := configTestKey()
@@ -247,6 +276,30 @@ func writeFileRuntimeConfig(t *testing.T, workspace, agentName string) string {
 			"provider": "openai"
 		}]
 	}`, workspace, agentName)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func writeFileRuntimeConfigWithAdmin(t *testing.T, workspace string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "admin.json")
+	content := fmt.Sprintf(`{
+		"workspace": %q,
+		"admin_api": {
+			"enabled": true,
+			"host": "127.0.0.1",
+			"port": 19091
+		},
+		"providers": {
+			"openai": {"provider": "openai", "default_model": "gpt-5"}
+		},
+		"agents": [{
+			"name": "file-agent",
+			"provider": "openai"
+		}]
+	}`, workspace)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,134 @@
+package adminapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/core/db"
+)
+
+type Options struct {
+	Address         string
+	AuthKey         []byte
+	Config          *config.Service
+	RunningRevision uint64
+	Logger          *slog.Logger
+}
+
+type Server struct {
+	opts       Options
+	auth       *Authenticator
+	httpServer *http.Server
+	listener   net.Listener
+}
+
+func New(opts Options) (*Server, error) {
+	if opts.Config == nil {
+		return nil, errors.New("config service is required")
+	}
+	auth, err := NewAuthenticator(opts.AuthKey)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	return &Server{
+		opts: opts,
+		auth: auth,
+	}, nil
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /admin/v1/config", s.handleConfig)
+	mux.HandleFunc("GET /admin/v1/runtime/config", s.handleRuntimeConfig)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.auth.Authenticate(r); err != nil {
+			if errors.Is(err, ErrAuthReplayed) {
+				writeError(w, http.StatusUnauthorized, "admin_auth_replayed", "管理认证 Nonce 已使用")
+				return
+			}
+			writeError(w, http.StatusUnauthorized, "admin_auth_failed", "管理认证失败")
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) Start(ctx context.Context) error {
+	listener, err := net.Listen("tcp", s.opts.Address)
+	if err != nil {
+		return fmt.Errorf("listen admin API: %w", err)
+	}
+	s.listener = listener
+	s.httpServer = &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if err := s.httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.opts.Logger.Error("admin API server stopped unexpectedly", "error", err)
+		}
+	}()
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = s.Stop(shutdownCtx)
+	}()
+	return nil
+}
+
+func (s *Server) Stop(ctx context.Context) error {
+	if s.httpServer == nil {
+		return nil
+	}
+	return s.httpServer.Shutdown(ctx)
+}
+
+func (s *Server) Address() string {
+	if s.listener != nil {
+		return s.listener.Addr().String()
+	}
+	return s.opts.Address
+}
+
+func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	revisionID, runtime, err := s.opts.Config.LoadActive(r.Context())
+	if err != nil {
+		if errors.Is(err, db.ErrConfigActiveNotFound) {
+			writeError(w, http.StatusNotFound, "revision_not_found", "active 配置版本不存在")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal", "读取配置失败")
+		return
+	}
+	config.RedactRuntime(runtime)
+	w.Header().Set("ETag", fmt.Sprintf("%q", fmt.Sprint(revisionID)))
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, dataResponse{Data: runtime})
+}
+
+func (s *Server) handleRuntimeConfig(w http.ResponseWriter, r *http.Request) {
+	activeRevision, err := s.opts.Config.ActiveRevision(r.Context())
+	if err != nil {
+		if errors.Is(err, db.ErrConfigActiveNotFound) {
+			writeError(w, http.StatusNotFound, "revision_not_found", "active 配置版本不存在")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal", "读取运行状态失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, dataResponse{Data: map[string]any{
+		"activeRevision":  activeRevision,
+		"runningRevision": s.opts.RunningRevision,
+		"pendingRestart":  activeRevision != s.opts.RunningRevision,
+	}})
+}

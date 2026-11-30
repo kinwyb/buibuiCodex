@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
+	"github.com/kinwyb/buibuiCodex/core/adminapi"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/db"
 )
@@ -16,6 +17,8 @@ type loadedRuntimeConfig struct {
 	Source          string
 	SchemaVersion   int
 	RunningRevision uint64
+	AdminService    *config.Service
+	AdminAuthKey    []byte
 }
 
 func logLoadedRuntimeConfig(loaded *loadedRuntimeConfig) {
@@ -45,6 +48,29 @@ func loadRuntimeConfig(
 	}
 
 	source := bootstrap.RuntimeConfigSource
+	adminEnabled := bootstrap.AdminAPI != nil && bootstrap.AdminAPI.Enabled
+	var configKey []byte
+	if source == config.RuntimeConfigSourceDB || adminEnabled {
+		configKey, err = config.LoadConfigKey(getenv)
+		if err != nil {
+			return fail(err)
+		}
+	}
+	var service *config.Service
+	if len(configKey) > 0 {
+		service, err = config.NewService(data.Config(), configKey, bootstrap.Workspace)
+		if err != nil {
+			return fail(err)
+		}
+	}
+	var adminAuthKey []byte
+	if adminEnabled {
+		adminAuthKey, err = config.DeriveAdminAuthKey(configKey)
+		if err != nil {
+			return fail(err)
+		}
+	}
+
 	switch source {
 	case config.RuntimeConfigSourceFile:
 		if err := bootstrap.RuntimeConfig.ValidateRuntime(); err != nil {
@@ -55,17 +81,11 @@ func loadRuntimeConfig(
 			Config:        &bootstrap.RuntimeConfig,
 			Source:        source,
 			SchemaVersion: config.ConfigSchemaVersion,
+			AdminService:  service,
+			AdminAuthKey:  adminAuthKey,
 		}, nil
 
 	case config.RuntimeConfigSourceDB:
-		key, err := config.LoadConfigKey(getenv)
-		if err != nil {
-			return fail(err)
-		}
-		service, err := config.NewService(data.Config(), key, bootstrap.Workspace)
-		if err != nil {
-			return fail(err)
-		}
 		runningRevision, runtime, err := service.LoadActive(ctx)
 		if err != nil {
 			return fail(fmt.Errorf("load active runtime config: %w", err))
@@ -76,11 +96,33 @@ func loadRuntimeConfig(
 			Source:          source,
 			SchemaVersion:   config.ConfigSchemaVersion,
 			RunningRevision: runningRevision,
+			AdminService:    service,
+			AdminAuthKey:    adminAuthKey,
 		}, nil
 
 	default:
 		return fail(fmt.Errorf("unsupported runtime config source %q", source))
 	}
+}
+
+func startAdminServer(ctx context.Context, cfg *config.Config, loaded *loadedRuntimeConfig) (*adminapi.Server, error) {
+	if cfg.AdminAPI == nil || !cfg.AdminAPI.Enabled {
+		return nil, nil
+	}
+	server, err := adminapi.New(adminapi.Options{
+		Address:         cfg.AdminAPI.Address(),
+		AuthKey:         loaded.AdminAuthKey,
+		Config:          loaded.AdminService,
+		RunningRevision: loaded.RunningRevision,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := server.Start(ctx); err != nil {
+		return nil, err
+	}
+	slog.Info("admin API started", "address", server.Address())
+	return server, nil
 }
 
 func openDataStorage(cfg *config.Config) (*db.Data, error) {
