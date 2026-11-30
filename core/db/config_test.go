@@ -96,6 +96,22 @@ func TestConfigStorageCreatesImmutableRevisionsAndAudit(t *testing.T) {
 	}
 }
 
+func TestConfigStorageListRevisionsOmitsPayload(t *testing.T) {
+	store, _ := openTestConfigStore(t)
+	revision := createTestRevision(t, store, "summary only")
+
+	revisions, err := store.ListRevisions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revisions) != 1 ||
+		revisions[0].ID != revision.ID ||
+		revisions[0].Note != "summary only" ||
+		revisions[0].Payload != "" {
+		t.Fatalf("revisions = %#v", revisions)
+	}
+}
+
 func TestConfigStorageRejectsMissingRevision(t *testing.T) {
 	store, _ := openTestConfigStore(t)
 	ctx := t.Context()

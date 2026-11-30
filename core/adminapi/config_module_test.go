@@ -202,6 +202,92 @@ func TestAdminAPIConfigModuleReplacesCandidateAndActivates(t *testing.T) {
 	assertAdminError(t, staleActivate, http.StatusConflict, "config_version_conflict")
 }
 
+func TestAdminAPIConfigRevisionHistoryOmitsPayloadAndMarksRunning(t *testing.T) {
+	fixture := newModuleAdminFixture(t, 1)
+	ifMatch := fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision))
+	putResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/agents",
+		map[string]any{
+			"value": map[string]any{
+				"agent": "main",
+				"agents": []any{map[string]any{
+					"name":     "main",
+					"provider": "openai",
+					"model":    "gpt-5-mini",
+				}},
+			},
+			"note": "history candidate",
+		},
+		fixture.authKey,
+		ifMatch,
+	)
+	candidateRevision := revisionFromPut(t, putResp)
+
+	resp := doSignedHandlerRequest(
+		t,
+		fixture.handler,
+		http.MethodGet,
+		"/admin/v1/config/revisions",
+		nil,
+		fixture.authKey,
+		"",
+	)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET revisions status = %d, body = %s", resp.StatusCode, readResponseBody(t, resp))
+	}
+	var body struct {
+		Data struct {
+			Revisions []struct {
+				Revision  uint64    `json:"revision"`
+				CreatedAt time.Time `json:"createdAt"`
+				Note      string    `json:"note"`
+				CreatedBy string    `json:"createdBy"`
+				Active    bool      `json:"active"`
+				Running   bool      `json:"running"`
+			} `json:"revisions"`
+			ActiveRevision  uint64 `json:"activeRevision"`
+			RunningRevision uint64 `json:"runningRevision"`
+			PendingRestart  bool   `json:"pendingRestart"`
+		} `json:"data"`
+	}
+	decodeResponse(t, resp, &body)
+	if len(body.Data.Revisions) != 2 ||
+		body.Data.Revisions[0].Revision != candidateRevision ||
+		body.Data.Revisions[0].Note != "history candidate" ||
+		body.Data.Revisions[0].Active ||
+		body.Data.Revisions[0].Running ||
+		body.Data.Revisions[1].Revision != fixture.activeRevision ||
+		!body.Data.Revisions[1].Active ||
+		!body.Data.Revisions[1].Running ||
+		body.Data.ActiveRevision != fixture.activeRevision ||
+		body.Data.RunningRevision != 1 ||
+		body.Data.PendingRestart {
+		t.Fatalf("revision history = %#v", body.Data)
+	}
+	for _, revision := range body.Data.Revisions {
+		if revision.CreatedAt.IsZero() || revision.CreatedBy != config.AdminActor {
+			t.Fatalf("revision summary lacks immutable metadata: %#v", revision)
+		}
+	}
+
+	rawResp := doSignedHandlerRequest(
+		t,
+		fixture.handler,
+		http.MethodGet,
+		"/admin/v1/config/revisions",
+		nil,
+		fixture.authKey,
+		"",
+	)
+	raw := readResponseBody(t, rawResp)
+	if strings.Contains(raw, testProviderSecret) || strings.Contains(raw, `"payload"`) {
+		t.Fatalf("revision history leaked payload: %s", raw)
+	}
+}
+
 func TestAdminAPIConfigModuleSecretsInheritOverrideClear(t *testing.T) {
 	fixture := newModuleAdminFixture(t, 1)
 	const updatedSecret = "sk-admin-api-updated"
@@ -339,6 +425,7 @@ func TestAdminAPIConfigModuleEndpointsRequireAuth(t *testing.T) {
 		body   []byte
 	}{
 		{method: http.MethodGet, path: "/admin/v1/config/agents"},
+		{method: http.MethodGet, path: "/admin/v1/config/revisions"},
 		{method: http.MethodPut, path: "/admin/v1/config/agents", body: []byte(`{"value":{"agent":"main","agents":[]}}`)},
 		{
 			method: http.MethodPost,

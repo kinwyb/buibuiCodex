@@ -108,6 +108,24 @@ type ActivationResult struct {
 	ApplyMode       string `json:"applyMode"`
 }
 
+// RevisionSummary 是发布历史中的不可变版本摘要，不包含配置 payload。
+type RevisionSummary struct {
+	Revision  uint64    `json:"revision"`
+	CreatedAt time.Time `json:"createdAt"`
+	Note      string    `json:"note"`
+	CreatedBy string    `json:"createdBy"`
+	Active    bool      `json:"active"`
+	Running   bool      `json:"running"`
+}
+
+// HistorySnapshot 是发布历史与当前运行状态。
+type HistorySnapshot struct {
+	Revisions       []RevisionSummary
+	ActiveRevision  uint64
+	RunningRevision uint64
+	PendingRestart  bool
+}
+
 // Provider 是 Provider 模块中的非敏感配置。
 type Provider struct {
 	Provider     string `json:"provider"`
@@ -465,6 +483,25 @@ func (c *Client) SaveAgents(
 	note string,
 ) (ModuleSaveResult, error) {
 	return c.SaveModule(ctx, "agents", value, nil, nil, expectedRevision, note)
+}
+
+// LoadRevisions 读取不可变发布历史摘要和当前 active、running 版本。
+func (c *Client) LoadRevisions(ctx context.Context) (HistorySnapshot, error) {
+	var snapshot HistorySnapshot
+	var data struct {
+		Revisions       []RevisionSummary `json:"revisions"`
+		ActiveRevision  uint64            `json:"activeRevision"`
+		RunningRevision uint64            `json:"runningRevision"`
+		PendingRestart  bool              `json:"pendingRestart"`
+	}
+	if err := c.get(ctx, "/admin/v1/config/revisions", nil, &data); err != nil {
+		return snapshot, err
+	}
+	snapshot.Revisions = append([]RevisionSummary(nil), data.Revisions...)
+	snapshot.ActiveRevision = data.ActiveRevision
+	snapshot.RunningRevision = data.RunningRevision
+	snapshot.PendingRestart = data.PendingRestart
+	return snapshot, nil
 }
 
 // LoadProviders 读取 Provider 模块。

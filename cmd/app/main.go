@@ -39,6 +39,7 @@ type app struct {
 	channelSplit  float32
 	wxComList     ui.ListState
 	bindingList   ui.ListState
+	historyList   ui.ListState
 	win           *mygo.Window
 }
 
@@ -107,6 +108,12 @@ func (a *app) view(c *ui.Context) {
 		DiscardRuntime:      a.store.DiscardRuntimeDraft,
 		SaveRuntime:         a.saveRuntime,
 		ActivateRuntime:     a.activateRuntime,
+		ReloadHistory:       a.reloadHistory,
+		SelectHistory:       a.store.SelectHistoryRevision,
+		RequestHistory:      a.store.RequestHistoryActivate,
+		CancelHistory:       a.store.CancelHistoryActivate,
+		ActivateHistory:     a.activateHistory,
+		HistoryList:         &a.historyList,
 	})
 }
 
@@ -138,6 +145,8 @@ func (a *app) setPage(page state.Page) {
 		a.reloadChannels()
 	case page == state.PageRuntime && !a.store.RuntimeLoaded():
 		a.reloadRuntime()
+	case page == state.PageHistory && !a.store.HistoryLoaded():
+		a.reloadHistory()
 	}
 }
 
@@ -598,6 +607,60 @@ func (a *app) activateRuntime() {
 		}
 		if err != nil {
 			a.store.FailRuntimeAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) reloadHistory() {
+	if !a.store.BeginHistoryLoad() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err != nil {
+			a.store.FinishHistory(api.HistorySnapshot{}, err)
+		} else {
+			snapshot, loadErr := client.LoadRevisions(ctx)
+			a.store.FinishHistory(snapshot, loadErr)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) activateHistory() {
+	page := a.store.Snapshot().History
+	revision := page.ConfirmRevision
+	if revision == 0 || revision == page.ActiveRevision || !a.store.BeginHistoryAction() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ActivationResult
+			result, err = client.ActivateRevision(
+				ctx,
+				revision,
+				page.ActiveRevision,
+				"从 MyGo 发布历史回滚",
+			)
+			if err == nil {
+				a.store.FinishHistoryActivate(result)
+				if a.store.Snapshot().Overview.RuntimeLoaded {
+					a.reload()
+				}
+			}
+		}
+		if err != nil {
+			a.store.FailHistoryAction(err)
 		}
 		if a.win != nil {
 			a.win.Invalidate()
