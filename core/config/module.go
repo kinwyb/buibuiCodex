@@ -17,6 +17,7 @@ const (
 	ModuleMCP       = "mcp"
 	ModuleChannels  = "channels"
 	ModuleRuntime   = "runtime"
+	ModuleMappings  = "mappings"
 )
 
 type ModuleUpdate struct {
@@ -57,9 +58,13 @@ type RuntimeModule struct {
 	DockerImage string            `json:"docker_image"`
 }
 
+type UserMappingsModule struct {
+	Mappings []UserMappingConfig `json:"mappings"`
+}
+
 func IsConfigModule(name string) bool {
 	switch name {
-	case ModuleAgents, ModuleProviders, ModuleMCP, ModuleChannels, ModuleRuntime:
+	case ModuleAgents, ModuleProviders, ModuleMCP, ModuleChannels, ModuleRuntime, ModuleMappings:
 		return true
 	default:
 		return false
@@ -213,6 +218,10 @@ func moduleValue(name string, runtime *RuntimeConfig) (any, error) {
 			MCPServer:   runtime.McpServer,
 			DockerImage: runtime.DockerImage,
 		}, nil
+	case ModuleMappings:
+		return UserMappingsModule{
+			Mappings: append([]UserMappingConfig(nil), runtime.UserMappings...),
+		}, nil
 	default:
 		return nil, newValidationError("module", "unsupported config module %q", name)
 	}
@@ -255,6 +264,13 @@ func replaceModule(runtime *RuntimeConfig, name string, raw json.RawMessage) err
 		runtime.Delegation = value.Delegation
 		runtime.McpServer = value.MCPServer
 		runtime.DockerImage = value.DockerImage
+	case ModuleMappings:
+		var value UserMappingsModule
+		if err := decodeModuleValue(raw, &value); err != nil {
+			return err
+		}
+		runtime.UserMappings = append([]UserMappingConfig(nil), value.Mappings...)
+		runtime.applyUserMappings()
 	default:
 		return newValidationError("module", "unsupported config module %q", name)
 	}

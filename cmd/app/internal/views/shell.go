@@ -46,6 +46,16 @@ type Actions struct {
 	ActivateMCP         func()
 	MCPSplit            *float32
 	MCPList             *ui.ListState
+	ReloadMappings      func()
+	SelectMapping       func(int)
+	DiscardMapping      func()
+	NewMapping          func()
+	UpdateMappingDraft  func(state.MappingDraft)
+	SaveMapping         func(state.MappingDraft)
+	DeleteMapping       func()
+	ActivateMapping     func()
+	MappingSplit        *float32
+	MappingList         *ui.ListState
 	ReloadChannels      func()
 	SetChannelTab       func(int)
 	SelectWxComAccount  func(string)
@@ -104,6 +114,8 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 					providersPage(c, s.Providers, actions)
 				case state.PageMCP:
 					mcpPage(c, s.MCP, actions)
+				case state.PageMappings:
+					mappingsPage(c, s.Mappings, actions)
 				case state.PageChannels:
 					channelsPage(c, s.Channels, actions)
 				case state.PageRuntime:
@@ -115,7 +127,7 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 				}
 			}
 			switch s.Page {
-			case state.PageAgents, state.PageProviders, state.PageMCP, state.PageChannels, state.PageHistory:
+			case state.PageAgents, state.PageProviders, state.PageMCP, state.PageMappings, state.PageChannels, state.PageHistory:
 				ui.Column(c).FillWidth().Grow(1).Padding(26, 30).Gap(20).Children(pageContent)
 			default:
 				ui.Scroll(c).FillWidth().Grow(1).Children(func() {
@@ -142,6 +154,7 @@ func sidebar(c *ui.Context, page *state.Page, actions Actions) {
 				ui.SidebarItem(c, string(state.PageAgents), iconAgent, "Agent")
 				ui.SidebarItem(c, string(state.PageProviders), iconProvider, "Provider")
 				ui.SidebarItem(c, string(state.PageMCP), iconMCP, "MCP")
+				ui.SidebarItem(c, string(state.PageMappings), iconSettings, "用户映射")
 				ui.SidebarItem(c, string(state.PageChannels), iconChannel, "Channel")
 				ui.SidebarItem(c, string(state.PageRuntime), iconRuntime, "运行参数")
 				ui.SidebarItem(c, string(state.PageHistory), iconHistory, "发布历史")
@@ -174,6 +187,8 @@ func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 		reload = actions.ReloadProviders
 	case state.PageMCP:
 		reload = actions.ReloadMCP
+	case state.PageMappings:
+		reload = actions.ReloadMappings
 	case state.PageChannels:
 		reload = actions.ReloadChannels
 	case state.PageRuntime:
@@ -212,6 +227,8 @@ func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 			disabled = disabled || s.Providers.Loading || s.Providers.Busy || s.Providers.Dirty
 		case state.PageMCP:
 			disabled = disabled || s.MCP.Loading || s.MCP.Busy || s.MCP.Dirty
+		case state.PageMappings:
+			disabled = disabled || s.Mappings.Loading || s.Mappings.Busy || s.Mappings.Dirty
 		case state.PageChannels:
 			disabled = disabled || s.Channels.Loading || s.Channels.Busy || s.Channels.Dirty
 		case state.PageRuntime:
@@ -242,6 +259,11 @@ func revisionState(s state.Snapshot) (active, running uint64, loaded, pending bo
 			s.MCP.RunningRevision,
 			true,
 			s.MCP.PendingRestart || s.MCP.ActiveRevision != s.MCP.RunningRevision
+	case s.Page == state.PageMappings && s.Mappings.Loaded:
+		return s.Mappings.ActiveRevision,
+			s.Mappings.RunningRevision,
+			true,
+			s.Mappings.PendingRestart || s.Mappings.ActiveRevision != s.Mappings.RunningRevision
 	case s.Page == state.PageChannels && s.Channels.Loaded:
 		return s.Channels.ActiveRevision,
 			s.Channels.RunningRevision,
@@ -272,6 +294,8 @@ func modulePublishState(s state.Snapshot) (dirty bool, candidate uint64) {
 		return s.Providers.Dirty, s.Providers.CandidateRevision
 	case state.PageMCP:
 		return s.MCP.Dirty, s.MCP.CandidateRevision
+	case state.PageMappings:
+		return s.Mappings.Dirty, s.Mappings.CandidateRevision
 	case state.PageChannels:
 		return s.Channels.Dirty, s.Channels.CandidateRevision
 	case state.PageRuntime:

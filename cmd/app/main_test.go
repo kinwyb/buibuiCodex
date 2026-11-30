@@ -86,7 +86,7 @@ func TestOverviewViewDerivesPendingRestartFromRevisions(t *testing.T) {
 	}
 }
 
-func TestSidebarSwitchesAllSevenModules(t *testing.T) {
+func TestSidebarSwitchesAllModules(t *testing.T) {
 	a := testApp(api.Overview{RuntimeLoaded: true, ConfigLoaded: true}, nil)
 	tt := ui.NewTester(a.view, 900, 600)
 
@@ -97,6 +97,7 @@ func TestSidebarSwitchesAllSevenModules(t *testing.T) {
 		{"Agent", state.PageAgents},
 		{"Provider", state.PageProviders},
 		{"MCP", state.PageMCP},
+		{"用户映射", state.PageMappings},
 		{"Channel", state.PageChannels},
 		{"运行参数", state.PageRuntime},
 		{"发布历史", state.PageHistory},
@@ -733,6 +734,128 @@ func TestMCPValueSupportsHTTPHeaders(t *testing.T) {
 		secrets["mcp.web.http_headers.Authorization"] != "Bearer token" ||
 		len(clearSecrets) != 0 {
 		t.Fatalf("value=%+v secrets=%+v clear=%q", value, secrets, clearSecrets)
+	}
+}
+
+func TestMappingViewShowsUnifiedUserMappings(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedMappings(a, api.UserMappingsSnapshot{
+		ActiveRevision:  30,
+		RunningRevision: 29,
+		Value: api.UserMappingsValue{Mappings: []api.UserMapping{
+			{
+				Type:   "mcp",
+				Scope:  "mcp_server",
+				Source: "ext-mcp-user",
+				Target: "web-mcp-user",
+			},
+			{
+				Type:   "digital_twin",
+				Scope:  "main-bot",
+				Source: "wx-user",
+				Target: "web-user",
+			},
+		}},
+		AccountOptions: []string{"main-bot", "review-bot"},
+	})
+	a.store.SetPage(state.PageMappings)
+	tt := ui.NewTester(a.view, 1120, 760)
+
+	for _, text := range []string{
+		"用户映射", "映射列表", "MCP", "数字分身", "MCP Server",
+		"ext-mcp-user", "web-mcp-user", "main-bot", "wx-user", "web-user",
+		"编辑用户映射", "保存候选",
+	} {
+		if !tt.HasText(text) {
+			t.Errorf("view has no %q; texts: %q", text, tt.Texts())
+		}
+	}
+	a.store.SelectMapping(1)
+	tt.Frame()
+	draft := a.store.Snapshot().Mappings.Draft
+	draft.Target = "web-user-new"
+	a.store.UpdateMappingDraft(draft)
+	if !a.store.Snapshot().Mappings.Dirty {
+		t.Fatal("mapping edit did not mark page dirty")
+	}
+}
+
+func TestMappingSavePublishesUnifiedValue(t *testing.T) {
+	key := bytes.Repeat([]byte{0x73}, 32)
+	var saved api.UserMappingsValue
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/admin/v1/config/mappings" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Value api.UserMappingsValue `json:"value"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode mapping body: %v", err)
+		}
+		saved = body.Value
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"data":{"revision":31,"activeRevision":30,"runningRevision":29,"pendingRestart":true}}`)
+	}))
+	defer server.Close()
+
+	a := testApp(api.Overview{}, nil)
+	a.newClient = func(context.Context) (*api.Client, error) {
+		return api.New(server.URL, key)
+	}
+	seedMappings(a, api.UserMappingsSnapshot{
+		ActiveRevision:  30,
+		RunningRevision: 29,
+		Value: api.UserMappingsValue{Mappings: []api.UserMapping{{
+			Type:   "digital_twin",
+			Scope:  "main-bot",
+			Source: "wx-user",
+			Target: "web-user",
+		}}},
+		AccountOptions: []string{"main-bot"},
+	})
+	a.store.SetPage(state.PageMappings)
+	tt := ui.NewTester(a.view, 1120, 760)
+	a.store.SelectMapping(0)
+	draft := a.store.Snapshot().Mappings.Draft
+	draft.Target = "web-user-new"
+	a.store.UpdateMappingDraft(draft)
+	tt.Frame()
+	if err := tt.Click("保存候选"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		return a.store.Snapshot().Mappings.CandidateRevision == 31
+	})
+	if len(saved.Mappings) != 1 ||
+		saved.Mappings[0].Type != "digital_twin" ||
+		saved.Mappings[0].Scope != "main-bot" ||
+		saved.Mappings[0].Target != "web-user-new" {
+		t.Fatalf("saved mappings = %+v", saved)
+	}
+}
+
+func TestMappingViewFitsMinimumWindow(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedMappings(a, api.UserMappingsSnapshot{
+		ActiveRevision:  30,
+		RunningRevision: 30,
+		Value: api.UserMappingsValue{Mappings: []api.UserMapping{{
+			Type:   "digital_twin",
+			Scope:  "main-bot",
+			Source: "wx-user",
+			Target: "web-user",
+		}}},
+		AccountOptions: []string{"main-bot"},
+	})
+	a.store.SetPage(state.PageMappings)
+	tt := ui.NewTester(a.view, 760, 520)
+	for _, text := range []string{"编辑用户映射"} {
+		rect, ok := tt.Find(text)
+		if !ok || rect.W <= 0 || rect.H <= 0 {
+			t.Fatalf("%q is not visible at minimum window: %+v, found=%v", text, rect, ok)
+		}
 	}
 }
 
@@ -1530,6 +1653,13 @@ func seedMCP(a *app, snapshot api.MCPSnapshot) {
 		panic("MCP load already in progress")
 	}
 	a.store.FinishMCP(snapshot, nil)
+}
+
+func seedMappings(a *app, snapshot api.UserMappingsSnapshot) {
+	if !a.store.BeginMappingsLoad() {
+		panic("mapping load already in progress")
+	}
+	a.store.FinishMappings(snapshot, nil)
 }
 
 func seedChannels(a *app, snapshot api.ChannelsSnapshot) {

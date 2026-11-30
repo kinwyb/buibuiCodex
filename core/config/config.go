@@ -14,10 +14,11 @@ type Config struct {
 // RuntimeConfig 包含业务对象初始化所需的运行配置。
 type RuntimeConfig struct {
 	ManagerConfig
-	Channels   *ChannelsConfig   `json:"channels"`
-	WebSocket  *WebSocketConfig  `json:"websocket"`  // WebSocket 服务配置
-	Delegation *DelegationConfig `json:"delegation"` // 数字分身总开关
-	McpServer  *MCPServerConfig  `json:"mcp_server"`
+	Channels     *ChannelsConfig     `json:"channels"`
+	WebSocket    *WebSocketConfig    `json:"websocket"`  // WebSocket 服务配置
+	Delegation   *DelegationConfig   `json:"delegation"` // 数字分身总开关
+	McpServer    *MCPServerConfig    `json:"mcp_server"`
+	UserMappings []UserMappingConfig `json:"user_mappings,omitempty"`
 }
 
 type DBConfig struct {

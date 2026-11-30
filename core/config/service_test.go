@@ -154,6 +154,11 @@ func TestServiceStoresReadableFieldTablesAndEncryptedSecrets(t *testing.T) {
 		Secret:       "wxcom-table-secret",
 		DefaultAgent: "main",
 	}
+	runtime.McpServer = &MCPServerConfig{Name: "buibui", Port: 9090}
+	runtime.UserMappings = []UserMappingConfig{
+		{Type: UserMappingTypeMCP, Scope: UserMappingScopeMCPServer, Source: "mcp-ext", Target: "mcp-web"},
+		{Type: UserMappingTypeDigitalTwin, Scope: "work", Source: "wx-user", Target: "web-user"},
+	}
 
 	revisionID, err := backend.service.Import(t.Context(), runtime, "tables")
 	if err != nil {
@@ -195,14 +200,45 @@ func TestServiceStoresReadableFieldTablesAndEncryptedSecrets(t *testing.T) {
 		strings.Contains(env.ValueCiphertext, "mcp-table-secret") {
 		t.Fatalf("mcp env row = %#v", env)
 	}
-	var wxcom db.ConfigWxComAccount
-	if err := gdb.First(&wxcom).Error; err != nil {
+	var wxcom db.ConfigChannelAccount
+	if err := gdb.Where("channel = ?", "wxcom").First(&wxcom).Error; err != nil {
 		t.Fatal(err)
 	}
 	if wxcom.BotID != "bot-readable" ||
 		!strings.HasPrefix(wxcom.SecretCiphertext, "v1:") ||
 		strings.Contains(wxcom.SecretCiphertext, "wxcom-table-secret") {
 		t.Fatalf("wxcom row = %#v", wxcom)
+	}
+	var channels []db.ConfigChannel
+	if err := gdb.Order("channel ASC").Find(&channels).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(channels) != 1 || channels[0].Channel != "wxcom" {
+		t.Fatalf("generic channel rows = %#v", channels)
+	}
+	for _, tableName := range []string{
+		"config_channel_telegram",
+		"config_channel_whatsapp",
+		"config_channel_feishu",
+		"config_channel_cli",
+		"config_channel_wxcom",
+		"config_wxcom_accounts",
+		"config_wxcom_digital_twin",
+		"config_wxcom_digital_twin_user_map",
+		"config_mcp_server_user_map",
+	} {
+		if gdb.Migrator().HasTable(tableName) {
+			t.Fatalf("legacy channel table should not be created: %s", tableName)
+		}
+	}
+	var mappings []db.ConfigUserMapping
+	if err := gdb.Order("type ASC").Find(&mappings).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(mappings) != 2 ||
+		mappings[0].Type != UserMappingTypeDigitalTwin ||
+		mappings[1].Type != UserMappingTypeMCP {
+		t.Fatalf("user mapping rows = %#v", mappings)
 	}
 	var websocket db.ConfigWebSocket
 	if err := gdb.First(&websocket).Error; err != nil {
@@ -444,6 +480,9 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(tables.UserMappings) != 2 {
+		t.Fatalf("user mappings should use one table: %+v", tables.UserMappings)
+	}
 	got, err := tablesToRuntime(tables, key, workspace)
 	if err != nil {
 		t.Fatal(err)
@@ -485,6 +524,9 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 		got.McpServer.ClientSecret != "client-secret" ||
 		got.McpServer.UserMap["u1"] != "mapped" {
 		t.Fatalf("runtime roundtrip = %#v %#v", got.Delegation, got.McpServer)
+	}
+	if len(got.UserMappings) != 2 {
+		t.Fatalf("user mappings roundtrip = %+v", got.UserMappings)
 	}
 	if got.Channels.Telegram.Token != "telegram-token" ||
 		got.Channels.Telegram.Accounts["tg-account"].Token != "telegram-account-token" ||

@@ -10,6 +10,9 @@ func runtimeToTables(runtime *RuntimeConfig, key []byte) (*db.ConfigTables, erro
 	if runtime == nil {
 		return nil, newValidationError("runtime", "runtime config is required")
 	}
+	if err := runtime.normalizeUserMappings(); err != nil {
+		return nil, err
+	}
 	tables := &db.ConfigTables{
 		Runtime: &db.ConfigRuntime{DockerImage: runtime.DockerImage},
 	}
@@ -83,12 +86,15 @@ func runtimeToTables(runtime *RuntimeConfig, key []byte) (*db.ConfigTables, erro
 			ClientID:               runtime.McpServer.ClientID,
 			ClientSecretCiphertext: secret,
 		}
-		for _, name := range sortedMapKeys(runtime.McpServer.UserMap) {
-			tables.MCPServerUserMap = append(tables.MCPServerUserMap, db.ConfigMCPServerUserMap{
-				Key:   name,
-				Value: runtime.McpServer.UserMap[name],
-			})
-		}
+	}
+	for i, mapping := range runtime.UserMappings {
+		tables.UserMappings = append(tables.UserMappings, db.ConfigUserMapping{
+			Type:     mapping.Type,
+			Scope:    mapping.Scope,
+			Source:   mapping.Source,
+			Target:   mapping.Target,
+			Position: i,
+		})
 	}
 
 	for _, name := range sortedMapKeys(runtime.Providers) {
@@ -260,10 +266,11 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 		if err != nil {
 			return fmt.Errorf("encrypt channels.telegram.token: %w", err)
 		}
-		tables.Telegram = &db.ConfigTelegramChannel{
+		tables.Channels = append(tables.Channels, db.ConfigChannel{
+			Channel:         "telegram",
 			Enabled:         channels.Telegram.Enabled,
 			TokenCiphertext: token,
-		}
+		})
 		for i, value := range channels.Telegram.AllowedIDs {
 			tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
 				Channel:  "telegram",
@@ -280,10 +287,11 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 		if err != nil {
 			return fmt.Errorf("encrypt channels.whatsapp.bridge_url: %w", err)
 		}
-		tables.WhatsApp = &db.ConfigWhatsAppChannel{
+		tables.Channels = append(tables.Channels, db.ConfigChannel{
+			Channel:             "whatsapp",
 			Enabled:             channels.WhatsApp.Enabled,
 			BridgeURLCiphertext: bridgeURL,
-		}
+		})
 		for i, value := range channels.WhatsApp.AllowedIDs {
 			tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
 				Channel:  "whatsapp",
@@ -308,14 +316,15 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 		if err != nil {
 			return fmt.Errorf("encrypt channels.feishu.verification_token: %w", err)
 		}
-		tables.Feishu = &db.ConfigFeishuChannel{
+		tables.Channels = append(tables.Channels, db.ConfigChannel{
+			Channel:                     "feishu",
 			Enabled:                     channels.Feishu.Enabled,
 			AppID:                       channels.Feishu.AppID,
 			AppSecretCiphertext:         appSecret,
 			EncryptKeyCiphertext:        encryptKey,
 			VerificationTokenCiphertext: verificationToken,
 			WebhookPort:                 channels.Feishu.WebhookPort,
-		}
+		})
 		for i, value := range channels.Feishu.AllowedIDs {
 			tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
 				Channel:  "feishu",
@@ -328,10 +337,11 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 		}
 	}
 	if channels.CLI != nil {
-		tables.CLI = &db.ConfigCLIChannel{
+		tables.Channels = append(tables.Channels, db.ConfigChannel{
+			Channel:      "cli",
 			Enabled:      channels.CLI.Enabled,
 			DefaultAgent: channels.CLI.DefaultAgent,
-		}
+		})
 		for i, value := range channels.CLI.AllowedIDs {
 			tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
 				Channel:  "cli",
@@ -341,14 +351,18 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 		}
 	}
 	if channels.WxCom != nil {
-		tables.WxCom = &db.ConfigWxComChannel{Enabled: channels.WxCom.Enabled}
+		tables.Channels = append(tables.Channels, db.ConfigChannel{
+			Channel: "wxcom",
+			Enabled: channels.WxCom.Enabled,
+		})
 		for i, accountID := range sortedMapKeys(channels.WxCom.Accounts) {
 			account := channels.WxCom.Accounts[accountID]
 			secret, err := encryptOptionalSecret(key, account.Secret)
 			if err != nil {
 				return fmt.Errorf("encrypt channels.wxcom.accounts.%s.secret: %w", accountID, err)
 			}
-			tables.WxComAccounts = append(tables.WxComAccounts, db.ConfigWxComAccount{
+			tables.ChannelAccounts = append(tables.ChannelAccounts, db.ConfigChannelAccount{
+				Channel:           "wxcom",
 				AccountID:         accountID,
 				Enabled:           account.Enabled,
 				BotID:             account.BotID,
@@ -362,35 +376,28 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 				Position:          i,
 			})
 			for j, value := range account.AllowedIDs {
-				tables.WxComAllowedIDs = append(tables.WxComAllowedIDs, db.ConfigWxComAllowedID{
+				tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
+					Channel:   "wxcom",
 					AccountID: accountID,
 					Position:  j,
 					Value:     value,
 				})
 			}
 			if account.DigitalTwin != nil {
-				tables.WxComDigitalTwins = append(tables.WxComDigitalTwins, db.ConfigWxComDigitalTwin{
+				tables.ChannelDigitalTwins = append(tables.ChannelDigitalTwins, db.ConfigChannelDigitalTwin{
+					Channel:         "wxcom",
 					AccountID:       accountID,
 					Enabled:         account.DigitalTwin.Enabled,
 					PrivateChatOnly: account.DigitalTwin.PrivateChatOnly,
 				})
 				for j, value := range account.DigitalTwin.AllowedSenders {
-					tables.WxComDigitalSenders = append(
-						tables.WxComDigitalSenders,
-						db.ConfigWxComDigitalTwinAllowedSender{
+					tables.ChannelDigitalSender = append(
+						tables.ChannelDigitalSender,
+						db.ConfigChannelDigitalTwinAllowedSender{
+							Channel:   "wxcom",
 							AccountID: accountID,
 							Position:  j,
 							Value:     value,
-						},
-					)
-				}
-				for _, name := range sortedMapKeys(account.DigitalTwin.UserMap) {
-					tables.WxComDigitalUserMap = append(
-						tables.WxComDigitalUserMap,
-						db.ConfigWxComDigitalTwinUserMap{
-							AccountID: accountID,
-							Key:       name,
-							Value:     account.DigitalTwin.UserMap[name],
 						},
 					)
 				}
@@ -546,12 +553,6 @@ func tablesToRuntime(tables *db.ConfigTables, key []byte, workspace string) (*Ru
 			ClientID:     tables.MCPServer.ClientID,
 			ClientSecret: secret,
 		}
-		if len(tables.MCPServerUserMap) > 0 {
-			runtime.McpServer.UserMap = make(map[string]string, len(tables.MCPServerUserMap))
-			for _, item := range tables.MCPServerUserMap {
-				runtime.McpServer.UserMap[item.Key] = item.Value
-			}
-		}
 	}
 
 	for _, row := range tables.Providers {
@@ -703,12 +704,24 @@ func tablesToRuntime(tables *db.ConfigTables, key []byte, workspace string) (*Ru
 		return nil, err
 	}
 	runtime.Channels = channels
+	for _, row := range tables.UserMappings {
+		runtime.UserMappings = append(runtime.UserMappings, UserMappingConfig{
+			Type:   row.Type,
+			Scope:  row.Scope,
+			Source: row.Source,
+			Target: row.Target,
+		})
+	}
+	if len(runtime.UserMappings) == 0 {
+		runtime.UserMappings = runtime.legacyUserMappings()
+	}
+	runtime.applyUserMappings()
 	return runtime, nil
 }
 
 func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, error) {
-	if tables.Telegram == nil && tables.WhatsApp == nil && tables.Feishu == nil &&
-		tables.CLI == nil && tables.WxCom == nil && len(tables.ThreadBindings) == 0 {
+	if len(tables.Channels) == 0 && len(tables.ChannelAccounts) == 0 &&
+		len(tables.ThreadBindings) == 0 {
 		return nil, nil
 	}
 	channels := &ChannelsConfig{}
@@ -719,170 +732,171 @@ func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, e
 			row.Value,
 		)
 	}
-	if tables.Telegram != nil {
-		token, err := decryptOptionalSecret(key, tables.Telegram.TokenCiphertext)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt channels.telegram.token: %w", err)
-		}
-		channels.Telegram = &TelegramChannelConfig{
-			Enabled:    tables.Telegram.Enabled,
-			Token:      token,
-			AllowedIDs: allowed["telegram\x00"],
-			Accounts:   make(map[string]AccountConfig),
-		}
-	}
-	if tables.WhatsApp != nil {
-		bridgeURL, err := decryptOptionalSecret(key, tables.WhatsApp.BridgeURLCiphertext)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt channels.whatsapp.bridge_url: %w", err)
-		}
-		channels.WhatsApp = &WhatsAppChannelConfig{
-			Enabled:    tables.WhatsApp.Enabled,
-			BridgeURL:  bridgeURL,
-			AllowedIDs: allowed["whatsapp\x00"],
-			Accounts:   make(map[string]AccountConfig),
-		}
-	}
-	if tables.Feishu != nil {
-		appSecret, err := decryptOptionalSecret(key, tables.Feishu.AppSecretCiphertext)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt channels.feishu.app_secret: %w", err)
-		}
-		encryptKey, err := decryptOptionalSecret(key, tables.Feishu.EncryptKeyCiphertext)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt channels.feishu.encrypt_key: %w", err)
-		}
-		verificationToken, err := decryptOptionalSecret(key, tables.Feishu.VerificationTokenCiphertext)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt channels.feishu.verification_token: %w", err)
-		}
-		channels.Feishu = &FeishuChannelConfig{
-			Enabled:           tables.Feishu.Enabled,
-			AppID:             tables.Feishu.AppID,
-			AppSecret:         appSecret,
-			EncryptKey:        encryptKey,
-			VerificationToken: verificationToken,
-			WebhookPort:       tables.Feishu.WebhookPort,
-			AllowedIDs:        allowed["feishu\x00"],
-			Accounts:          make(map[string]AccountConfig),
-		}
-	}
-	if tables.CLI != nil {
-		channels.CLI = &CLIChannelConfig{
-			Enabled:      tables.CLI.Enabled,
-			AllowedIDs:   allowed["cli\x00"],
-			DefaultAgent: tables.CLI.DefaultAgent,
-		}
-	}
-
-	for _, row := range tables.ChannelAccounts {
-		account := AccountConfig{
-			Enabled:      row.Enabled,
-			Name:         row.Name,
-			AllowedIDs:   allowed[row.Channel+"\x00"+row.AccountID],
-			AppID:        row.AppID,
-			WebhookPort:  row.WebhookPort,
-			DefaultAgent: row.DefaultAgent,
-		}
-		var err error
-		if account.Token, err = decryptOptionalSecret(key, row.TokenCiphertext); err != nil {
-			return nil, fmt.Errorf("decrypt channels.%s.accounts.%s.token: %w", row.Channel, row.AccountID, err)
-		}
-		if account.BridgeURL, err = decryptOptionalSecret(key, row.BridgeURLCiphertext); err != nil {
-			return nil, fmt.Errorf(
-				"decrypt channels.%s.accounts.%s.bridge_url: %w",
-				row.Channel,
-				row.AccountID,
-				err,
-			)
-		}
-		if account.AppSecret, err = decryptOptionalSecret(key, row.AppSecretCiphertext); err != nil {
-			return nil, fmt.Errorf(
-				"decrypt channels.%s.accounts.%s.app_secret: %w",
-				row.Channel,
-				row.AccountID,
-				err,
-			)
-		}
-		if account.EncryptKey, err = decryptOptionalSecret(key, row.EncryptKeyCiphertext); err != nil {
-			return nil, fmt.Errorf(
-				"decrypt channels.%s.accounts.%s.encrypt_key: %w",
-				row.Channel,
-				row.AccountID,
-				err,
-			)
-		}
-		if account.VerificationToken, err = decryptOptionalSecret(key, row.VerificationTokenCiphertext); err != nil {
-			return nil, fmt.Errorf(
-				"decrypt channels.%s.accounts.%s.verification_token: %w",
-				row.Channel,
-				row.AccountID,
-				err,
-			)
-		}
+	for _, row := range tables.Channels {
 		switch row.Channel {
 		case "telegram":
-			if channels.Telegram != nil {
-				channels.Telegram.Accounts[row.AccountID] = account
+			token, err := decryptOptionalSecret(key, row.TokenCiphertext)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt channels.telegram.token: %w", err)
+			}
+			channels.Telegram = &TelegramChannelConfig{
+				Enabled:    row.Enabled,
+				Token:      token,
+				AllowedIDs: allowed["telegram\x00"],
+				Accounts:   make(map[string]AccountConfig),
 			}
 		case "whatsapp":
-			if channels.WhatsApp != nil {
-				channels.WhatsApp.Accounts[row.AccountID] = account
+			bridgeURL, err := decryptOptionalSecret(key, row.BridgeURLCiphertext)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt channels.whatsapp.bridge_url: %w", err)
+			}
+			channels.WhatsApp = &WhatsAppChannelConfig{
+				Enabled:    row.Enabled,
+				BridgeURL:  bridgeURL,
+				AllowedIDs: allowed["whatsapp\x00"],
+				Accounts:   make(map[string]AccountConfig),
 			}
 		case "feishu":
-			if channels.Feishu != nil {
-				channels.Feishu.Accounts[row.AccountID] = account
+			appSecret, err := decryptOptionalSecret(key, row.AppSecretCiphertext)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt channels.feishu.app_secret: %w", err)
+			}
+			encryptKey, err := decryptOptionalSecret(key, row.EncryptKeyCiphertext)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt channels.feishu.encrypt_key: %w", err)
+			}
+			verificationToken, err := decryptOptionalSecret(key, row.VerificationTokenCiphertext)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt channels.feishu.verification_token: %w", err)
+			}
+			channels.Feishu = &FeishuChannelConfig{
+				Enabled:           row.Enabled,
+				AppID:             row.AppID,
+				AppSecret:         appSecret,
+				EncryptKey:        encryptKey,
+				VerificationToken: verificationToken,
+				WebhookPort:       row.WebhookPort,
+				AllowedIDs:        allowed["feishu\x00"],
+				Accounts:          make(map[string]AccountConfig),
+			}
+		case "cli":
+			channels.CLI = &CLIChannelConfig{
+				Enabled:      row.Enabled,
+				AllowedIDs:   allowed["cli\x00"],
+				DefaultAgent: row.DefaultAgent,
+			}
+		case "wxcom":
+			channels.WxCom = &WxComChannelConfig{
+				Enabled:  row.Enabled,
+				Accounts: make(map[string]WxComAccountConfig),
 			}
 		}
 	}
 
-	if tables.WxCom != nil {
-		channels.WxCom = &WxComChannelConfig{
-			Enabled:  tables.WxCom.Enabled,
-			Accounts: make(map[string]WxComAccountConfig),
-		}
-	}
 	twins := make(map[string]*WxComDigitalTwinConfig)
-	for _, row := range tables.WxComDigitalTwins {
+	for _, row := range tables.ChannelDigitalTwins {
+		if row.Channel != "wxcom" {
+			continue
+		}
 		twins[row.AccountID] = &WxComDigitalTwinConfig{
 			Enabled:         row.Enabled,
 			PrivateChatOnly: row.PrivateChatOnly,
 		}
 	}
 	senders := make(map[string][]string)
-	for _, row := range tables.WxComDigitalSenders {
+	for _, row := range tables.ChannelDigitalSender {
+		if row.Channel != "wxcom" {
+			continue
+		}
 		senders[row.AccountID] = append(senders[row.AccountID], row.Value)
 	}
-	userMaps := make(map[string]map[string]string)
-	for _, row := range tables.WxComDigitalUserMap {
-		if userMaps[row.AccountID] == nil {
-			userMaps[row.AccountID] = make(map[string]string)
-		}
-		userMaps[row.AccountID][row.Key] = row.Value
-	}
-	for _, row := range tables.WxComAccounts {
-		secret, err := decryptOptionalSecret(key, row.SecretCiphertext)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt channels.wxcom.accounts.%s.secret: %w", row.AccountID, err)
-		}
-		account := WxComAccountConfig{
-			Enabled:           row.Enabled,
-			BotID:             row.BotID,
-			Secret:            secret,
-			WSURL:             row.WSURL,
-			HeartbeatInterval: row.HeartbeatInterval,
-			ReconnectInterval: row.ReconnectInterval,
-			MaxReconnect:      row.MaxReconnect,
-			RequestTimeout:    row.RequestTimeout,
-			AllowedIDs:        allowed["wxcom\x00"+row.AccountID],
-			DefaultAgent:      row.DefaultAgent,
-		}
-		if twin := twins[row.AccountID]; twin != nil {
-			twin.AllowedSenders = senders[row.AccountID]
-			twin.UserMap = userMaps[row.AccountID]
-			account.DigitalTwin = twin
-		}
-		if channels.WxCom != nil {
+
+	for _, row := range tables.ChannelAccounts {
+		accountKey := row.Channel + "\x00" + row.AccountID
+		switch row.Channel {
+		case "telegram", "whatsapp", "feishu":
+			account := AccountConfig{
+				Enabled:      row.Enabled,
+				Name:         row.Name,
+				AllowedIDs:   allowed[accountKey],
+				AppID:        row.AppID,
+				WebhookPort:  row.WebhookPort,
+				DefaultAgent: row.DefaultAgent,
+			}
+			var err error
+			if account.Token, err = decryptOptionalSecret(key, row.TokenCiphertext); err != nil {
+				return nil, fmt.Errorf("decrypt channels.%s.accounts.%s.token: %w", row.Channel, row.AccountID, err)
+			}
+			if account.BridgeURL, err = decryptOptionalSecret(key, row.BridgeURLCiphertext); err != nil {
+				return nil, fmt.Errorf(
+					"decrypt channels.%s.accounts.%s.bridge_url: %w",
+					row.Channel,
+					row.AccountID,
+					err,
+				)
+			}
+			if account.AppSecret, err = decryptOptionalSecret(key, row.AppSecretCiphertext); err != nil {
+				return nil, fmt.Errorf(
+					"decrypt channels.%s.accounts.%s.app_secret: %w",
+					row.Channel,
+					row.AccountID,
+					err,
+				)
+			}
+			if account.EncryptKey, err = decryptOptionalSecret(key, row.EncryptKeyCiphertext); err != nil {
+				return nil, fmt.Errorf(
+					"decrypt channels.%s.accounts.%s.encrypt_key: %w",
+					row.Channel,
+					row.AccountID,
+					err,
+				)
+			}
+			if account.VerificationToken, err = decryptOptionalSecret(key, row.VerificationTokenCiphertext); err != nil {
+				return nil, fmt.Errorf(
+					"decrypt channels.%s.accounts.%s.verification_token: %w",
+					row.Channel,
+					row.AccountID,
+					err,
+				)
+			}
+			switch row.Channel {
+			case "telegram":
+				if channels.Telegram != nil {
+					channels.Telegram.Accounts[row.AccountID] = account
+				}
+			case "whatsapp":
+				if channels.WhatsApp != nil {
+					channels.WhatsApp.Accounts[row.AccountID] = account
+				}
+			case "feishu":
+				if channels.Feishu != nil {
+					channels.Feishu.Accounts[row.AccountID] = account
+				}
+			}
+		case "wxcom":
+			if channels.WxCom == nil {
+				continue
+			}
+			secret, err := decryptOptionalSecret(key, row.SecretCiphertext)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt channels.wxcom.accounts.%s.secret: %w", row.AccountID, err)
+			}
+			account := WxComAccountConfig{
+				Enabled:           row.Enabled,
+				BotID:             row.BotID,
+				Secret:            secret,
+				WSURL:             row.WSURL,
+				HeartbeatInterval: row.HeartbeatInterval,
+				ReconnectInterval: row.ReconnectInterval,
+				MaxReconnect:      row.MaxReconnect,
+				RequestTimeout:    row.RequestTimeout,
+				AllowedIDs:        allowed[accountKey],
+				DefaultAgent:      row.DefaultAgent,
+			}
+			if twin := twins[row.AccountID]; twin != nil {
+				twin.AllowedSenders = senders[row.AccountID]
+				account.DigitalTwin = twin
+			}
 			channels.WxCom.Accounts[row.AccountID] = account
 		}
 	}

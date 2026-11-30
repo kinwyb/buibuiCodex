@@ -262,13 +262,39 @@ clientFromUserData()
 关键点：
 
 - Channel 页面保存的是整个 Channel 模块快照。
-- 企业微信支持多账号、数字分身、白名单和用户映射。
+- 企业微信支持多账号、数字分身和发送者白名单；用户映射统一在“用户映射”模块维护。
 - 新增企业微信账号会在本地先检查 ID 非空和重复。
 - 渠道默认 Agent 和会话绑定目标会引用 Agent；服务端会做跨模块引用校验。
 - 飞书、Telegram、WhatsApp、企业微信的 Secret 字段都走 `secrets` / `clear_secrets`。
 - Thread Binding 编辑使用下标选中，删除或重排时要注意 `SelectedBinding` 的边界。
 
-### 6.6 运行参数
+### 6.6 用户映射
+
+代码位置：
+
+- 页面：`internal/views/mappings_view.go` 的 `mappingsPage()`。
+- 状态：`internal/state/mappings_store.go`。
+- 保存：`main.go` 的 `saveMapping()`。
+- 激活：`main.go` 的 `activateMapping()`。
+- REST：`/admin/v1/config/mappings`。
+
+统一映射表：
+
+- 数据库表：`config_user_mappings`。
+- `type=mcp`：MCP Server 用户映射，`scope=mcp_server`。
+- `type=digital_twin`：数字分身用户映射，`scope` 为企业微信账号 ID。
+- MCP 和 Channel 不再单独创建用户映射表。
+
+Channel 通用表：
+
+- 通道主体：`config_channels`，用 `channel` 字段区分 telegram、whatsapp、feishu、cli、wxcom。
+- 通道账号：`config_channel_accounts`，使用 `channel + account_id` 标识。
+- 允许用户：`config_channel_allowed_ids`。
+- 数字分身：`config_channel_digital_twins`。
+- 数字分身允许发送者：`config_channel_digital_twin_senders`。
+- 不再为 wxcom 等单一渠道创建专属主体、账号或数字分身表。
+
+### 6.7 运行参数
 
 代码位置：
 
@@ -296,7 +322,7 @@ clientFromUserData()
 - `sanitizeRuntimeValue()` 会清空 Secret 展示值，只保留已配置状态。
 - 运行参数变更同样需要激活 revision 并重启业务服务。
 
-### 6.7 发布历史
+### 6.8 发布历史
 
 代码位置：
 
@@ -316,7 +342,7 @@ clientFromUserData()
 - 回滚成功后 `FinishHistoryActivate()` 会清空其他模块页面状态，防止用回滚前的旧内容继续保存。
 - 回滚失败时保留原 active 状态并显示服务端错误。
 
-### 6.8 连接设置
+### 6.9 连接设置
 
 代码位置：
 

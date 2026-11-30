@@ -150,6 +150,30 @@ type ProvidersSnapshot struct {
 	PendingRestart    bool
 }
 
+// UserMapping 是一条统一用户映射。
+type UserMapping struct {
+	Type   string `json:"type"`
+	Scope  string `json:"scope,omitempty"`
+	Source string `json:"source"`
+	Target string `json:"target"`
+}
+
+// UserMappingsValue 是用户映射模块的完整值。
+type UserMappingsValue struct {
+	Mappings []UserMapping `json:"mappings"`
+}
+
+// UserMappingsSnapshot 是用户映射模块与可选企微账号范围。
+type UserMappingsSnapshot struct {
+	Value             UserMappingsValue
+	AccountOptions    []string
+	ConfiguredSecrets []string
+	ActiveRevision    uint64
+	RunningRevision   uint64
+	WorkingRevision   uint64
+	PendingRestart    bool
+}
+
 // MCPServer 是 MCP 模块中的单个配置。
 type MCPServer struct {
 	Name    string            `json:"name"`
@@ -530,6 +554,48 @@ func (c *Client) LoadProviders(ctx context.Context) (ProvidersSnapshot, error) {
 	snap.WorkingRevision = module.Revision
 	snap.PendingRestart = module.PendingRestart
 	return snap, nil
+}
+
+// LoadMappings 读取用户映射模块和企微账号范围。
+func (c *Client) LoadMappings(ctx context.Context) (UserMappingsSnapshot, error) {
+	var snap UserMappingsSnapshot
+	var module struct {
+		Value             UserMappingsValue `json:"value"`
+		ConfiguredSecrets []string          `json:"configuredSecrets"`
+		ActiveRevision    uint64            `json:"activeRevision"`
+		RunningRevision   uint64            `json:"runningRevision"`
+		Revision          uint64            `json:"revision"`
+		PendingRestart    bool              `json:"pendingRestart"`
+	}
+	if err := c.get(ctx, "/admin/v1/config/mappings", nil, &module); err != nil {
+		return snap, err
+	}
+	snap.Value = module.Value
+	snap.ConfiguredSecrets = module.ConfiguredSecrets
+	snap.ActiveRevision = module.ActiveRevision
+	snap.RunningRevision = module.RunningRevision
+	snap.WorkingRevision = module.Revision
+	snap.PendingRestart = module.PendingRestart
+
+	var cfg runtimeConfig
+	if err := c.get(ctx, "/admin/v1/config", nil, &cfg); err != nil {
+		return snap, fmt.Errorf("读取用户映射账号选项: %w", err)
+	}
+	for id := range cfg.Channels.WxCom.Accounts {
+		snap.AccountOptions = append(snap.AccountOptions, id)
+	}
+	sort.Strings(snap.AccountOptions)
+	return snap, nil
+}
+
+// SaveMappings 基于工作版本保存用户映射模块并生成候选版本。
+func (c *Client) SaveMappings(
+	ctx context.Context,
+	value UserMappingsValue,
+	expectedRevision uint64,
+	note string,
+) (ModuleSaveResult, error) {
+	return c.SaveModule(ctx, "mappings", value, nil, nil, expectedRevision, note)
 }
 
 // LoadMCP 读取 MCP 模块。

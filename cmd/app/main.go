@@ -40,6 +40,8 @@ type app struct {
 	providerList  ui.ListState
 	mcpSplit      float32
 	mcpList       ui.ListState
+	mappingSplit  float32
+	mappingList   ui.ListState
 	channelSplit  float32
 	wxComList     ui.ListState
 	bindingList   ui.ListState
@@ -61,6 +63,7 @@ func newApp() *app {
 		agentSplit:    520,
 		providerSplit: 520,
 		mcpSplit:      520,
+		mappingSplit:  520,
 		channelSplit:  500,
 		clientPath:    userDataClientPath,
 	}
@@ -112,6 +115,16 @@ func (a *app) view(c *ui.Context) {
 		ActivateMCP:         a.activateMCP,
 		MCPSplit:            &a.mcpSplit,
 		MCPList:             &a.mcpList,
+		ReloadMappings:      a.reloadMappings,
+		SelectMapping:       a.store.SelectMapping,
+		DiscardMapping:      a.store.DiscardMappingDraft,
+		NewMapping:          a.store.NewMapping,
+		UpdateMappingDraft:  a.store.UpdateMappingDraft,
+		SaveMapping:         a.saveMapping,
+		DeleteMapping:       a.deleteMapping,
+		ActivateMapping:     a.activateMapping,
+		MappingSplit:        &a.mappingSplit,
+		MappingList:         &a.mappingList,
 		ReloadChannels:      a.reloadChannels,
 		SetChannelTab:       a.store.SetChannelTab,
 		SelectWxComAccount:  a.store.SelectWxComAccount,
@@ -165,6 +178,8 @@ func (a *app) setPage(page state.Page) {
 		a.reloadProviders()
 	case page == state.PageMCP && !a.store.MCPLoaded():
 		a.reloadMCP()
+	case page == state.PageMappings && !a.store.MappingsLoaded():
+		a.reloadMappings()
 	case page == state.PageChannels && !a.store.ChannelsLoaded():
 		a.reloadChannels()
 	case page == state.PageRuntime && !a.store.RuntimeLoaded():
@@ -469,6 +484,120 @@ func (a *app) activateMCP() {
 		}
 		if err != nil {
 			a.store.FailMCPAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) reloadMappings() {
+	if !a.store.BeginMappingsLoad() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err != nil {
+			a.store.FinishMappings(api.UserMappingsSnapshot{}, err)
+		} else {
+			snapshot, loadErr := client.LoadMappings(ctx)
+			a.store.FinishMappings(snapshot, loadErr)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) saveMapping(draft state.MappingDraft) {
+	if !a.store.BeginMappingAction() {
+		return
+	}
+	page := a.store.Snapshot().Mappings
+	value := userMappingsValue(page, draft)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ModuleSaveResult
+			result, err = client.SaveMappings(
+				ctx,
+				value,
+				revisionForSave(page.ActiveRevision, page.WorkingRevision),
+				draft.Note,
+			)
+			if err == nil {
+				a.store.FinishMappingSave(result, value, draft)
+			}
+		}
+		if err != nil {
+			a.store.FailMappingAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) deleteMapping() {
+	page := a.store.Snapshot().Mappings
+	if page.Selected < 0 || page.Selected >= len(page.Items) || !a.store.BeginMappingAction() {
+		return
+	}
+	value := api.UserMappingsValue{
+		Mappings: append(append([]api.UserMapping(nil), page.Items[:page.Selected]...), page.Items[page.Selected+1:]...),
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ModuleSaveResult
+			result, err = client.SaveMappings(
+				ctx,
+				value,
+				revisionForSave(page.ActiveRevision, page.WorkingRevision),
+				"删除用户映射",
+			)
+			if err == nil {
+				a.store.FinishMappingSave(result, value, state.MappingDraft{OriginalIndex: -1})
+			}
+		}
+		if err != nil {
+			a.store.FailMappingAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) activateMapping() {
+	page := a.store.Snapshot().Mappings
+	if page.CandidateRevision == 0 || page.ActiveRevision == 0 || !a.store.BeginMappingAction() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ActivationResult
+			result, err = client.ActivateRevision(
+				ctx,
+				page.CandidateRevision,
+				page.ActiveRevision,
+				"从 MyGo 用户映射页面激活",
+			)
+			if err == nil {
+				a.store.FinishMappingActivate(result)
+			}
+		}
+		if err != nil {
+			a.store.FailMappingAction(err)
 		}
 		if a.win != nil {
 			a.win.Invalidate()
@@ -855,6 +984,22 @@ func mcpValue(page state.MCPPage, draft state.MCPDraft) (api.MCPValue, map[strin
 	}
 	sort.Strings(clearSecrets)
 	return value, secrets, clearSecrets
+}
+
+func userMappingsValue(page state.MappingPage, draft state.MappingDraft) api.UserMappingsValue {
+	items := append([]api.UserMapping(nil), page.Items...)
+	mapping := api.UserMapping{
+		Type:   draft.Type,
+		Scope:  draft.Scope,
+		Source: draft.Source,
+		Target: draft.Target,
+	}
+	if draft.New {
+		items = append(items, mapping)
+	} else if draft.OriginalIndex >= 0 && draft.OriginalIndex < len(items) {
+		items[draft.OriginalIndex] = mapping
+	}
+	return api.UserMappingsValue{Mappings: items}
 }
 
 func validateWxComDraft(page state.ChannelPage, draft state.WxComAccountDraft) error {

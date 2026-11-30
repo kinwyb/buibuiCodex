@@ -510,6 +510,7 @@ func TestAdminAPIConfigModulesRoundTripAllModules(t *testing.T) {
 		config.ModuleMCP,
 		config.ModuleChannels,
 		config.ModuleRuntime,
+		config.ModuleMappings,
 	} {
 		t.Run(moduleName, func(t *testing.T) {
 			getResp := doSignedHandlerRequest(

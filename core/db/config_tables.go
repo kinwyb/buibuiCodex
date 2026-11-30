@@ -20,7 +20,7 @@ type ConfigTables struct {
 	Delegation              *ConfigDelegation
 	DelegationChannels      []ConfigDelegationChannel
 	MCPServer               *ConfigMCPServer
-	MCPServerUserMap        []ConfigMCPServerUserMap
+	UserMappings            []ConfigUserMapping
 
 	Providers []ConfigProvider
 
@@ -36,20 +36,12 @@ type ConfigTables struct {
 	AgentOverrideEnvs  []ConfigAgentMCPOverrideEnv
 	AgentOverrideHeads []ConfigAgentMCPOverrideHeader
 
-	Telegram *ConfigTelegramChannel
-	WhatsApp *ConfigWhatsAppChannel
-	Feishu   *ConfigFeishuChannel
-	CLI      *ConfigCLIChannel
-	WxCom    *ConfigWxComChannel
-
-	ChannelAccounts     []ConfigChannelAccount
-	ChannelAllowedIDs   []ConfigChannelAllowedID
-	WxComAccounts       []ConfigWxComAccount
-	WxComAllowedIDs     []ConfigWxComAllowedID
-	WxComDigitalTwins   []ConfigWxComDigitalTwin
-	WxComDigitalSenders []ConfigWxComDigitalTwinAllowedSender
-	WxComDigitalUserMap []ConfigWxComDigitalTwinUserMap
-	ThreadBindings      []ConfigThreadBinding
+	Channels             []ConfigChannel
+	ChannelAccounts      []ConfigChannelAccount
+	ChannelAllowedIDs    []ConfigChannelAllowedID
+	ChannelDigitalTwins  []ConfigChannelDigitalTwin
+	ChannelDigitalSender []ConfigChannelDigitalTwinAllowedSender
+	ThreadBindings       []ConfigThreadBinding
 }
 
 type ConfigWork struct {
@@ -154,14 +146,16 @@ type ConfigMCPServer struct {
 
 func (ConfigMCPServer) TableName() string { return "config_mcp_server" }
 
-type ConfigMCPServerUserMap struct {
-	ID          uint64 `gorm:"primaryKey;autoIncrement"`
-	MCPServerID uint8  `gorm:"index;not null"`
-	Key         string `gorm:"column:map_key;size:255;not null"`
-	Value       string `gorm:"column:map_value;size:512;not null"`
+type ConfigUserMapping struct {
+	ID       uint64 `gorm:"primaryKey;autoIncrement"`
+	Type     string `gorm:"size:64;not null;uniqueIndex:idx_config_user_mapping,priority:1"`
+	Scope    string `gorm:"size:128;not null;uniqueIndex:idx_config_user_mapping,priority:2"`
+	Source   string `gorm:"column:source;size:255;not null;uniqueIndex:idx_config_user_mapping,priority:3"`
+	Target   string `gorm:"column:target;size:512;not null"`
+	Position int    `gorm:"not null"`
 }
 
-func (ConfigMCPServerUserMap) TableName() string { return "config_mcp_server_user_map" }
+func (ConfigUserMapping) TableName() string { return "config_user_mappings" }
 
 type ConfigProvider struct {
 	ID               uint64    `gorm:"primaryKey;autoIncrement"`
@@ -299,48 +293,21 @@ func (ConfigAgentMCPOverrideHeader) TableName() string {
 	return "config_agent_mcp_override_headers"
 }
 
-type ConfigTelegramChannel struct {
-	ID              uint64 `gorm:"primaryKey;autoIncrement"`
-	Enabled         bool   `gorm:"not null"`
-	TokenCiphertext string `gorm:"type:text"`
-}
-
-func (ConfigTelegramChannel) TableName() string { return "config_channel_telegram" }
-
-type ConfigWhatsAppChannel struct {
-	ID                  uint64 `gorm:"primaryKey;autoIncrement"`
-	Enabled             bool   `gorm:"not null"`
-	BridgeURLCiphertext string `gorm:"type:text"`
-}
-
-func (ConfigWhatsAppChannel) TableName() string { return "config_channel_whatsapp" }
-
-type ConfigFeishuChannel struct {
+type ConfigChannel struct {
 	ID                          uint64 `gorm:"primaryKey;autoIncrement"`
+	Channel                     string `gorm:"size:32;uniqueIndex;not null"`
 	Enabled                     bool   `gorm:"not null"`
+	TokenCiphertext             string `gorm:"type:text"`
+	BridgeURLCiphertext         string `gorm:"type:text"`
 	AppID                       string `gorm:"size:255"`
 	AppSecretCiphertext         string `gorm:"type:text"`
 	EncryptKeyCiphertext        string `gorm:"type:text"`
 	VerificationTokenCiphertext string `gorm:"type:text"`
 	WebhookPort                 int    `gorm:"not null"`
+	DefaultAgent                string `gorm:"size:128"`
 }
 
-func (ConfigFeishuChannel) TableName() string { return "config_channel_feishu" }
-
-type ConfigCLIChannel struct {
-	ID           uint64 `gorm:"primaryKey;autoIncrement"`
-	Enabled      bool   `gorm:"not null"`
-	DefaultAgent string `gorm:"size:128"`
-}
-
-func (ConfigCLIChannel) TableName() string { return "config_channel_cli" }
-
-type ConfigWxComChannel struct {
-	ID      uint64 `gorm:"primaryKey;autoIncrement"`
-	Enabled bool   `gorm:"not null"`
-}
-
-func (ConfigWxComChannel) TableName() string { return "config_channel_wxcom" }
+func (ConfigChannel) TableName() string { return "config_channels" }
 
 type ConfigChannelAccount struct {
 	ID                          uint64 `gorm:"primaryKey;autoIncrement"`
@@ -356,6 +323,13 @@ type ConfigChannelAccount struct {
 	VerificationTokenCiphertext string `gorm:"type:text"`
 	WebhookPort                 int    `gorm:"not null"`
 	DefaultAgent                string `gorm:"size:128"`
+	BotID                       string `gorm:"size:255"`
+	SecretCiphertext            string `gorm:"type:text"`
+	WSURL                       string `gorm:"size:512"`
+	HeartbeatInterval           int    `gorm:"not null"`
+	ReconnectInterval           int    `gorm:"not null"`
+	MaxReconnect                int    `gorm:"not null"`
+	RequestTimeout              int    `gorm:"not null"`
 	Position                    int    `gorm:"not null"`
 }
 
@@ -371,61 +345,26 @@ type ConfigChannelAllowedID struct {
 
 func (ConfigChannelAllowedID) TableName() string { return "config_channel_allowed_ids" }
 
-type ConfigWxComAccount struct {
-	ID                uint64 `gorm:"primaryKey;autoIncrement"`
-	AccountID         string `gorm:"size:128;uniqueIndex;not null"`
-	Enabled           bool   `gorm:"not null"`
-	BotID             string `gorm:"size:255"`
-	SecretCiphertext  string `gorm:"type:text"`
-	WSURL             string `gorm:"size:512"`
-	HeartbeatInterval int    `gorm:"not null"`
-	ReconnectInterval int    `gorm:"not null"`
-	MaxReconnect      int    `gorm:"not null"`
-	RequestTimeout    int    `gorm:"not null"`
-	DefaultAgent      string `gorm:"size:128"`
-	Position          int    `gorm:"not null"`
-}
-
-func (ConfigWxComAccount) TableName() string { return "config_wxcom_accounts" }
-
-type ConfigWxComAllowedID struct {
-	ID        uint64 `gorm:"primaryKey;autoIncrement"`
-	AccountID string `gorm:"size:128;index;not null"`
-	Position  int    `gorm:"not null"`
-	Value     string `gorm:"size:255;not null"`
-}
-
-func (ConfigWxComAllowedID) TableName() string { return "config_wxcom_allowed_ids" }
-
-type ConfigWxComDigitalTwin struct {
+type ConfigChannelDigitalTwin struct {
 	ID              uint64 `gorm:"primaryKey;autoIncrement"`
-	AccountID       string `gorm:"size:128;uniqueIndex;not null"`
+	Channel         string `gorm:"size:32;uniqueIndex:idx_channel_digital_twin;not null"`
+	AccountID       string `gorm:"size:128;uniqueIndex:idx_channel_digital_twin;not null"`
 	Enabled         bool   `gorm:"not null"`
 	PrivateChatOnly *bool
 }
 
-func (ConfigWxComDigitalTwin) TableName() string { return "config_wxcom_digital_twin" }
+func (ConfigChannelDigitalTwin) TableName() string { return "config_channel_digital_twins" }
 
-type ConfigWxComDigitalTwinAllowedSender struct {
+type ConfigChannelDigitalTwinAllowedSender struct {
 	ID        uint64 `gorm:"primaryKey;autoIncrement"`
+	Channel   string `gorm:"size:32;index;not null"`
 	AccountID string `gorm:"size:128;index;not null"`
 	Position  int    `gorm:"not null"`
 	Value     string `gorm:"size:255;not null"`
 }
 
-func (ConfigWxComDigitalTwinAllowedSender) TableName() string {
-	return "config_wxcom_digital_twin_senders"
-}
-
-type ConfigWxComDigitalTwinUserMap struct {
-	ID        uint64 `gorm:"primaryKey;autoIncrement"`
-	AccountID string `gorm:"size:128;index;not null"`
-	Key       string `gorm:"column:map_key;size:255;not null"`
-	Value     string `gorm:"column:map_value;size:255;not null"`
-}
-
-func (ConfigWxComDigitalTwinUserMap) TableName() string {
-	return "config_wxcom_digital_twin_user_map"
+func (ConfigChannelDigitalTwinAllowedSender) TableName() string {
+	return "config_channel_digital_twin_senders"
 }
 
 type ConfigThreadBinding struct {
@@ -492,37 +431,6 @@ func (s *configStorage) LoadConfigTables(ctx context.Context) (*ConfigTables, er
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	var telegram ConfigTelegramChannel
-	if err := db.First(&telegram).Error; err == nil {
-		tables.Telegram = &telegram
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-	var whatsapp ConfigWhatsAppChannel
-	if err := db.First(&whatsapp).Error; err == nil {
-		tables.WhatsApp = &whatsapp
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-	var feishu ConfigFeishuChannel
-	if err := db.First(&feishu).Error; err == nil {
-		tables.Feishu = &feishu
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-	var cli ConfigCLIChannel
-	if err := db.First(&cli).Error; err == nil {
-		tables.CLI = &cli
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-	var wxcom ConfigWxComChannel
-	if err := db.First(&wxcom).Error; err == nil {
-		tables.WxCom = &wxcom
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-
 	for _, query := range []struct {
 		dest any
 		run  func() *gorm.DB
@@ -538,17 +446,19 @@ func (s *configStorage) LoadConfigTables(ctx context.Context) (*ConfigTables, er
 		{&tables.AgentOverrideArgs, func() *gorm.DB { return db.Order("override_id ASC, position ASC") }},
 		{&tables.AgentOverrideEnvs, func() *gorm.DB { return db.Order("override_id ASC, env_key ASC") }},
 		{&tables.AgentOverrideHeads, func() *gorm.DB { return db.Order("override_id ASC, header_key ASC") }},
+		{&tables.Channels, func() *gorm.DB { return db.Order("channel ASC") }},
 		{&tables.ChannelAccounts, func() *gorm.DB { return db.Order("channel ASC, position ASC") }},
 		{&tables.ChannelAllowedIDs, func() *gorm.DB { return db.Order("channel ASC, account_id ASC, position ASC") }},
-		{&tables.WxComAccounts, func() *gorm.DB { return db.Order("position ASC, id ASC") }},
-		{&tables.WxComAllowedIDs, func() *gorm.DB { return db.Order("account_id ASC, position ASC") }},
-		{&tables.WxComDigitalTwins, func() *gorm.DB { return db.Order("account_id ASC") }},
-		{&tables.WxComDigitalSenders, func() *gorm.DB { return db.Order("account_id ASC, position ASC") }},
-		{&tables.WxComDigitalUserMap, func() *gorm.DB { return db.Order("account_id ASC, map_key ASC") }},
+		{&tables.ChannelDigitalTwins, func() *gorm.DB { return db.Order("channel ASC, account_id ASC") }},
+		{&tables.ChannelDigitalSender, func() *gorm.DB {
+			return db.Order("channel ASC, account_id ASC, position ASC")
+		}},
 		{&tables.ThreadBindings, func() *gorm.DB { return db.Order("position ASC, id ASC") }},
 		{&tables.WebSocketAllowedOrigins, func() *gorm.DB { return db.Order("position ASC") }},
 		{&tables.DelegationChannels, func() *gorm.DB { return db.Order("position ASC") }},
-		{&tables.MCPServerUserMap, func() *gorm.DB { return db.Order("map_key ASC") }},
+		{&tables.UserMappings, func() *gorm.DB {
+			return db.Order("type ASC, scope ASC, source ASC")
+		}},
 	} {
 		if err := query.run().Find(query.dest).Error; err != nil {
 			return nil, err
@@ -739,23 +649,16 @@ func replaceConfigTablesTx(tx *gorm.DB, tables *ConfigTables) error {
 		&ConfigProvider{},
 		&ConfigChannelAllowedID{},
 		&ConfigChannelAccount{},
-		&ConfigWxComAllowedID{},
-		&ConfigWxComDigitalTwinAllowedSender{},
-		&ConfigWxComDigitalTwinUserMap{},
-		&ConfigWxComDigitalTwin{},
-		&ConfigWxComAccount{},
+		&ConfigChannelDigitalTwinAllowedSender{},
+		&ConfigChannelDigitalTwin{},
 		&ConfigThreadBinding{},
-		&ConfigTelegramChannel{},
-		&ConfigWhatsAppChannel{},
-		&ConfigFeishuChannel{},
-		&ConfigCLIChannel{},
-		&ConfigWxComChannel{},
+		&ConfigChannel{},
 		&ConfigWebSocketAllowedOrigin{},
 		&ConfigPageRouter{},
 		&ConfigWebSocket{},
 		&ConfigDelegationChannel{},
 		&ConfigDelegation{},
-		&ConfigMCPServerUserMap{},
+		&ConfigUserMapping{},
 		&ConfigMCPServer{},
 		&ConfigRuntime{},
 	} {
@@ -808,12 +711,6 @@ func replaceConfigTablesTx(tx *gorm.DB, tables *ConfigTables) error {
 		tables.MCPServer.ID = configWorkID
 		if err := tx.Create(tables.MCPServer).Error; err != nil {
 			return err
-		}
-		for i := range tables.MCPServerUserMap {
-			tables.MCPServerUserMap[i].MCPServerID = configWorkID
-			if err := tx.Create(&tables.MCPServerUserMap[i]).Error; err != nil {
-				return err
-			}
 		}
 	}
 	if err := createRows(tx, tables.Providers); err != nil {
@@ -908,30 +805,8 @@ func replaceConfigTablesTx(tx *gorm.DB, tables *ConfigTables) error {
 		}
 	}
 
-	if tables.Telegram != nil {
-		if err := tx.Create(tables.Telegram).Error; err != nil {
-			return err
-		}
-	}
-	if tables.WhatsApp != nil {
-		if err := tx.Create(tables.WhatsApp).Error; err != nil {
-			return err
-		}
-	}
-	if tables.Feishu != nil {
-		if err := tx.Create(tables.Feishu).Error; err != nil {
-			return err
-		}
-	}
-	if tables.CLI != nil {
-		if err := tx.Create(tables.CLI).Error; err != nil {
-			return err
-		}
-	}
-	if tables.WxCom != nil {
-		if err := tx.Create(tables.WxCom).Error; err != nil {
-			return err
-		}
+	if err := createRows(tx, tables.Channels); err != nil {
+		return err
 	}
 	if err := createRows(tx, tables.ChannelAccounts); err != nil {
 		return err
@@ -939,19 +814,13 @@ func replaceConfigTablesTx(tx *gorm.DB, tables *ConfigTables) error {
 	if err := createRows(tx, tables.ChannelAllowedIDs); err != nil {
 		return err
 	}
-	if err := createRows(tx, tables.WxComAccounts); err != nil {
+	if err := createRows(tx, tables.ChannelDigitalTwins); err != nil {
 		return err
 	}
-	if err := createRows(tx, tables.WxComAllowedIDs); err != nil {
+	if err := createRows(tx, tables.ChannelDigitalSender); err != nil {
 		return err
 	}
-	if err := createRows(tx, tables.WxComDigitalTwins); err != nil {
-		return err
-	}
-	if err := createRows(tx, tables.WxComDigitalSenders); err != nil {
-		return err
-	}
-	if err := createRows(tx, tables.WxComDigitalUserMap); err != nil {
+	if err := createRows(tx, tables.UserMappings); err != nil {
 		return err
 	}
 	return createRows(tx, tables.ThreadBindings)

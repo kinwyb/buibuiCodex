@@ -118,6 +118,9 @@ func (cfg *RuntimeConfig) ValidateRuntime() error {
 		}
 	}
 
+	if err := cfg.normalizeUserMappings(); err != nil {
+		return err
+	}
 	return cfg.validateChannels(agentNames)
 }
 

@@ -17,6 +17,7 @@ const (
 	PageAgents    Page = "agents"
 	PageProviders Page = "providers"
 	PageMCP       Page = "mcp"
+	PageMappings  Page = "mappings"
 	PageChannels  Page = "channels"
 	PageRuntime   Page = "runtime"
 	PageHistory   Page = "history"
@@ -29,6 +30,7 @@ type Snapshot struct {
 	Agents    AgentPage
 	Providers ProviderPage
 	MCP       MCPPage
+	Mappings  MappingPage
 	Channels  ChannelPage
 	Runtime   RuntimePage
 	History   HistoryPage
@@ -82,6 +84,7 @@ type Store struct {
 	agents    AgentPage
 	providers ProviderPage
 	mcp       MCPPage
+	mappings  MappingPage
 	channels  ChannelPage
 	runtime   RuntimePage
 	history   HistoryPage
@@ -102,6 +105,7 @@ func (s *Store) Snapshot() Snapshot {
 		Agents:    cloneAgentPage(s.agents),
 		Providers: cloneProviderPage(s.providers),
 		MCP:       cloneMCPPage(s.mcp),
+		Mappings:  cloneMappingPage(s.mappings),
 		Channels:  cloneChannelPage(s.channels),
 		Runtime:   cloneRuntimePage(s.runtime),
 		History:   cloneHistoryPage(s.history),
@@ -375,6 +379,9 @@ func (s *Store) invalidateModuleViewsExceptLocked(
 	}
 	if keep != PageMCP {
 		s.mcp = MCPPage{}
+	}
+	if keep != PageMappings {
+		s.mappings = MappingPage{}
 	}
 	if keep != PageChannels {
 		s.channels = ChannelPage{}

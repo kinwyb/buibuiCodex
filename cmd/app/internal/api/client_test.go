@@ -434,6 +434,16 @@ func TestClientLoadsChannelsAndRuntimeModules(t *testing.T) {
 				"runningRevision":22,
 				"pendingRestart":true
 			}}`)
+		case "/admin/v1/config/mappings":
+			io.WriteString(w, `{"data":{
+				"value":{"mappings":[
+					{"type":"mcp","scope":"mcp_server","source":"ext-1","target":"web-1"},
+					{"type":"digital_twin","scope":"main","source":"wx-1","target":"web-2"}
+				]},
+				"activeRevision":24,
+				"runningRevision":23,
+				"pendingRestart":true
+			}}`)
 		case "/admin/v1/config":
 			io.WriteString(w, `{"data":{
 				"agents":[{"name":"main"},{"name":"review"}],
@@ -488,6 +498,17 @@ func TestClientLoadsChannelsAndRuntimeModules(t *testing.T) {
 		runtime.Value.DockerImage != "codex:latest" ||
 		len(runtime.ConfiguredSecrets) != 2 {
 		t.Fatalf("runtime = %+v", runtime)
+	}
+
+	mappings, err := client.LoadMappings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mappings.Value.Mappings) != 2 ||
+		mappings.Value.Mappings[1].Scope != "main" ||
+		len(mappings.AccountOptions) != 1 ||
+		mappings.AccountOptions[0] != "main" {
+		t.Fatalf("mappings = %+v", mappings)
 	}
 }
 
