@@ -847,6 +847,568 @@ func TestReadClientConfigRejectsBadKey(t *testing.T) {
 	}
 }
 
+func TestChannelViewShowsTabsWxComAccountsAndSecrets(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			WxCom: api.WxComChannel{
+				Enabled: true,
+				Accounts: map[string]api.WxComAccount{
+					"main-bot": {
+						Enabled:      true,
+						BotID:        "bot-100",
+						Secret:       "[REDACTED]",
+						AllowedIDs:   []string{"user-1"},
+						DefaultAgent: "main",
+						DigitalTwin:  &api.DigitalTwin{Enabled: true},
+					},
+				},
+			},
+		}},
+		ConfiguredSecrets: []string{"channels.wxcom.accounts.main-bot.secret"},
+		AgentOptions:      []string{"main", "review"},
+		ChannelOptions:    []string{"wxcom", "wxcom:main-bot"},
+	})
+	a.store.SetPage(state.PageChannels)
+	tt := ui.NewTester(a.view, 1120, 760)
+	for _, text := range []string{
+		"Channel 配置", "企业微信", "飞书", "Telegram", "WhatsApp", "CLI", "会话绑定",
+		"企业微信账号", "main-bot", "bot-100", "编辑 main-bot", "已配置", "数字分身",
+	} {
+		if !tt.HasText(text) {
+			t.Errorf("view has no %q; texts: %q", text, tt.Texts())
+		}
+	}
+	if draft := a.store.Snapshot().Channels.Draft.Account; draft.AllowedIDs != "user-1" ||
+		draft.DefaultAgent != "main" || !draft.SecretConfigured {
+		t.Fatalf("wxcom draft = %+v", draft)
+	}
+}
+
+func TestChannelViewKeepsInspectorVisibleAtMinimumWindow(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			WxCom: api.WxComChannel{
+				Enabled: true,
+				Accounts: map[string]api.WxComAccount{
+					"main-bot": {Enabled: true, BotID: "bot-100", DefaultAgent: "main"},
+				},
+			},
+		}},
+		AgentOptions: []string{"main"},
+	})
+	a.store.SetPage(state.PageChannels)
+	tt := ui.NewTester(a.view, 760, 520)
+	tt.Frame()
+	rect, ok := tt.Find("编辑 main-bot")
+	if !ok || rect.W <= 0 || rect.H <= 0 {
+		t.Fatalf("channel inspector is not visible at minimum window: %+v, found=%v", rect, ok)
+	}
+}
+
+func TestChannelsValueWritesSecretsAndPreservesAdvancedFields(t *testing.T) {
+	page := state.ChannelPage{
+		ConfiguredSecrets: map[string]bool{
+			"channels.feishu.app_secret":          true,
+			"channels.wxcom.accounts.main.secret": true,
+			"channels.telegram.token":             true,
+		},
+		Draft: state.ChannelsDraft{
+			Value: api.ChannelsValue{Channels: api.Channels{
+				WxCom: api.WxComChannel{
+					Enabled: true,
+					Accounts: map[string]api.WxComAccount{
+						"main": {
+							Enabled:      true,
+							BotID:        "bot-1",
+							WSURL:        "wss://custom.example.com",
+							MaxReconnect: 7,
+						},
+					},
+				},
+				Feishu: api.FeishuChannel{AppSecret: "feishu-new"},
+			}},
+			Account: state.WxComAccountDraft{
+				OriginalID:       "main",
+				ID:               "main",
+				Enabled:          true,
+				BotID:            "bot-1",
+				Secret:           "wxcom-new",
+				SecretConfigured: true,
+			},
+			ClearSecrets: map[string]bool{
+				"channels.telegram.token": true,
+			},
+		},
+	}
+	value, secrets, clearSecrets := channelsValue(page)
+	if secrets["channels.feishu.app_secret"] != "feishu-new" ||
+		secrets["channels.wxcom.accounts.main.secret"] != "wxcom-new" {
+		t.Fatalf("secrets = %+v", secrets)
+	}
+	if len(clearSecrets) != 1 || clearSecrets[0] != "channels.telegram.token" {
+		t.Fatalf("clear secrets = %q", clearSecrets)
+	}
+	account := value.Channels.WxCom.Accounts["main"]
+	if account.Secret != "" || account.WSURL != "wss://custom.example.com" ||
+		account.MaxReconnect != 7 || value.Channels.Feishu.AppSecret != "" {
+		t.Fatalf("value leaked or lost fields: %+v", value)
+	}
+}
+
+func TestChannelSaveRejectsDuplicateNewAccount(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			WxCom: api.WxComChannel{
+				Enabled: true,
+				Accounts: map[string]api.WxComAccount{
+					"main": {Enabled: true},
+				},
+			},
+		}},
+	})
+	a.store.SetPage(state.PageChannels)
+	a.store.NewWxComAccount()
+	a.store.UpdateChannelsDraft(state.ChannelsDraft{
+		Value:   a.store.Snapshot().Channels.Draft.Value,
+		Account: state.WxComAccountDraft{New: true, ID: "main"},
+	})
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("保存候选"); err != nil {
+		t.Fatal(err)
+	}
+	page := a.store.Snapshot().Channels
+	if !strings.Contains(page.Err, "config_invalid") ||
+		len(page.FieldErrors) != 1 ||
+		page.FieldErrors[0].Message != "账号 ID 已存在" {
+		t.Fatalf("duplicate account error = %+v", page)
+	}
+}
+
+func TestChannelViewRendersBindingFieldError(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			ThreadBindings: []api.ThreadBinding{{
+				SessionKey:    "telegram:chat-1",
+				TargetChannel: "missing",
+				TargetAgent:   "main",
+			}},
+		}},
+	})
+	a.store.SetPage(state.PageChannels)
+	a.store.BeginChannelAction()
+	a.store.FailChannelAction(&api.APIError{
+		Status:  http.StatusUnprocessableEntity,
+		Code:    "config_invalid",
+		Message: "配置校验失败",
+		Fields: []api.ErrorField{{
+			Path:    "channels.thread_bindings[0].target_channel",
+			Message: `channel "missing" is not enabled or defined`,
+		}},
+	})
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText("config_invalid") ||
+		!tt.HasText(`channels.thread_bindings[0].target_channel: channel "missing" is not enabled or defined`) {
+		t.Fatalf("binding field error is missing: %q", tt.Texts())
+	}
+}
+
+func TestBindingDraftAddUpdateAndDelete(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value:           api.ChannelsValue{},
+	})
+	a.store.NewBinding()
+	page := a.store.Snapshot().Channels
+	if len(page.Draft.Value.Channels.ThreadBindings) != 1 || !page.Dirty {
+		t.Fatalf("new binding = %+v", page)
+	}
+	draft := page.Draft
+	draft.Value.Channels.ThreadBindings[0] = api.ThreadBinding{
+		SessionKey:    "telegram:chat-1",
+		TargetChannel: "telegram",
+		TargetAgent:   "main",
+		Priority:      5,
+	}
+	a.store.UpdateChannelsDraft(draft)
+	if binding := a.store.Snapshot().Channels.Draft.Value.Channels.ThreadBindings[0]; binding.Priority != 5 {
+		t.Fatalf("binding = %+v", binding)
+	}
+	a.store.DeleteBinding(0)
+	page = a.store.Snapshot().Channels
+	if len(page.Draft.Value.Channels.ThreadBindings) != 0 || page.SelectedBinding != -1 {
+		t.Fatalf("binding was not deleted: %+v", page)
+	}
+}
+
+func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedRuntime(a, api.RuntimeSnapshot{
+		ActiveRevision:  23,
+		RunningRevision: 22,
+		Value: api.RuntimeValue{
+			WebSocket: &api.WebSocket{
+				Enabled:       true,
+				Host:          "127.0.0.1",
+				Port:          8765,
+				Path:          "/ws",
+				ReadTimeout:   60,
+				WriteTimeout:  10,
+				MaxClients:    100,
+				MaxUploadSize: 50 << 20,
+				FileTTL:       86400,
+				PageRouter: &api.PageRouter{
+					Enabled:    true,
+					Model:      "decision-model-preview",
+					Timeout:    8,
+					MaxActions: 40,
+					APIKey:     "[REDACTED]",
+				},
+			},
+			Delegation: &api.Delegation{Enabled: true, AllowedChannels: []string{"wxcom"}},
+			MCPServer: &api.MCPServerConfig{
+				Name:         "buibui",
+				Port:         9090,
+				BaseURL:      "http://localhost",
+				Issuer:       "https://localhost",
+				Audience:     "http://127.0.0.1:9090",
+				ClientSecret: "[REDACTED]",
+			},
+		},
+		ConfiguredSecrets: []string{
+			"websocket.page_router.api_key",
+			"mcp_server.clientSecret",
+		},
+		ChannelOptions: []string{"wxcom"},
+	})
+	a.store.SetPage(state.PageRuntime)
+	tt := ui.NewTester(a.view, 1120, 1400)
+	for _, text := range []string{
+		"运行参数", "WebSocket", "Page Router", "Delegation", "MCP Server",
+		"单文件上限（MB）", "最大连接数", "最大动作数", "Client Secret", "已配置", "待重启",
+	} {
+		if !tt.HasText(text) {
+			t.Errorf("view has no %q; texts: %q", text, tt.Texts())
+		}
+	}
+	page := a.store.Snapshot().Runtime
+	if page.Draft.Value.WebSocket.PageRouter.APIKey != "" ||
+		page.Draft.Value.MCPServer.ClientSecret != "" {
+		t.Fatalf("runtime draft retained redacted secrets: %+v", page.Draft.Value)
+	}
+}
+
+func TestRuntimeValueWritesSecretsAndClears(t *testing.T) {
+	page := state.RuntimePage{
+		Draft: state.RuntimeDraft{
+			Value: api.RuntimeValue{
+				WebSocket: &api.WebSocket{
+					PageRouter: &api.PageRouter{APIKey: "new-api-key"},
+				},
+				MCPServer: &api.MCPServerConfig{ClientSecret: "new-client-secret"},
+			},
+			ClearSecrets: map[string]bool{
+				"websocket.page_router.api_key": false,
+			},
+		},
+	}
+	value, secrets, clearSecrets := runtimeValue(page)
+	if secrets["websocket.page_router.api_key"] != "new-api-key" ||
+		secrets["mcp_server.clientSecret"] != "new-client-secret" {
+		t.Fatalf("secrets = %+v", secrets)
+	}
+	if value.WebSocket.PageRouter.APIKey != "" || value.MCPServer.ClientSecret != "" {
+		t.Fatalf("runtime value leaked secrets: %+v", value)
+	}
+	if len(clearSecrets) != 0 {
+		t.Fatalf("clear secrets = %q", clearSecrets)
+	}
+}
+
+func TestSecretInputsMarkChannelAndRuntimeDirty(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value:           api.ChannelsValue{},
+	})
+	draft := a.store.Snapshot().Channels.Draft
+	draft.Value.Channels.Feishu.AppSecret = "new-secret"
+	a.store.UpdateChannelsDraft(draft)
+	if !a.store.Snapshot().Channels.Dirty {
+		t.Fatal("channel secret input did not mark draft dirty")
+	}
+
+	a.store.SetPage(state.PageRuntime)
+	seedRuntime(a, api.RuntimeSnapshot{
+		ActiveRevision:  23,
+		RunningRevision: 23,
+		Value: api.RuntimeValue{
+			WebSocket: &api.WebSocket{PageRouter: &api.PageRouter{}},
+			MCPServer: &api.MCPServerConfig{},
+		},
+	})
+	runtimeDraft := a.store.Snapshot().Runtime.Draft
+	runtimeDraft.Value.WebSocket.PageRouter.APIKey = "new-api-key"
+	a.store.UpdateRuntimeDraft(runtimeDraft)
+	if !a.store.Snapshot().Runtime.Dirty {
+		t.Fatal("runtime secret input did not mark draft dirty")
+	}
+}
+
+func TestChannelDraftStaysCleanWithAdvancedAccountFields(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			WxCom: api.WxComChannel{
+				Enabled: true,
+				Accounts: map[string]api.WxComAccount{
+					"main": {
+						Enabled:           true,
+						BotID:             "bot-1",
+						WSURL:             "wss://custom.example.com",
+						HeartbeatInterval: 30,
+						MaxReconnect:      5,
+						DigitalTwin: &api.DigitalTwin{
+							Enabled: true,
+						},
+					},
+				},
+			},
+		}},
+	})
+	a.store.SelectWxComAccount("main")
+	if a.store.Snapshot().Channels.Dirty {
+		t.Fatal("advanced account fields marked the loaded draft dirty")
+	}
+	draft := a.store.Snapshot().Channels.Draft
+	draft.Value.Channels.Telegram.Enabled = true
+	a.store.UpdateChannelsDraft(draft)
+	draft.Value.Channels.Telegram.Enabled = false
+	a.store.UpdateChannelsDraft(draft)
+	if a.store.Snapshot().Channels.Dirty {
+		t.Fatal("reverting a channel field left the draft dirty")
+	}
+}
+
+func TestChannelTabEditsReachStore(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value:           api.ChannelsValue{},
+		AgentOptions:    []string{"main"},
+	})
+	a.store.SetPage(state.PageChannels)
+	a.store.SetChannelTab(1)
+	tt := ui.NewTester(a.view, 1120, 760)
+	tt.Frame()
+	if err := tt.Click("App ID"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("cli_abc")
+	page := a.store.Snapshot().Channels
+	if page.Draft.Value.Channels.Feishu.AppID != "cli_abc" || !page.Dirty {
+		t.Fatalf("feishu edit did not reach store: %+v", page.Draft.Value.Channels.Feishu)
+	}
+}
+
+func TestWxComInspectorEditsReachStore(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			WxCom: api.WxComChannel{
+				Enabled: true,
+				Accounts: map[string]api.WxComAccount{
+					"main": {Enabled: true, BotID: "bot-1", DefaultAgent: "main"},
+				},
+			},
+		}},
+		AgentOptions: []string{"main"},
+	})
+	a.store.SetPage(state.PageChannels)
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("Allowed IDs"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("user-9")
+	page := a.store.Snapshot().Channels
+	if !strings.Contains(page.Draft.Account.AllowedIDs, "user-9") || !page.Dirty {
+		t.Fatalf("wxcom inspector edit did not reach store: %+v", page.Draft.Account)
+	}
+}
+
+func TestRuntimeFormEditsReachStore(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedRuntime(a, api.RuntimeSnapshot{
+		ActiveRevision:  23,
+		RunningRevision: 23,
+		Value: api.RuntimeValue{
+			WebSocket: &api.WebSocket{PageRouter: &api.PageRouter{Model: "decision-model-preview"}},
+			MCPServer: &api.MCPServerConfig{},
+		},
+	})
+	a.store.SetPage(state.PageRuntime)
+	tt := ui.NewTester(a.view, 1120, 1400)
+	tt.Frame()
+	if err := tt.Click("模型"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("-test")
+	page := a.store.Snapshot().Runtime
+	if !strings.Contains(page.Draft.Value.WebSocket.PageRouter.Model, "-test") || !page.Dirty {
+		t.Fatalf("runtime edit did not reach store: %+v", page.Draft.Value.WebSocket.PageRouter)
+	}
+}
+
+func TestChannelSaveDropsDeletedAccountSecretStatus(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			WxCom: api.WxComChannel{
+				Enabled: true,
+				Accounts: map[string]api.WxComAccount{
+					"main": {Enabled: true, BotID: "bot-1"},
+				},
+			},
+		}},
+		ConfiguredSecrets: []string{"channels.wxcom.accounts.main.secret"},
+	})
+	a.store.DeleteWxComAccount("main")
+	page := a.store.Snapshot().Channels
+	value, secrets, clearSecrets := channelsValue(page)
+	a.store.FinishChannelsSave(api.ModuleSaveResult{
+		Revision:        22,
+		ActiveRevision:  21,
+		RunningRevision: 21,
+	}, value, secrets, clearSecrets, "")
+	if a.store.Snapshot().Channels.ConfiguredSecrets["channels.wxcom.accounts.main.secret"] {
+		t.Fatal("deleted account kept a configured Secret status")
+	}
+}
+
+func TestChannelDeleteSavesCandidateRevision(t *testing.T) {
+	key := bytes.Repeat([]byte{0x64}, 32)
+	var saveBody struct {
+		Value api.ChannelsValue `json:"value"`
+		Note  string            `json:"note"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPut || r.URL.Path != "/admin/v1/config/channels" {
+			http.NotFound(w, r)
+			return
+		}
+		if got := r.Header.Get("If-Match"); got != `"21"` {
+			t.Errorf("If-Match = %q", got)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&saveBody); err != nil {
+			t.Errorf("decode channels body: %v", err)
+		}
+		io.WriteString(w, `{"data":{"revision":22,"activeRevision":21,"runningRevision":21,"pendingRestart":false}}`)
+	}))
+	defer server.Close()
+
+	a := testApp(api.Overview{}, nil)
+	a.newClient = func(context.Context) (*api.Client, error) {
+		return api.New(server.URL, key)
+	}
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			WxCom: api.WxComChannel{
+				Enabled: true,
+				Accounts: map[string]api.WxComAccount{
+					"main": {Enabled: true, BotID: "bot-1"},
+				},
+			},
+		}},
+	})
+	a.store.SetPage(state.PageChannels)
+	tt := ui.NewTester(a.view, 1120, 760)
+	a.store.DeleteWxComAccount("main")
+	draft := a.store.Snapshot().Channels.Draft
+	draft.Note = "remove account"
+	a.store.UpdateChannelsDraft(draft)
+	tt.Frame()
+	if err := tt.Click("保存候选"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		return a.store.Snapshot().Channels.CandidateRevision == 22
+	})
+	if len(saveBody.Value.Channels.WxCom.Accounts) != 0 ||
+		saveBody.Note != "remove account" {
+		t.Fatalf("channel save body = %+v", saveBody)
+	}
+}
+
+func TestChannelAndRuntimeSaveRequireLoadedConfig(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	called := false
+	a.newClient = func(context.Context) (*api.Client, error) {
+		called = true
+		return nil, errors.New("client should not be created")
+	}
+	a.store.SetPage(state.PageChannels)
+	a.saveChannels()
+	a.store.SetPage(state.PageRuntime)
+	a.saveRuntime()
+	if called {
+		t.Fatal("save without loaded config created an API client")
+	}
+	if a.store.Snapshot().Channels.Busy || a.store.Snapshot().Runtime.Busy {
+		t.Fatal("save without loaded config entered busy state")
+	}
+}
+
+func TestRuntimeViewUsesRuntimeErrorTitle(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedRuntime(a, api.RuntimeSnapshot{
+		ActiveRevision:  23,
+		RunningRevision: 23,
+		Value: api.RuntimeValue{
+			WebSocket: &api.WebSocket{PageRouter: &api.PageRouter{}},
+			MCPServer: &api.MCPServerConfig{},
+		},
+	})
+	a.store.SetPage(state.PageRuntime)
+	a.store.BeginRuntimeAction()
+	a.store.FailRuntimeAction(&api.APIError{
+		Status:  http.StatusUnprocessableEntity,
+		Code:    "config_invalid",
+		Message: "配置校验失败",
+		Fields: []api.ErrorField{{
+			Path:    "websocket.port",
+			Message: "port is invalid",
+		}},
+	})
+	tt := ui.NewTester(a.view, 1120, 1400)
+	if !tt.HasText("运行参数操作失败") || tt.HasText("Channel 配置操作失败") {
+		t.Fatalf("runtime error banner title is wrong: %q", tt.Texts())
+	}
+}
+
 func testApp(overview api.Overview, err error) *app {
 	a := newApp()
 	a.store.Finish(overview, err)
@@ -872,6 +1434,20 @@ func seedMCP(a *app, snapshot api.MCPSnapshot) {
 		panic("MCP load already in progress")
 	}
 	a.store.FinishMCP(snapshot, nil)
+}
+
+func seedChannels(a *app, snapshot api.ChannelsSnapshot) {
+	if !a.store.BeginChannelsLoad() {
+		panic("channel load already in progress")
+	}
+	a.store.FinishChannels(snapshot, nil)
+}
+
+func seedRuntime(a *app, snapshot api.RuntimeSnapshot) {
+	if !a.store.BeginRuntimeLoad() {
+		panic("runtime load already in progress")
+	}
+	a.store.FinishRuntime(snapshot, nil)
 }
 
 func waitFor(t *testing.T, done func() bool) {

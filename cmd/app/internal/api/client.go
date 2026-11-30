@@ -156,6 +156,196 @@ type MCPSnapshot struct {
 	PendingRestart    bool
 }
 
+// DigitalTwin 是企业微信账号的数字分身分流配置。
+type DigitalTwin struct {
+	Enabled         bool              `json:"enabled"`
+	PrivateChatOnly *bool             `json:"private_chat_only,omitempty"`
+	AllowedSenders  []string          `json:"allowed_senders,omitempty"`
+	UserMap         map[string]string `json:"user_map,omitempty"`
+}
+
+// WxComAccount 是企业微信账号配置。
+type WxComAccount struct {
+	Enabled           bool         `json:"enabled"`
+	BotID             string       `json:"bot_id"`
+	Secret            string       `json:"secret"`
+	WSURL             string       `json:"ws_url,omitempty"`
+	HeartbeatInterval int          `json:"heartbeat_interval,omitempty"`
+	ReconnectInterval int          `json:"reconnect_interval,omitempty"`
+	MaxReconnect      int          `json:"max_reconnect,omitempty"`
+	RequestTimeout    int          `json:"request_timeout,omitempty"`
+	AllowedIDs        []string     `json:"allowed_ids"`
+	DefaultAgent      string       `json:"default_agent"`
+	DigitalTwin       *DigitalTwin `json:"digital_twin,omitempty"`
+}
+
+// WxComChannel 是企业微信通道配置。
+type WxComChannel struct {
+	Enabled  bool                    `json:"enabled"`
+	Accounts map[string]WxComAccount `json:"accounts"`
+}
+
+// Account 是飞书、Telegram 和 WhatsApp 共用的账号配置。
+type Account struct {
+	Enabled           bool     `json:"enabled"`
+	Name              string   `json:"name"`
+	AllowedIDs        []string `json:"allowed_ids"`
+	Token             string   `json:"token"`
+	BridgeURL         string   `json:"bridge_url"`
+	AppID             string   `json:"app_id"`
+	AppSecret         string   `json:"app_secret"`
+	EncryptKey        string   `json:"encrypt_key"`
+	VerificationToken string   `json:"verification_token"`
+	WebhookPort       int      `json:"webhook_port"`
+	DefaultAgent      string   `json:"default_agent"`
+}
+
+// TelegramChannel 是 Telegram 通道配置。
+type TelegramChannel struct {
+	Enabled    bool               `json:"enabled"`
+	Token      string             `json:"token"`
+	AllowedIDs []string           `json:"allowed_ids"`
+	Accounts   map[string]Account `json:"accounts"`
+}
+
+// WhatsAppChannel 是 WhatsApp 通道配置。
+type WhatsAppChannel struct {
+	Enabled    bool               `json:"enabled"`
+	BridgeURL  string             `json:"bridge_url"`
+	AllowedIDs []string           `json:"allowed_ids"`
+	Accounts   map[string]Account `json:"accounts"`
+}
+
+// FeishuChannel 是飞书通道配置。
+type FeishuChannel struct {
+	Enabled           bool               `json:"enabled"`
+	AppID             string             `json:"app_id"`
+	AppSecret         string             `json:"app_secret"`
+	EncryptKey        string             `json:"encrypt_key"`
+	VerificationToken string             `json:"verification_token"`
+	WebhookPort       int                `json:"webhook_port"`
+	AllowedIDs        []string           `json:"allowed_ids"`
+	Accounts          map[string]Account `json:"accounts"`
+}
+
+// CLIChannel 是 CLI 通道配置。
+type CLIChannel struct {
+	Enabled      bool     `json:"enabled"`
+	AllowedIDs   []string `json:"allowed_ids"`
+	DefaultAgent string   `json:"default_agent"`
+}
+
+// ThreadBinding 是会话绑定配置。
+type ThreadBinding struct {
+	SessionKey    string `json:"session_key"`
+	TargetChannel string `json:"target_channel"`
+	TargetAgent   string `json:"target_agent"`
+	Priority      int    `json:"priority"`
+}
+
+// Channels 是 Channel 模块的完整配置。
+type Channels struct {
+	Telegram       TelegramChannel `json:"telegram"`
+	WhatsApp       WhatsAppChannel `json:"whatsapp"`
+	Feishu         FeishuChannel   `json:"feishu"`
+	CLI            CLIChannel      `json:"cli"`
+	WxCom          WxComChannel    `json:"wxcom"`
+	ThreadBindings []ThreadBinding `json:"thread_bindings"`
+}
+
+// ChannelsValue 是 Channel 模块保存和读取的完整值。
+type ChannelsValue struct {
+	Channels Channels `json:"channels"`
+}
+
+// ChannelsSnapshot 是 Channel 模块的脱敏快照与运行状态。
+type ChannelsSnapshot struct {
+	Value             ChannelsValue
+	ConfiguredSecrets []string
+	ActiveRevision    uint64
+	RunningRevision   uint64
+	PendingRestart    bool
+	AgentOptions      []string
+	ChannelOptions    []string
+}
+
+// PageRouter 是 WebSocket 前置界面路由配置。
+type PageRouter struct {
+	Enabled    bool   `json:"enabled"`
+	APIKey     string `json:"api_key"`
+	BaseURL    string `json:"base_url"`
+	Model      string `json:"model"`
+	DeepAction *bool  `json:"deep_action,omitempty"`
+	Annotate   *bool  `json:"annotate,omitempty"`
+	Timeout    int    `json:"timeout"`
+	MaxPages   int    `json:"max_pages"`
+	MaxActions int    `json:"max_actions"`
+}
+
+// WebSocket 是 WebSocket 服务配置。
+type WebSocket struct {
+	Enabled                bool        `json:"enabled"`
+	Port                   int         `json:"port"`
+	Host                   string      `json:"host"`
+	Path                   string      `json:"path"`
+	ReadTimeout            int         `json:"read_timeout"`
+	WriteTimeout           int         `json:"write_timeout"`
+	AllowOrigins           []string    `json:"allow_origins"`
+	MaxClients             int         `json:"max_clients"`
+	SendBuffer             int         `json:"send_buffer"`
+	StreamCoalesce         *bool       `json:"stream_coalesce,omitempty"`
+	StreamCoalesceMs       int         `json:"stream_coalesce_ms"`
+	StreamCoalesceMaxBytes int         `json:"stream_coalesce_max_bytes"`
+	HeartbeatInterval      int         `json:"heartbeat_interval"`
+	ForwardAllChannels     bool        `json:"forward_all_channels"`
+	DefaultAgent           string      `json:"default_agent"`
+	Channel                string      `json:"channel"`
+	FileDir                string      `json:"file_dir"`
+	MaxUploadSize          int64       `json:"max_upload_size"`
+	FileTTL                int         `json:"file_ttl"`
+	AgentFiles             bool        `json:"agent_files"`
+	PageRouter             *PageRouter `json:"page_router"`
+}
+
+// Delegation 是数字分身总开关与来源渠道白名单。
+type Delegation struct {
+	Enabled         bool     `json:"enabled"`
+	AllowedChannels []string `json:"allowed_channels"`
+}
+
+// MCPServerConfig 是 MCP Server 配置。
+type MCPServerConfig struct {
+	Name         string            `json:"name"`
+	Port         int               `json:"port"`
+	Version      string            `json:"version"`
+	BaseURL      string            `json:"baseURL"`
+	UserMap      map[string]string `json:"userMap"`
+	Host         string            `json:"host"`
+	Issuer       string            `json:"issuer"`
+	Audience     string            `json:"audience"`
+	JWKSURL      string            `json:"jwksURL"`
+	ClientID     string            `json:"clientID"`
+	ClientSecret string            `json:"clientSecret"`
+}
+
+// RuntimeValue 是运行参数模块的完整值。
+type RuntimeValue struct {
+	WebSocket   *WebSocket       `json:"websocket"`
+	Delegation  *Delegation      `json:"delegation"`
+	MCPServer   *MCPServerConfig `json:"mcp_server"`
+	DockerImage string           `json:"docker_image"`
+}
+
+// RuntimeSnapshot 是运行参数模块的脱敏快照与运行状态。
+type RuntimeSnapshot struct {
+	Value             RuntimeValue
+	ConfiguredSecrets []string
+	ActiveRevision    uint64
+	RunningRevision   uint64
+	PendingRestart    bool
+	ChannelOptions    []string
+}
+
 // Client 使用派生认证密钥为每个管理 REST 请求生成 AES-GCM 认证信封。
 type Client struct {
 	base *url.URL
@@ -316,6 +506,61 @@ func (c *Client) LoadMCP(ctx context.Context) (MCPSnapshot, error) {
 	snap.ActiveRevision = module.ActiveRevision
 	snap.RunningRevision = module.RunningRevision
 	snap.PendingRestart = module.PendingRestart
+	return snap, nil
+}
+
+// LoadChannels 读取 Channel 模块和当前 Agent、Channel 选项。
+func (c *Client) LoadChannels(ctx context.Context) (ChannelsSnapshot, error) {
+	var snap ChannelsSnapshot
+	var module struct {
+		Value             ChannelsValue `json:"value"`
+		ConfiguredSecrets []string      `json:"configuredSecrets"`
+		ActiveRevision    uint64        `json:"activeRevision"`
+		RunningRevision   uint64        `json:"runningRevision"`
+		PendingRestart    bool          `json:"pendingRestart"`
+	}
+	if err := c.get(ctx, "/admin/v1/config/channels", nil, &module); err != nil {
+		return snap, err
+	}
+	snap.Value = module.Value
+	snap.ConfiguredSecrets = module.ConfiguredSecrets
+	snap.ActiveRevision = module.ActiveRevision
+	snap.RunningRevision = module.RunningRevision
+	snap.PendingRestart = module.PendingRestart
+
+	var cfg runtimeConfig
+	if err := c.get(ctx, "/admin/v1/config", nil, &cfg); err != nil {
+		return snap, fmt.Errorf("读取 Channel 选项: %w", err)
+	}
+	snap.AgentOptions = cfg.agentNames()
+	snap.ChannelOptions = cfg.channelOptions()
+	return snap, nil
+}
+
+// LoadRuntime 读取运行参数模块和可选渠道。
+func (c *Client) LoadRuntime(ctx context.Context) (RuntimeSnapshot, error) {
+	var snap RuntimeSnapshot
+	var module struct {
+		Value             RuntimeValue `json:"value"`
+		ConfiguredSecrets []string     `json:"configuredSecrets"`
+		ActiveRevision    uint64       `json:"activeRevision"`
+		RunningRevision   uint64       `json:"runningRevision"`
+		PendingRestart    bool         `json:"pendingRestart"`
+	}
+	if err := c.get(ctx, "/admin/v1/config/runtime", nil, &module); err != nil {
+		return snap, err
+	}
+	snap.Value = module.Value
+	snap.ConfiguredSecrets = module.ConfiguredSecrets
+	snap.ActiveRevision = module.ActiveRevision
+	snap.RunningRevision = module.RunningRevision
+	snap.PendingRestart = module.PendingRestart
+
+	var cfg runtimeConfig
+	if err := c.get(ctx, "/admin/v1/config", nil, &cfg); err != nil {
+		return snap, fmt.Errorf("读取运行参数渠道选项: %w", err)
+	}
+	snap.ChannelOptions = cfg.channelOptions()
 	return snap, nil
 }
 
@@ -491,25 +736,91 @@ type runtimeConfig struct {
 	Agents    []json.RawMessage          `json:"agents"`
 	Providers map[string]json.RawMessage `json:"providers"`
 	MCP       []json.RawMessage          `json:"mcp"`
-	Channels  channelsConfig             `json:"channels"`
+	Channels  Channels                   `json:"channels"`
+	WebSocket WebSocket                  `json:"websocket"`
 }
 
-type channelsConfig struct {
-	Telegram *enabledChannel `json:"telegram"`
-	WhatsApp *enabledChannel `json:"whatsapp"`
-	Feishu   *enabledChannel `json:"feishu"`
-	CLI      *enabledChannel `json:"cli"`
-	WxCom    *enabledChannel `json:"wxcom"`
+func (cfg runtimeConfig) agentNames() []string {
+	names := make([]string, 0, len(cfg.Agents))
+	for _, raw := range cfg.Agents {
+		var agent struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(raw, &agent); err == nil && agent.Name != "" {
+			names = append(names, agent.Name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
-type enabledChannel struct {
-	Enabled bool `json:"enabled"`
+func (cfg runtimeConfig) channelOptions() []string {
+	seen := make(map[string]struct{})
+	add := func(name string) {
+		if name != "" {
+			seen[name] = struct{}{}
+		}
+	}
+	if cfg.WebSocket.Enabled {
+		name := cfg.WebSocket.Channel
+		if name == "" {
+			name = "ws"
+		}
+		add(name)
+	}
+	if cfg.Channels.Telegram.Enabled {
+		add("telegram")
+		for id, account := range cfg.Channels.Telegram.Accounts {
+			if account.Enabled {
+				add("telegram:" + id)
+			}
+		}
+	}
+	if cfg.Channels.WhatsApp.Enabled {
+		add("whatsapp")
+		for id, account := range cfg.Channels.WhatsApp.Accounts {
+			if account.Enabled {
+				add("whatsapp:" + id)
+			}
+		}
+	}
+	if cfg.Channels.Feishu.Enabled {
+		add("feishu")
+		for id, account := range cfg.Channels.Feishu.Accounts {
+			if account.Enabled {
+				add("feishu:" + id)
+			}
+		}
+	}
+	if cfg.Channels.CLI.Enabled {
+		add("cli")
+	}
+	if cfg.Channels.WxCom.Enabled {
+		add("wxcom")
+		for id, account := range cfg.Channels.WxCom.Accounts {
+			if account.Enabled {
+				add("wxcom:" + id)
+			}
+		}
+	}
+	options := make([]string, 0, len(seen))
+	for name := range seen {
+		options = append(options, name)
+	}
+	sort.Strings(options)
+	return options
 }
 
-func (c channelsConfig) enabledCount() int {
+func (c Channels) enabledCount() int {
 	count := 0
-	for _, channel := range []*enabledChannel{c.Telegram, c.WhatsApp, c.Feishu, c.CLI, c.WxCom} {
-		if channel != nil && channel.Enabled {
+	for _, enabled := range []bool{
+		c.Telegram.Enabled,
+		c.WhatsApp.Enabled,
+		c.Feishu.Enabled,
+		c.CLI.Enabled,
+		c.WxCom.Enabled,
+	} {
+		if enabled {
 			count++
 		}
 	}
