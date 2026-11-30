@@ -29,6 +29,8 @@ type Snapshot struct {
 	Agents    AgentPage
 	Providers ProviderPage
 	MCP       MCPPage
+	Channels  ChannelPage
+	Runtime   RuntimePage
 	Loading   bool
 	Err       string
 }
@@ -78,6 +80,8 @@ type Store struct {
 	agents    AgentPage
 	providers ProviderPage
 	mcp       MCPPage
+	channels  ChannelPage
+	runtime   RuntimePage
 	loading   bool
 	err       string
 }
@@ -95,6 +99,8 @@ func (s *Store) Snapshot() Snapshot {
 		Agents:    cloneAgentPage(s.agents),
 		Providers: cloneProviderPage(s.providers),
 		MCP:       cloneMCPPage(s.mcp),
+		Channels:  cloneChannelPage(s.channels),
+		Runtime:   cloneRuntimePage(s.runtime),
 		Loading:   s.loading,
 		Err:       s.err,
 	}
@@ -327,6 +333,16 @@ func cloneAgentPage(page AgentPage) AgentPage {
 	page.ProviderOptions = append([]string(nil), page.ProviderOptions...)
 	page.MCPOptions = append([]string(nil), page.MCPOptions...)
 	page.Draft = cloneAgentDraft(page.Draft)
+	page.FieldErrors = append([]api.ErrorField(nil), page.FieldErrors...)
+	return page
+}
+
+func cloneChannelPage(page ChannelPage) ChannelPage {
+	page.Value = cloneChannelsValue(page.Value)
+	page.Draft = cloneChannelsDraft(page.Draft)
+	page.AgentOptions = append([]string(nil), page.AgentOptions...)
+	page.ChannelOptions = append([]string(nil), page.ChannelOptions...)
+	page.ConfiguredSecrets = cloneBoolMap(page.ConfiguredSecrets)
 	page.FieldErrors = append([]api.ErrorField(nil), page.FieldErrors...)
 	return page
 }

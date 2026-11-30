@@ -42,6 +42,26 @@ type Actions struct {
 	ActivateMCP         func()
 	MCPSplit            *float32
 	MCPList             *ui.ListState
+	ReloadChannels      func()
+	SetChannelTab       func(int)
+	SelectWxComAccount  func(string)
+	NewWxComAccount     func()
+	DeleteWxComAccount  func(string)
+	SelectBinding       func(int)
+	NewBinding          func()
+	DeleteBinding       func(int)
+	UpdateChannelsDraft func(state.ChannelsDraft)
+	DiscardChannels     func()
+	SaveChannels        func()
+	ActivateChannels    func()
+	ChannelSplit        *float32
+	WxComList           *ui.ListState
+	BindingList         *ui.ListState
+	ReloadRuntime       func()
+	UpdateRuntimeDraft  func(state.RuntimeDraft)
+	DiscardRuntime      func()
+	SaveRuntime         func()
+	ActivateRuntime     func()
 }
 
 // Shell 构建 Sidebar、Toolbar 和当前页面。
@@ -76,9 +96,9 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 					case state.PageMCP:
 						mcpPage(c, s.MCP, actions)
 					case state.PageChannels:
-						modulePlaceholder(c, "Channel", "Channel 配置模块")
+						channelsPage(c, s.Channels, actions)
 					case state.PageRuntime:
-						modulePlaceholder(c, "运行参数", "运行参数配置模块")
+						runtimePage(c, s.Runtime, actions)
 					case state.PageHistory:
 						modulePlaceholder(c, "发布历史", "发布历史模块")
 					default:
@@ -127,6 +147,10 @@ func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 		reload = actions.ReloadProviders
 	case state.PageMCP:
 		reload = actions.ReloadMCP
+	case state.PageChannels:
+		reload = actions.ReloadChannels
+	case state.PageRuntime:
+		reload = actions.ReloadRuntime
 	}
 	ui.Toolbar(c, func() {
 		ui.Text(c, "配置管理").Bold()
@@ -159,6 +183,10 @@ func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 			disabled = disabled || s.Providers.Loading || s.Providers.Busy || s.Providers.Dirty
 		case state.PageMCP:
 			disabled = disabled || s.MCP.Loading || s.MCP.Busy || s.MCP.Dirty
+		case state.PageChannels:
+			disabled = disabled || s.Channels.Loading || s.Channels.Busy || s.Channels.Dirty
+		case state.PageRuntime:
+			disabled = disabled || s.Runtime.Loading || s.Runtime.Busy || s.Runtime.Dirty
 		}
 		if ui.Button(c, "刷新").Disabled(disabled).Clicked() && reload != nil {
 			reload()
@@ -183,6 +211,16 @@ func revisionState(s state.Snapshot) (active, running uint64, loaded, pending bo
 			s.MCP.RunningRevision,
 			true,
 			s.MCP.PendingRestart || s.MCP.ActiveRevision != s.MCP.RunningRevision
+	case s.Page == state.PageChannels && s.Channels.Loaded:
+		return s.Channels.ActiveRevision,
+			s.Channels.RunningRevision,
+			true,
+			s.Channels.PendingRestart || s.Channels.ActiveRevision != s.Channels.RunningRevision
+	case s.Page == state.PageRuntime && s.Runtime.Loaded:
+		return s.Runtime.ActiveRevision,
+			s.Runtime.RunningRevision,
+			true,
+			s.Runtime.PendingRestart || s.Runtime.ActiveRevision != s.Runtime.RunningRevision
 	}
 	return s.Overview.ActiveRevision,
 		s.Overview.RunningRevision,
@@ -198,6 +236,10 @@ func modulePublishState(s state.Snapshot) (dirty bool, candidate uint64) {
 		return s.Providers.Dirty, s.Providers.CandidateRevision
 	case state.PageMCP:
 		return s.MCP.Dirty, s.MCP.CandidateRevision
+	case state.PageChannels:
+		return s.Channels.Dirty, s.Channels.CandidateRevision
+	case state.PageRuntime:
+		return s.Runtime.Dirty, s.Runtime.CandidateRevision
 	default:
 		return false, 0
 	}
@@ -505,7 +547,7 @@ func agentInspector(c *ui.Context, page state.AgentPage, actions Actions) {
 						selected := slices.Contains(draft.MCP, name)
 						option := name
 						ui.Checkbox(c, &selected, option).OnChange(func() {
-							draft.MCP = toggleMCP(draft.MCP, option, selected)
+							draft.MCP = toggleStrings(draft.MCP, option, selected)
 							if len(draft.MCP) == 0 {
 								draft.UseAllMCP = true
 							}
@@ -547,7 +589,7 @@ func agentInspector(c *ui.Context, page state.AgentPage, actions Actions) {
 	})
 }
 
-func toggleMCP(values []string, name string, selected bool) []string {
+func toggleStrings(values []string, name string, selected bool) []string {
 	result := append([]string(nil), values...)
 	index := slices.Index(result, name)
 	if selected && index < 0 {

@@ -36,6 +36,9 @@ type app struct {
 	providerList  ui.ListState
 	mcpSplit      float32
 	mcpList       ui.ListState
+	channelSplit  float32
+	wxComList     ui.ListState
+	bindingList   ui.ListState
 	win           *mygo.Window
 }
 
@@ -45,6 +48,7 @@ func newApp() *app {
 		agentSplit:    520,
 		providerSplit: 520,
 		mcpSplit:      520,
+		channelSplit:  470,
 	}
 	a.load = a.loadFromUserData
 	a.newClient = a.clientFromUserData
@@ -83,6 +87,26 @@ func (a *app) view(c *ui.Context) {
 		ActivateMCP:         a.activateMCP,
 		MCPSplit:            &a.mcpSplit,
 		MCPList:             &a.mcpList,
+		ReloadChannels:      a.reloadChannels,
+		SetChannelTab:       a.store.SetChannelTab,
+		SelectWxComAccount:  a.store.SelectWxComAccount,
+		NewWxComAccount:     a.store.NewWxComAccount,
+		DeleteWxComAccount:  a.store.DeleteWxComAccount,
+		SelectBinding:       a.store.SelectBinding,
+		NewBinding:          a.store.NewBinding,
+		DeleteBinding:       a.store.DeleteBinding,
+		UpdateChannelsDraft: a.store.UpdateChannelsDraft,
+		DiscardChannels:     a.store.DiscardChannelsDraft,
+		SaveChannels:        a.saveChannels,
+		ActivateChannels:    a.activateChannels,
+		ChannelSplit:        &a.channelSplit,
+		WxComList:           &a.wxComList,
+		BindingList:         &a.bindingList,
+		ReloadRuntime:       a.reloadRuntime,
+		UpdateRuntimeDraft:  a.store.UpdateRuntimeDraft,
+		DiscardRuntime:      a.store.DiscardRuntimeDraft,
+		SaveRuntime:         a.saveRuntime,
+		ActivateRuntime:     a.activateRuntime,
 	})
 }
 
@@ -110,6 +134,10 @@ func (a *app) setPage(page state.Page) {
 		a.reloadProviders()
 	case page == state.PageMCP && !a.store.MCPLoaded():
 		a.reloadMCP()
+	case page == state.PageChannels && !a.store.ChannelsLoaded():
+		a.reloadChannels()
+	case page == state.PageRuntime && !a.store.RuntimeLoaded():
+		a.reloadRuntime()
 	}
 }
 
@@ -391,6 +419,192 @@ func (a *app) activateMCP() {
 	}()
 }
 
+func (a *app) reloadChannels() {
+	if !a.store.BeginChannelsLoad() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err != nil {
+			a.store.FinishChannels(api.ChannelsSnapshot{}, err)
+		} else {
+			snapshot, loadErr := client.LoadChannels(ctx)
+			a.store.FinishChannels(snapshot, loadErr)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) saveChannels() {
+	page := a.store.Snapshot().Channels
+	if !page.Loaded || !a.store.BeginChannelAction() {
+		return
+	}
+	draft := page.Draft
+	if draft.Account.New {
+		draft.Account.ID = strings.TrimSpace(draft.Account.ID)
+		page.Draft.Account.ID = draft.Account.ID
+	}
+	if err := validateWxComDraft(page, draft.Account); err != nil {
+		a.store.FailChannelAction(err)
+		return
+	}
+	value, secrets, clearSecrets := channelsValue(page)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ModuleSaveResult
+			result, err = client.SaveModule(
+				ctx,
+				"channels",
+				value,
+				secrets,
+				clearSecrets,
+				page.ActiveRevision,
+				draft.Note,
+			)
+			if err == nil {
+				a.store.FinishChannelsSave(
+					result,
+					value,
+					secrets,
+					clearSecrets,
+					draft.Account.ID,
+				)
+			}
+		}
+		if err != nil {
+			a.store.FailChannelAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) activateChannels() {
+	page := a.store.Snapshot().Channels
+	if !page.Loaded || page.CandidateRevision == 0 || page.ActiveRevision == 0 ||
+		!a.store.BeginChannelAction() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ActivationResult
+			result, err = client.ActivateRevision(
+				ctx,
+				page.CandidateRevision,
+				page.ActiveRevision,
+				"从 MyGo Channel 页面激活",
+			)
+			if err == nil {
+				a.store.FinishChannelsActivate(result)
+			}
+		}
+		if err != nil {
+			a.store.FailChannelAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) reloadRuntime() {
+	if !a.store.BeginRuntimeLoad() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err != nil {
+			a.store.FinishRuntime(api.RuntimeSnapshot{}, err)
+		} else {
+			snapshot, loadErr := client.LoadRuntime(ctx)
+			a.store.FinishRuntime(snapshot, loadErr)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) saveRuntime() {
+	page := a.store.Snapshot().Runtime
+	if !page.Loaded || !a.store.BeginRuntimeAction() {
+		return
+	}
+	draft := page.Draft
+	value, secrets, clearSecrets := runtimeValue(page)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ModuleSaveResult
+			result, err = client.SaveModule(
+				ctx,
+				"runtime",
+				value,
+				secrets,
+				clearSecrets,
+				page.ActiveRevision,
+				draft.Note,
+			)
+			if err == nil {
+				a.store.FinishRuntimeSave(result, value, secrets, clearSecrets)
+			}
+		}
+		if err != nil {
+			a.store.FailRuntimeAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) activateRuntime() {
+	page := a.store.Snapshot().Runtime
+	if !page.Loaded || page.CandidateRevision == 0 || page.ActiveRevision == 0 ||
+		!a.store.BeginRuntimeAction() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ActivationResult
+			result, err = client.ActivateRevision(
+				ctx,
+				page.CandidateRevision,
+				page.ActiveRevision,
+				"从 MyGo 运行参数页面激活",
+			)
+			if err == nil {
+				a.store.FinishRuntimeActivate(result)
+			}
+		}
+		if err != nil {
+			a.store.FailRuntimeAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
 func agentsValue(page state.AgentPage, draft state.AgentDraft) api.AgentsValue {
 	value := api.AgentsValue{
 		Agent:  page.DefaultAgent,
@@ -529,6 +743,155 @@ func mcpValue(page state.MCPPage, draft state.MCPDraft) (api.MCPValue, map[strin
 		}
 	}
 	sort.Strings(clearSecrets)
+	return value, secrets, clearSecrets
+}
+
+func validateWxComDraft(page state.ChannelPage, draft state.WxComAccountDraft) error {
+	if !draft.New {
+		return nil
+	}
+	id := strings.TrimSpace(draft.ID)
+	if id == "" {
+		return channelValidationError("channels.wxcom.accounts", "账号 ID 不能为空")
+	}
+	if _, exists := page.Draft.Value.Channels.WxCom.Accounts[id]; exists {
+		return channelValidationError("channels.wxcom.accounts."+id, "账号 ID 已存在")
+	}
+	return nil
+}
+
+func channelValidationError(path, message string) error {
+	return &api.APIError{
+		Status:  422,
+		Code:    "config_invalid",
+		Message: "配置校验失败",
+		Fields:  []api.ErrorField{{Path: path, Message: message}},
+	}
+}
+
+func channelsValue(page state.ChannelPage) (api.ChannelsValue, map[string]string, []string) {
+	value := page.Draft.Value
+	if value.Channels.WxCom.Accounts == nil {
+		value.Channels.WxCom.Accounts = make(map[string]api.WxComAccount)
+	}
+	accounts := value.Channels.WxCom.Accounts
+	accountDraft := page.Draft.Account
+	if accountDraft.New || accountDraft.OriginalID != "" {
+		original := accounts[accountDraft.OriginalID]
+		account := api.WxComAccount{
+			Enabled:           accountDraft.Enabled,
+			BotID:             accountDraft.BotID,
+			WSURL:             original.WSURL,
+			HeartbeatInterval: original.HeartbeatInterval,
+			ReconnectInterval: original.ReconnectInterval,
+			MaxReconnect:      original.MaxReconnect,
+			RequestTimeout:    original.RequestTimeout,
+			AllowedIDs:        splitArgs(accountDraft.AllowedIDs),
+			DefaultAgent:      accountDraft.DefaultAgent,
+		}
+		if accountDraft.DigitalTwin || len(accountDraft.AllowedSenders) > 0 ||
+			len(accountDraft.UserMap) > 0 || original.DigitalTwin != nil {
+			privateOnly := accountDraft.PrivateChatOnly
+			account.DigitalTwin = &api.DigitalTwin{
+				Enabled:         accountDraft.DigitalTwin,
+				PrivateChatOnly: &privateOnly,
+				AllowedSenders:  splitArgs(accountDraft.AllowedSenders),
+				UserMap:         accountDraft.UserMap,
+			}
+		}
+		delete(accounts, accountDraft.OriginalID)
+		accounts[accountDraft.ID] = account
+	}
+
+	secrets := make(map[string]string)
+	addSecret := func(path, value string) {
+		if value != "" {
+			secrets[path] = value
+		}
+	}
+	addSecret("channels.telegram.token", value.Channels.Telegram.Token)
+	addSecret("channels.whatsapp.bridge_url", value.Channels.WhatsApp.BridgeURL)
+	addSecret("channels.feishu.app_secret", value.Channels.Feishu.AppSecret)
+	addSecret("channels.feishu.encrypt_key", value.Channels.Feishu.EncryptKey)
+	addSecret("channels.feishu.verification_token", value.Channels.Feishu.VerificationToken)
+	if accountDraft.Secret != "" {
+		addSecret(state.SecretPath("channels", "wxcom", "accounts", accountDraft.ID, "secret"),
+			accountDraft.Secret)
+	}
+
+	clearSecrets := make([]string, 0)
+	for path, clear := range page.Draft.ClearSecrets {
+		if clear {
+			clearSecrets = append(clearSecrets, path)
+		}
+	}
+	if accountDraft.ClearSecret && accountDraft.Secret == "" && !accountDraft.New {
+		clearSecrets = append(clearSecrets,
+			state.SecretPath("channels", "wxcom", "accounts", accountDraft.ID, "secret"))
+	}
+	sort.Strings(clearSecrets)
+
+	blankChannelSecrets(&value)
+	if len(secrets) == 0 {
+		secrets = nil
+	}
+	return value, secrets, clearSecrets
+}
+
+func blankChannelSecrets(value *api.ChannelsValue) {
+	value.Channels.Telegram.Token = ""
+	value.Channels.WhatsApp.BridgeURL = ""
+	value.Channels.Feishu.AppSecret = ""
+	value.Channels.Feishu.EncryptKey = ""
+	value.Channels.Feishu.VerificationToken = ""
+	for name, account := range value.Channels.Telegram.Accounts {
+		account.Token = ""
+		value.Channels.Telegram.Accounts[name] = account
+	}
+	for name, account := range value.Channels.WhatsApp.Accounts {
+		account.Token = ""
+		account.BridgeURL = ""
+		value.Channels.WhatsApp.Accounts[name] = account
+	}
+	for name, account := range value.Channels.Feishu.Accounts {
+		account.Token = ""
+		account.AppSecret = ""
+		account.EncryptKey = ""
+		account.VerificationToken = ""
+		value.Channels.Feishu.Accounts[name] = account
+	}
+	for name, account := range value.Channels.WxCom.Accounts {
+		account.Secret = ""
+		value.Channels.WxCom.Accounts[name] = account
+	}
+}
+
+func runtimeValue(page state.RuntimePage) (api.RuntimeValue, map[string]string, []string) {
+	value := page.Draft.Value
+	secrets := make(map[string]string)
+	if value.WebSocket != nil && value.WebSocket.PageRouter != nil &&
+		value.WebSocket.PageRouter.APIKey != "" {
+		secrets["websocket.page_router.api_key"] = value.WebSocket.PageRouter.APIKey
+	}
+	if value.MCPServer != nil && value.MCPServer.ClientSecret != "" {
+		secrets["mcp_server.clientSecret"] = value.MCPServer.ClientSecret
+	}
+	clearSecrets := make([]string, 0)
+	for path, clear := range page.Draft.ClearSecrets {
+		if clear {
+			clearSecrets = append(clearSecrets, path)
+		}
+	}
+	sort.Strings(clearSecrets)
+	if value.WebSocket != nil && value.WebSocket.PageRouter != nil {
+		value.WebSocket.PageRouter.APIKey = ""
+	}
+	if value.MCPServer != nil {
+		value.MCPServer.ClientSecret = ""
+	}
+	if len(secrets) == 0 {
+		secrets = nil
+	}
 	return value, secrets, clearSecrets
 }
 

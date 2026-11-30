@@ -358,6 +358,96 @@ func TestClientLoadsProviderAndMCPModules(t *testing.T) {
 	}
 }
 
+func TestClientLoadsChannelsAndRuntimeModules(t *testing.T) {
+	key := bytes.Repeat([]byte{0x57}, 32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := verifySignedRequest(r, key); err != nil {
+			t.Errorf("request %s: %v", r.URL.Path, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/admin/v1/config/channels":
+			io.WriteString(w, `{"data":{
+				"value":{"channels":{
+					"wxcom":{"enabled":true,"accounts":{"main":{"enabled":true,"bot_id":"bot-1","secret":"[REDACTED]","default_agent":"main"}}},
+					"telegram":{"enabled":true,"token":"[REDACTED]"},
+					"thread_bindings":[{"session_key":"telegram:chat-1","target_channel":"telegram","target_agent":"main","priority":3}]
+				}},
+				"configuredSecrets":["channels.wxcom.accounts.main.secret","channels.telegram.token"],
+				"activeRevision":21,
+				"runningRevision":20,
+				"pendingRestart":true
+			}}`)
+		case "/admin/v1/config/runtime":
+			io.WriteString(w, `{"data":{
+				"value":{
+					"websocket":{"enabled":true,"host":"127.0.0.1","port":8765,"page_router":{"enabled":true,"api_key":"[REDACTED]","model":"decision-model-preview","timeout":8,"max_actions":40}},
+					"delegation":{"enabled":true,"allowed_channels":["wxcom"]},
+					"mcp_server":{"name":"buibui","port":9090,"baseURL":"http://localhost","clientSecret":"[REDACTED]"},
+					"docker_image":"codex:latest"
+				},
+				"configuredSecrets":["websocket.page_router.api_key","mcp_server.clientSecret"],
+				"activeRevision":23,
+				"runningRevision":22,
+				"pendingRestart":true
+			}}`)
+		case "/admin/v1/config":
+			io.WriteString(w, `{"data":{
+				"agents":[{"name":"main"},{"name":"review"}],
+				"websocket":{"enabled":true,"channel":"ws"},
+				"channels":{
+					"wxcom":{"enabled":true,"accounts":{"main":{"enabled":true}}},
+					"telegram":{"enabled":true}
+				}
+			}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	channels, err := client.LoadChannels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !channels.Value.Channels.WxCom.Enabled ||
+		channels.Value.Channels.WxCom.Accounts["main"].DefaultAgent != "main" ||
+		len(channels.Value.Channels.ThreadBindings) != 1 ||
+		len(channels.ConfiguredSecrets) != 2 ||
+		channels.ActiveRevision != 21 || channels.RunningRevision != 20 ||
+		!channels.PendingRestart {
+		t.Fatalf("channels = %+v", channels)
+	}
+	if len(channels.AgentOptions) != 2 ||
+		channels.AgentOptions[0] != "main" ||
+		channels.AgentOptions[1] != "review" ||
+		len(channels.ChannelOptions) != 4 {
+		t.Fatalf("channel options = agents %q channels %q",
+			channels.AgentOptions, channels.ChannelOptions)
+	}
+
+	runtime, err := client.LoadRuntime(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.Value.WebSocket == nil ||
+		runtime.Value.WebSocket.Port != 8765 ||
+		runtime.Value.WebSocket.PageRouter == nil ||
+		runtime.Value.WebSocket.PageRouter.APIKey != "[REDACTED]" ||
+		runtime.Value.Delegation == nil ||
+		!runtime.Value.Delegation.Enabled ||
+		runtime.Value.MCPServer == nil ||
+		runtime.Value.MCPServer.Port != 9090 ||
+		runtime.Value.DockerImage != "codex:latest" ||
+		len(runtime.ConfiguredSecrets) != 2 {
+		t.Fatalf("runtime = %+v", runtime)
+	}
+}
+
 func TestNewValidatesClientConfig(t *testing.T) {
 	key := bytes.Repeat([]byte{0x44}, 32)
 	for _, tt := range []struct {
