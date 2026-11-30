@@ -18,8 +18,9 @@ const (
 )
 
 var (
-	ErrConfigSchemaVersion = errors.New("unsupported config schema version")
-	ErrConfigChecksum      = errors.New("config payload checksum mismatch")
+	ErrConfigSchemaVersion   = errors.New("unsupported config schema version")
+	ErrConfigChecksum        = errors.New("config payload checksum mismatch")
+	ErrConfigVersionConflict = db.ErrConfigVersionConflict
 )
 
 type Service struct {

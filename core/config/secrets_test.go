@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -120,5 +121,78 @@ func TestRedactRuntimeRemovesAllConfiguredSecrets(t *testing.T) {
 	}
 	if cfg.Providers["openai"].DefaultModel != "gpt-5" {
 		t.Fatal("redaction removed non-secret provider fields")
+	}
+}
+
+func TestSecretPathsSetInheritAndClearExplicitFields(t *testing.T) {
+	cfg := validRuntimeConfig(t.TempDir())
+	cfg.MCP[0].Auth = "mcp-old-auth"
+	cfg.MCP[0].Env = map[string]string{"TOKEN": "mcp-old-token"}
+	cfg.MCP[0].Headers = map[string]string{"Authorization": "Bearer old"}
+	cfg.Agents[0].MCPProvider = map[string]*MCPConfig{
+		"tools": {
+			Name: "tools",
+			Auth: "agent-mcp-old-auth",
+		},
+	}
+	account := cfg.Channels.WxCom.Accounts["work"]
+	account.Secret = "wxcom-old-secret"
+	cfg.Channels.WxCom.Accounts["work"] = account
+	cfg.WebSocket.PageRouter = &PageRouterConfig{APIKey: "page-router-old-key"}
+	cfg.McpServer = &MCPServerConfig{ClientSecret: "mcp-server-old-secret"}
+
+	paths := ConfiguredSecretPaths(cfg)
+	for _, expected := range []string{
+		"mcp.tools.auth",
+		"mcp.tools.env.TOKEN",
+		"mcp.tools.http_headers.Authorization",
+		"agents.main.mcp_provider.tools.auth",
+		"channels.wxcom.accounts.work.secret",
+		"websocket.page_router.api_key",
+		"mcp_server.clientSecret",
+	} {
+		if !slices.Contains(paths, expected) {
+			t.Fatalf("secret path %q missing from %#v", expected, paths)
+		}
+	}
+
+	if err := ApplySecretPath(cfg, "providers.openai.api_key", "provider-new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplySecretPath(cfg, "mcp.tools.env.TOKEN", "mcp-new-token"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplySecretPath(cfg, "agents.main.mcp_provider.tools.auth", "agent-new-auth"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Providers["openai"].APIKey != "provider-new" ||
+		cfg.MCP[0].Env["TOKEN"] != "mcp-new-token" ||
+		cfg.Agents[0].MCPProvider["tools"].Auth != "agent-new-auth" {
+		t.Fatalf("secret values were not applied: %#v", cfg)
+	}
+	if err := ClearSecretPath(cfg, "mcp.tools.env.TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.MCP[0].Env["TOKEN"]; ok {
+		t.Fatal("cleared MCP env secret is still present")
+	}
+	if err := ApplySecretPath(cfg, "providers.openai.default_model", "not-secret"); err == nil {
+		t.Fatal("non-sensitive path was accepted")
+	}
+}
+
+func TestSecretPathsEscapeDotsInMapKeys(t *testing.T) {
+	cfg := validRuntimeConfig(t.TempDir())
+	cfg.MCP[0].Env = map[string]string{"A.B": "secret"}
+
+	paths := ConfiguredSecretPaths(cfg)
+	if !slices.Contains(paths, `mcp.tools.env.A\.B`) {
+		t.Fatalf("escaped secret path missing from %#v", paths)
+	}
+	if err := ClearSecretPath(cfg, `mcp.tools.env.A\.B`); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.MCP[0].Env["A.B"]; ok {
+		t.Fatal("escaped MCP env key was not cleared")
 	}
 }

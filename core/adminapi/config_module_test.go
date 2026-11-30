@@ -1,0 +1,607 @@
+package adminapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/core/db"
+)
+
+type moduleAdminFixture struct {
+	handler        http.Handler
+	service        *config.Service
+	store          db.IConfig
+	authKey        []byte
+	activeRevision uint64
+}
+
+func TestAdminAPIConfigModuleReplacesCandidateAndActivates(t *testing.T) {
+	fixture := newModuleAdminFixture(t, 1)
+
+	getResp := doSignedHandlerRequest(
+		t,
+		fixture.handler,
+		http.MethodGet,
+		"/admin/v1/config/agents",
+		nil,
+		fixture.authKey,
+		"",
+	)
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET agents status = %d", getResp.StatusCode)
+	}
+	if got := getResp.Header.Get("ETag"); got != fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision)) {
+		t.Fatalf("GET agents ETag = %q", got)
+	}
+	if got := getResp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("GET agents Cache-Control = %q", got)
+	}
+	var getBody struct {
+		Data struct {
+			Module            string          `json:"module"`
+			Value             json.RawMessage `json:"value"`
+			ConfiguredSecrets []string        `json:"configuredSecrets"`
+			ActiveRevision    uint64          `json:"activeRevision"`
+			RunningRevision   uint64          `json:"runningRevision"`
+			PendingRestart    bool            `json:"pendingRestart"`
+			ETag              string          `json:"etag"`
+		} `json:"data"`
+	}
+	decodeResponse(t, getResp, &getBody)
+	if getBody.Data.Module != config.ModuleAgents ||
+		getBody.Data.ActiveRevision != fixture.activeRevision ||
+		getBody.Data.RunningRevision != 1 ||
+		getBody.Data.PendingRestart ||
+		getBody.Data.ETag != fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision)) {
+		t.Fatalf("GET agents data = %#v", getBody.Data)
+	}
+	if !containsString(getBody.Data.ConfiguredSecrets, "providers.openai.api_key") {
+		t.Fatalf("configuredSecrets = %#v", getBody.Data.ConfiguredSecrets)
+	}
+	var agents config.AgentsModule
+	if err := json.Unmarshal(getBody.Data.Value, &agents); err != nil {
+		t.Fatal(err)
+	}
+	if len(agents.Agents) != 1 || agents.Agents[0].Name != "main" {
+		t.Fatalf("agents module = %#v", agents)
+	}
+
+	putBody := map[string]any{
+		"value": map[string]any{
+			"agent": "main",
+			"agents": []any{map[string]any{
+				"name":     "main",
+				"provider": "openai",
+				"model":    "gpt-5-mini",
+				"mcp":      []string{"tools"},
+			}},
+		},
+		"note": "change agent model",
+	}
+	putResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/agents",
+		putBody,
+		fixture.authKey,
+		fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision)),
+	)
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT agents status = %d", putResp.StatusCode)
+	}
+	var putResult struct {
+		Data struct {
+			Revision       uint64 `json:"revision"`
+			ActiveRevision uint64 `json:"activeRevision"`
+			PendingRestart bool   `json:"pendingRestart"`
+		} `json:"data"`
+	}
+	decodeResponse(t, putResp, &putResult)
+	if putResult.Data.Revision <= fixture.activeRevision {
+		t.Fatalf("candidate revision = %d", putResult.Data.Revision)
+	}
+	if putResult.Data.ActiveRevision != fixture.activeRevision {
+		t.Fatalf("active revision changed before activation: %#v", putResult.Data)
+	}
+	activeBeforeActivation, err := fixture.service.ActiveRevision(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activeBeforeActivation != fixture.activeRevision {
+		t.Fatalf("active before activation = %d, want %d", activeBeforeActivation, fixture.activeRevision)
+	}
+
+	candidate, err := fixture.service.Load(t.Context(), putResult.Data.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidate.Agents[0].Model != "gpt-5-mini" {
+		t.Fatalf("candidate agent model = %q", candidate.Agents[0].Model)
+	}
+	if candidate.Providers["openai"].APIKey != testProviderSecret {
+		t.Fatal("candidate did not inherit provider secret")
+	}
+	if len(candidate.MCP) != 1 || candidate.MCP[0].Name != "tools" ||
+		candidate.WebSocket == nil || !candidate.WebSocket.Enabled {
+		t.Fatalf("candidate replaced non-target modules: %#v", candidate)
+	}
+
+	missingIfMatch := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/agents",
+		putBody,
+		fixture.authKey,
+		"",
+	)
+	assertAdminError(t, missingIfMatch, http.StatusConflict, "config_version_conflict")
+	staleResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/agents",
+		putBody,
+		fixture.authKey,
+		fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision-1)),
+	)
+	assertAdminError(t, staleResp, http.StatusConflict, "config_version_conflict")
+
+	activateResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPost,
+		fmt.Sprintf("/admin/v1/config/revisions/%d/activate", putResult.Data.Revision),
+		map[string]any{"note": "activate candidate"},
+		fixture.authKey,
+		fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision)),
+	)
+	if activateResp.StatusCode != http.StatusOK {
+		t.Fatalf("activate status = %d", activateResp.StatusCode)
+	}
+	var activateResult struct {
+		Data struct {
+			ActiveRevision  uint64 `json:"activeRevision"`
+			RunningRevision uint64 `json:"runningRevision"`
+			PendingRestart  bool   `json:"pendingRestart"`
+			ApplyMode       string `json:"applyMode"`
+		} `json:"data"`
+	}
+	decodeResponse(t, activateResp, &activateResult)
+	if activateResult.Data.ActiveRevision != putResult.Data.Revision ||
+		activateResult.Data.RunningRevision != 1 ||
+		!activateResult.Data.PendingRestart ||
+		activateResult.Data.ApplyMode != "restart" {
+		t.Fatalf("activate data = %#v", activateResult.Data)
+	}
+	activeAfter, err := fixture.service.ActiveRevision(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activeAfter != putResult.Data.Revision {
+		t.Fatalf("active after activation = %d, want %d", activeAfter, putResult.Data.Revision)
+	}
+	staleActivate := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPost,
+		fmt.Sprintf("/admin/v1/config/revisions/%d/activate", putResult.Data.Revision),
+		nil,
+		fixture.authKey,
+		fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision)),
+	)
+	assertAdminError(t, staleActivate, http.StatusConflict, "config_version_conflict")
+}
+
+func TestAdminAPIConfigModuleSecretsInheritOverrideClear(t *testing.T) {
+	fixture := newModuleAdminFixture(t, 1)
+	const updatedSecret = "sk-admin-api-updated"
+	ifMatch := fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision))
+	providerValue := map[string]any{
+		"provider": "openai",
+		"providers": map[string]any{
+			"openai": map[string]any{
+				"provider":      "openai",
+				"api_base_url":  "https://example.test/v1",
+				"default_model": "gpt-5",
+			},
+		},
+	}
+
+	inheritedResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/providers",
+		map[string]any{"value": providerValue, "note": "inherit secret"},
+		fixture.authKey,
+		ifMatch,
+	)
+	inheritedRevision := revisionFromPut(t, inheritedResp)
+	inherited, err := fixture.service.Load(t.Context(), inheritedRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inherited.Providers["openai"].APIKey != testProviderSecret {
+		t.Fatalf("inherited API key = %q", inherited.Providers["openai"].APIKey)
+	}
+
+	overrideResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/providers",
+		map[string]any{
+			"value": providerValue,
+			"secrets": map[string]string{
+				"providers.openai.api_key": updatedSecret,
+			},
+			"note": "override secret",
+		},
+		fixture.authKey,
+		ifMatch,
+	)
+	overrideRevision := revisionFromPut(t, overrideResp)
+	overridden, err := fixture.service.Load(t.Context(), overrideRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overridden.Providers["openai"].APIKey != updatedSecret {
+		t.Fatalf("overridden API key = %q", overridden.Providers["openai"].APIKey)
+	}
+
+	clearResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/providers",
+		map[string]any{
+			"value":         providerValue,
+			"clear_secrets": []string{"providers.openai.api_key"},
+			"note":          "clear secret",
+		},
+		fixture.authKey,
+		ifMatch,
+	)
+	clearRevision := revisionFromPut(t, clearResp)
+	cleared, err := fixture.service.Load(t.Context(), clearRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.Providers["openai"].APIKey != "" {
+		t.Fatalf("cleared API key = %q", cleared.Providers["openai"].APIKey)
+	}
+
+	activeRevision, err := fixture.service.ActiveRevision(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activeRevision != fixture.activeRevision {
+		t.Fatalf("secret updates auto-activated revision %d", activeRevision)
+	}
+	for _, revisionID := range []uint64{inheritedRevision, overrideRevision, clearRevision} {
+		revision, err := fixture.store.GetRevision(t.Context(), revisionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(revision.Payload, testProviderSecret) ||
+			strings.Contains(revision.Payload, updatedSecret) {
+			t.Fatalf("revision %d payload contains plaintext secret", revisionID)
+		}
+	}
+
+	getResp := doSignedHandlerRequest(
+		t,
+		fixture.handler,
+		http.MethodGet,
+		"/admin/v1/config/providers",
+		nil,
+		fixture.authKey,
+		"",
+	)
+	raw := readResponseBody(t, getResp)
+	if strings.Contains(raw, testProviderSecret) || strings.Contains(raw, updatedSecret) {
+		t.Fatalf("GET providers leaked plaintext secret: %s", raw)
+	}
+	if !strings.Contains(raw, config.RedactedSecret) {
+		t.Fatalf("GET providers did not redact API key: %s", raw)
+	}
+
+	badSecretResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/providers",
+		map[string]any{
+			"value":   providerValue,
+			"secrets": map[string]string{"providers.openai.default_model": "not-a-secret"},
+		},
+		fixture.authKey,
+		ifMatch,
+	)
+	assertAdminError(t, badSecretResp, http.StatusUnprocessableEntity, "config_invalid")
+}
+
+func TestAdminAPIConfigModuleEndpointsRequireAuth(t *testing.T) {
+	fixture := newModuleAdminFixture(t, 1)
+	requests := []struct {
+		method string
+		path   string
+		body   []byte
+	}{
+		{method: http.MethodGet, path: "/admin/v1/config/agents"},
+		{method: http.MethodPut, path: "/admin/v1/config/agents", body: []byte(`{"value":{"agent":"main","agents":[]}}`)},
+		{
+			method: http.MethodPost,
+			path:   fmt.Sprintf("/admin/v1/config/revisions/%d/activate", fixture.activeRevision),
+		},
+	}
+	for _, tt := range requests {
+		req := httptest.NewRequest(tt.method, tt.path, bytes.NewReader(tt.body))
+		req.Header.Set("If-Match", fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision)))
+		recorder := httptest.NewRecorder()
+		fixture.handler.ServeHTTP(recorder, req)
+		assertAdminError(t, recorder.Result(), http.StatusUnauthorized, "admin_auth_failed")
+	}
+}
+
+func TestAdminAPIConfigModuleRejectsInvalidFullRuntime(t *testing.T) {
+	fixture := newModuleAdminFixture(t, 1)
+	revisions, err := fixture.service.ListRevisions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/agents",
+		map[string]any{
+			"value": map[string]any{
+				"agent": "main",
+				"agents": []any{map[string]any{
+					"name":     "main",
+					"provider": "missing",
+				}},
+			},
+		},
+		fixture.authKey,
+		fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision)),
+	)
+	assertAdminError(t, resp, http.StatusUnprocessableEntity, "config_invalid")
+	revisionsAfter, err := fixture.service.ListRevisions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revisionsAfter) != len(revisions) {
+		t.Fatalf("invalid module update created a revision: before=%d after=%d", len(revisions), len(revisionsAfter))
+	}
+}
+
+func TestAdminAPIConfigModulesRoundTripAllModules(t *testing.T) {
+	fixture := newModuleAdminFixture(t, 1)
+	ifMatch := fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision))
+	for _, moduleName := range []string{
+		config.ModuleAgents,
+		config.ModuleProviders,
+		config.ModuleMCP,
+		config.ModuleChannels,
+		config.ModuleRuntime,
+	} {
+		t.Run(moduleName, func(t *testing.T) {
+			getResp := doSignedHandlerRequest(
+				t,
+				fixture.handler,
+				http.MethodGet,
+				"/admin/v1/config/"+moduleName,
+				nil,
+				fixture.authKey,
+				"",
+			)
+			if getResp.StatusCode != http.StatusOK {
+				body := readResponseBody(t, getResp)
+				t.Fatalf("GET status = %d, body = %s", getResp.StatusCode, body)
+			}
+			var getBody struct {
+				Data struct {
+					Value json.RawMessage `json:"value"`
+				} `json:"data"`
+			}
+			decodeResponse(t, getResp, &getBody)
+			putResp := doSignedJSONRequest(
+				t,
+				fixture.handler,
+				http.MethodPut,
+				"/admin/v1/config/"+moduleName,
+				map[string]any{"value": json.RawMessage(getBody.Data.Value)},
+				fixture.authKey,
+				ifMatch,
+			)
+			candidateID := revisionFromPut(t, putResp)
+			candidate, err := fixture.service.Load(t.Context(), candidateID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if candidate.Providers["openai"].APIKey != testProviderSecret {
+				t.Fatalf("module %s did not inherit provider secret", moduleName)
+			}
+		})
+	}
+}
+
+func newModuleAdminFixture(t *testing.T, runningRevision uint64) moduleAdminFixture {
+	t.Helper()
+	workspace := t.TempDir()
+	rootKey := bytes.Repeat([]byte{0x35}, 32)
+	authKey, err := config.DeriveAdminAuthKey(rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage, err := db.NewSQLiteStorage(filepath.Join(workspace, "admin.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := db.NewData(storage)
+	t.Cleanup(data.Close)
+	service, err := config.NewService(data.Config(), rootKey, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisionID, err := service.Import(t.Context(), moduleAdminRuntime(workspace), "module API test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Activate(t.Context(), revisionID, "module API test"); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := New(Options{
+		AuthKey:         authKey,
+		Config:          service,
+		RunningRevision: runningRevision,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return moduleAdminFixture{
+		handler:        admin.Handler(),
+		service:        service,
+		store:          data.Config(),
+		authKey:        authKey,
+		activeRevision: revisionID,
+	}
+}
+
+func moduleAdminRuntime(workspace string) *config.RuntimeConfig {
+	return &config.RuntimeConfig{
+		ManagerConfig: config.ManagerConfig{
+			Workspace: workspace,
+			Provider:  "openai",
+			Providers: map[string]*config.ProviderConfig{
+				"openai": {
+					Provider:     "openai",
+					APIKey:       testProviderSecret,
+					DefaultModel: "gpt-5",
+				},
+			},
+			Agents: []*config.AgentConfig{{
+				Name:         "main",
+				ProviderName: "openai",
+				Mcp:          []string{"tools"},
+			}},
+			MCP: []*config.MCPConfig{{
+				Name:    "tools",
+				Enabled: true,
+				Command: "tools-server",
+			}},
+		},
+		WebSocket: &config.WebSocketConfig{
+			Enabled:      true,
+			DefaultAgent: "main",
+		},
+	}
+}
+
+func doSignedJSONRequest(
+	t *testing.T,
+	handler http.Handler,
+	method string,
+	path string,
+	body any,
+	key []byte,
+	ifMatch string,
+) *http.Response {
+	t.Helper()
+	var payload []byte
+	var err error
+	if body != nil {
+		payload, err = json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(method, path, bytes.NewReader(payload))
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if ifMatch != "" {
+		req.Header.Set("If-Match", ifMatch)
+	}
+	signTestRequest(t, req, key, time.Now())
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	return recorder.Result()
+}
+
+func doSignedHandlerRequest(
+	t *testing.T,
+	handler http.Handler,
+	method string,
+	path string,
+	body []byte,
+	key []byte,
+	ifMatch string,
+) *http.Response {
+	t.Helper()
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if ifMatch != "" {
+		req.Header.Set("If-Match", ifMatch)
+	}
+	signTestRequest(t, req, key, time.Now())
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	return recorder.Result()
+}
+
+func revisionFromPut(t *testing.T, resp *http.Response) uint64 {
+	t.Helper()
+	if resp.StatusCode != http.StatusOK {
+		body := readResponseBody(t, resp)
+		t.Fatalf("PUT status = %d, body = %s", resp.StatusCode, body)
+	}
+	var result struct {
+		Data struct {
+			Revision uint64 `json:"revision"`
+		} `json:"data"`
+	}
+	decodeResponse(t, resp, &result)
+	if result.Data.Revision == 0 {
+		t.Fatal("PUT returned revision 0")
+	}
+	return result.Data.Revision
+}
+
+func decodeResponse(t *testing.T, resp *http.Response, target any) {
+	t.Helper()
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(target); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readResponseBody(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	var buffer bytes.Buffer
+	if _, err := buffer.ReadFrom(resp.Body); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.String()
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
