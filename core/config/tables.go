@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/kinwyb/buibuiCodex/core/db"
 )
@@ -19,29 +20,27 @@ func runtimeToTables(runtime *RuntimeConfig, key []byte) (*db.ConfigTables, erro
 
 	if runtime.WebSocket != nil {
 		ws := runtime.WebSocket
-		tables.WebSocket = &db.ConfigWebSocket{
-			Enabled:                ws.Enabled,
-			Port:                   ws.Port,
-			Host:                   ws.Host,
-			Path:                   ws.Path,
-			ReadTimeout:            ws.ReadTimeout,
-			WriteTimeout:           ws.WriteTimeout,
-			MaxClients:             ws.MaxClients,
-			SendBuffer:             ws.SendBuffer,
-			StreamCoalesce:         ws.StreamCoalesce,
-			StreamCoalesceMs:       ws.StreamCoalesceMs,
-			StreamCoalesceMaxBytes: ws.StreamCoalesceMaxBytes,
-			HeartbeatInterval:      ws.HeartbeatInterval,
-			ForwardAllChannels:     ws.ForwardAllChannels,
-			DefaultAgent:           ws.DefaultAgent,
-			Channel:                ws.Channel,
-			FileDir:                ws.FileDir,
-			MaxUploadSize:          ws.MaxUploadSize,
-			FileTTL:                ws.FileTTL,
-			AgentFiles:             ws.AgentFiles,
-		}
+		tables.Runtime.WebSocketEnabled = ws.Enabled
+		tables.Runtime.WebSocketPort = ws.Port
+		tables.Runtime.WebSocketHost = ws.Host
+		tables.Runtime.WebSocketPath = ws.Path
+		tables.Runtime.WebSocketReadTimeout = ws.ReadTimeout
+		tables.Runtime.WebSocketWriteTimeout = ws.WriteTimeout
+		tables.Runtime.WebSocketMaxClients = ws.MaxClients
+		tables.Runtime.WebSocketSendBuffer = ws.SendBuffer
+		tables.Runtime.WebSocketStreamCoalesce = ws.StreamCoalesce
+		tables.Runtime.WebSocketStreamCoalesceMs = ws.StreamCoalesceMs
+		tables.Runtime.WebSocketStreamCoalesceMaxBytes = ws.StreamCoalesceMaxBytes
+		tables.Runtime.WebSocketHeartbeatInterval = ws.HeartbeatInterval
+		tables.Runtime.WebSocketForwardAllChannels = ws.ForwardAllChannels
+		tables.Runtime.WebSocketDefaultAgent = ws.DefaultAgent
+		tables.Runtime.WebSocketChannel = ws.Channel
+		tables.Runtime.WebSocketFileDir = ws.FileDir
+		tables.Runtime.WebSocketMaxUploadSize = ws.MaxUploadSize
+		tables.Runtime.WebSocketFileTTL = ws.FileTTL
+		tables.Runtime.WebSocketAgentFiles = ws.AgentFiles
 		for i, origin := range ws.AllowOrigins {
-			tables.WebSocketAllowedOrigins = append(tables.WebSocketAllowedOrigins, db.ConfigWebSocketAllowedOrigin{
+			tables.RuntimeAllowedOrigins = append(tables.RuntimeAllowedOrigins, db.ConfigRuntimeAllowedOrigin{
 				Position: i,
 				Value:    origin,
 			})
@@ -51,22 +50,20 @@ func runtimeToTables(runtime *RuntimeConfig, key []byte) (*db.ConfigTables, erro
 			if err != nil {
 				return nil, fmt.Errorf("encrypt websocket.page_router.api_key: %w", err)
 			}
-			tables.PageRouter = &db.ConfigPageRouter{
-				Enabled:          ws.PageRouter.Enabled,
-				APIKeyCiphertext: apiKey,
-				BaseURL:          ws.PageRouter.BaseURL,
-				Model:            ws.PageRouter.Model,
-				DeepAction:       ws.PageRouter.DeepAction,
-				Annotate:         ws.PageRouter.Annotate,
-				Timeout:          ws.PageRouter.Timeout,
-				MaxPages:         ws.PageRouter.MaxPages,
-				MaxActions:       ws.PageRouter.MaxActions,
-			}
+			tables.Runtime.PageRouterEnabled = ws.PageRouter.Enabled
+			tables.Runtime.PageRouterAPIKeyCiphertext = apiKey
+			tables.Runtime.PageRouterBaseURL = ws.PageRouter.BaseURL
+			tables.Runtime.PageRouterModel = ws.PageRouter.Model
+			tables.Runtime.PageRouterDeepAction = ws.PageRouter.DeepAction
+			tables.Runtime.PageRouterAnnotate = ws.PageRouter.Annotate
+			tables.Runtime.PageRouterTimeout = ws.PageRouter.Timeout
+			tables.Runtime.PageRouterMaxPages = ws.PageRouter.MaxPages
+			tables.Runtime.PageRouterMaxActions = ws.PageRouter.MaxActions
 		}
 	}
 
 	if runtime.Delegation != nil {
-		tables.Delegation = &db.ConfigDelegation{Enabled: runtime.Delegation.Enabled}
+		tables.Runtime.DelegationEnabled = runtime.Delegation.Enabled
 	}
 
 	if runtime.McpServer != nil {
@@ -74,18 +71,16 @@ func runtimeToTables(runtime *RuntimeConfig, key []byte) (*db.ConfigTables, erro
 		if err != nil {
 			return nil, fmt.Errorf("encrypt mcp_server.clientSecret: %w", err)
 		}
-		tables.MCPServer = &db.ConfigMCPServer{
-			Name:                   runtime.McpServer.Name,
-			Port:                   runtime.McpServer.Port,
-			Version:                runtime.McpServer.Version,
-			BaseURL:                runtime.McpServer.BaseURL,
-			Host:                   runtime.McpServer.Host,
-			Issuer:                 runtime.McpServer.Issuer,
-			Audience:               runtime.McpServer.Audience,
-			JWKSURL:                runtime.McpServer.JWKSURL,
-			ClientID:               runtime.McpServer.ClientID,
-			ClientSecretCiphertext: secret,
-		}
+		tables.Runtime.MCPServerName = runtime.McpServer.Name
+		tables.Runtime.MCPServerPort = runtime.McpServer.Port
+		tables.Runtime.MCPServerVersion = runtime.McpServer.Version
+		tables.Runtime.MCPServerBaseURL = runtime.McpServer.BaseURL
+		tables.Runtime.MCPServerHost = runtime.McpServer.Host
+		tables.Runtime.MCPServerIssuer = runtime.McpServer.Issuer
+		tables.Runtime.MCPServerAudience = runtime.McpServer.Audience
+		tables.Runtime.MCPServerJWKSURL = runtime.McpServer.JWKSURL
+		tables.Runtime.MCPServerClientID = runtime.McpServer.ClientID
+		tables.Runtime.MCPServerClientSecretCiphertext = secret
 	}
 	for i, mapping := range runtime.UserMappings {
 		tables.UserMappings = append(tables.UserMappings, db.ConfigUserMapping{
@@ -270,14 +265,8 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 			Channel:         "telegram",
 			Enabled:         channels.Telegram.Enabled,
 			TokenCiphertext: token,
+			AllowedIDs:      joinCSV(channels.Telegram.AllowedIDs),
 		})
-		for i, value := range channels.Telegram.AllowedIDs {
-			tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
-				Channel:  "telegram",
-				Position: i,
-				Value:    value,
-			})
-		}
 		if err := appendChannelAccounts(tables, "telegram", channels.Telegram.Accounts, key); err != nil {
 			return err
 		}
@@ -291,14 +280,8 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 			Channel:             "whatsapp",
 			Enabled:             channels.WhatsApp.Enabled,
 			BridgeURLCiphertext: bridgeURL,
+			AllowedIDs:          joinCSV(channels.WhatsApp.AllowedIDs),
 		})
-		for i, value := range channels.WhatsApp.AllowedIDs {
-			tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
-				Channel:  "whatsapp",
-				Position: i,
-				Value:    value,
-			})
-		}
 		if err := appendChannelAccounts(tables, "whatsapp", channels.WhatsApp.Accounts, key); err != nil {
 			return err
 		}
@@ -324,14 +307,8 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 			EncryptKeyCiphertext:        encryptKey,
 			VerificationTokenCiphertext: verificationToken,
 			WebhookPort:                 channels.Feishu.WebhookPort,
+			AllowedIDs:                  joinCSV(channels.Feishu.AllowedIDs),
 		})
-		for i, value := range channels.Feishu.AllowedIDs {
-			tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
-				Channel:  "feishu",
-				Position: i,
-				Value:    value,
-			})
-		}
 		if err := appendChannelAccounts(tables, "feishu", channels.Feishu.Accounts, key); err != nil {
 			return err
 		}
@@ -341,14 +318,8 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 			Channel:      "cli",
 			Enabled:      channels.CLI.Enabled,
 			DefaultAgent: channels.CLI.DefaultAgent,
+			AllowedIDs:   joinCSV(channels.CLI.AllowedIDs),
 		})
-		for i, value := range channels.CLI.AllowedIDs {
-			tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
-				Channel:  "cli",
-				Position: i,
-				Value:    value,
-			})
-		}
 	}
 	if channels.WxCom != nil {
 		tables.Channels = append(tables.Channels, db.ConfigChannel{
@@ -373,34 +344,17 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 				MaxReconnect:      account.MaxReconnect,
 				RequestTimeout:    account.RequestTimeout,
 				DefaultAgent:      account.DefaultAgent,
+				AllowedIDs:        joinCSV(account.AllowedIDs),
 				Position:          i,
 			})
-			for j, value := range account.AllowedIDs {
-				tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
-					Channel:   "wxcom",
-					AccountID: accountID,
-					Position:  j,
-					Value:     value,
-				})
-			}
 			if account.DigitalTwin != nil {
 				tables.ChannelDigitalTwins = append(tables.ChannelDigitalTwins, db.ConfigChannelDigitalTwin{
 					Channel:         "wxcom",
 					AccountID:       accountID,
 					Enabled:         account.DigitalTwin.Enabled,
 					PrivateChatOnly: account.DigitalTwin.PrivateChatOnly,
+					AllowedSenders:  joinCSV(account.DigitalTwin.AllowedSenders),
 				})
-				for j, value := range account.DigitalTwin.AllowedSenders {
-					tables.ChannelDigitalSender = append(
-						tables.ChannelDigitalSender,
-						db.ConfigChannelDigitalTwinAllowedSender{
-							Channel:   "wxcom",
-							AccountID: accountID,
-							Position:  j,
-							Value:     value,
-						},
-					)
-				}
 			}
 		}
 	}
@@ -462,16 +416,9 @@ func appendChannelAccounts(
 			VerificationTokenCiphertext: verificationToken,
 			WebhookPort:                 account.WebhookPort,
 			DefaultAgent:                account.DefaultAgent,
+			AllowedIDs:                  joinCSV(account.AllowedIDs),
 			Position:                    i,
 		})
-		for j, value := range account.AllowedIDs {
-			tables.ChannelAllowedIDs = append(tables.ChannelAllowedIDs, db.ConfigChannelAllowedID{
-				Channel:   channel,
-				AccountID: accountID,
-				Position:  j,
-				Value:     value,
-			})
-		}
 	}
 	return nil
 }
@@ -486,71 +433,63 @@ func tablesToRuntime(tables *db.ConfigTables, key []byte, workspace string) (*Ru
 			Workspace: workspace,
 		},
 	}
-	if tables.Runtime != nil {
-		runtime.DockerImage = tables.Runtime.DockerImage
-	}
-	if tables.WebSocket != nil {
+	if table := tables.Runtime; table != nil {
+		runtime.DockerImage = table.DockerImage
 		ws := &WebSocketConfig{
-			Enabled:                tables.WebSocket.Enabled,
-			Port:                   tables.WebSocket.Port,
-			Host:                   tables.WebSocket.Host,
-			Path:                   tables.WebSocket.Path,
-			ReadTimeout:            tables.WebSocket.ReadTimeout,
-			WriteTimeout:           tables.WebSocket.WriteTimeout,
-			MaxClients:             tables.WebSocket.MaxClients,
-			SendBuffer:             tables.WebSocket.SendBuffer,
-			StreamCoalesce:         tables.WebSocket.StreamCoalesce,
-			StreamCoalesceMs:       tables.WebSocket.StreamCoalesceMs,
-			StreamCoalesceMaxBytes: tables.WebSocket.StreamCoalesceMaxBytes,
-			HeartbeatInterval:      tables.WebSocket.HeartbeatInterval,
-			ForwardAllChannels:     tables.WebSocket.ForwardAllChannels,
-			DefaultAgent:           tables.WebSocket.DefaultAgent,
-			Channel:                tables.WebSocket.Channel,
-			FileDir:                tables.WebSocket.FileDir,
-			MaxUploadSize:          tables.WebSocket.MaxUploadSize,
-			FileTTL:                tables.WebSocket.FileTTL,
-			AgentFiles:             tables.WebSocket.AgentFiles,
+			Enabled:                table.WebSocketEnabled,
+			Port:                   table.WebSocketPort,
+			Host:                   table.WebSocketHost,
+			Path:                   table.WebSocketPath,
+			ReadTimeout:            table.WebSocketReadTimeout,
+			WriteTimeout:           table.WebSocketWriteTimeout,
+			MaxClients:             table.WebSocketMaxClients,
+			SendBuffer:             table.WebSocketSendBuffer,
+			StreamCoalesce:         table.WebSocketStreamCoalesce,
+			StreamCoalesceMs:       table.WebSocketStreamCoalesceMs,
+			StreamCoalesceMaxBytes: table.WebSocketStreamCoalesceMaxBytes,
+			HeartbeatInterval:      table.WebSocketHeartbeatInterval,
+			ForwardAllChannels:     table.WebSocketForwardAllChannels,
+			DefaultAgent:           table.WebSocketDefaultAgent,
+			Channel:                table.WebSocketChannel,
+			FileDir:                table.WebSocketFileDir,
+			MaxUploadSize:          table.WebSocketMaxUploadSize,
+			FileTTL:                table.WebSocketFileTTL,
+			AgentFiles:             table.WebSocketAgentFiles,
 		}
-		for _, origin := range tables.WebSocketAllowedOrigins {
+		for _, origin := range tables.RuntimeAllowedOrigins {
 			ws.AllowOrigins = append(ws.AllowOrigins, origin.Value)
 		}
-		if tables.PageRouter != nil {
-			apiKey, err := decryptOptionalSecret(key, tables.PageRouter.APIKeyCiphertext)
-			if err != nil {
-				return nil, fmt.Errorf("decrypt websocket.page_router.api_key: %w", err)
-			}
-			ws.PageRouter = &PageRouterConfig{
-				Enabled:    tables.PageRouter.Enabled,
-				APIKey:     apiKey,
-				BaseURL:    tables.PageRouter.BaseURL,
-				Model:      tables.PageRouter.Model,
-				DeepAction: tables.PageRouter.DeepAction,
-				Annotate:   tables.PageRouter.Annotate,
-				Timeout:    tables.PageRouter.Timeout,
-				MaxPages:   tables.PageRouter.MaxPages,
-				MaxActions: tables.PageRouter.MaxActions,
-			}
+		apiKey, err := decryptOptionalSecret(key, table.PageRouterAPIKeyCiphertext)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt websocket.page_router.api_key: %w", err)
+		}
+		ws.PageRouter = &PageRouterConfig{
+			Enabled:    table.PageRouterEnabled,
+			APIKey:     apiKey,
+			BaseURL:    table.PageRouterBaseURL,
+			Model:      table.PageRouterModel,
+			DeepAction: table.PageRouterDeepAction,
+			Annotate:   table.PageRouterAnnotate,
+			Timeout:    table.PageRouterTimeout,
+			MaxPages:   table.PageRouterMaxPages,
+			MaxActions: table.PageRouterMaxActions,
 		}
 		runtime.WebSocket = ws
-	}
-	if tables.Delegation != nil {
-		runtime.Delegation = &DelegationConfig{Enabled: tables.Delegation.Enabled}
-	}
-	if tables.MCPServer != nil {
-		secret, err := decryptOptionalSecret(key, tables.MCPServer.ClientSecretCiphertext)
+		runtime.Delegation = &DelegationConfig{Enabled: table.DelegationEnabled}
+		secret, err := decryptOptionalSecret(key, table.MCPServerClientSecretCiphertext)
 		if err != nil {
 			return nil, fmt.Errorf("decrypt mcp_server.clientSecret: %w", err)
 		}
 		runtime.McpServer = &MCPServerConfig{
-			Name:         tables.MCPServer.Name,
-			Port:         tables.MCPServer.Port,
-			Version:      tables.MCPServer.Version,
-			BaseURL:      tables.MCPServer.BaseURL,
-			Host:         tables.MCPServer.Host,
-			Issuer:       tables.MCPServer.Issuer,
-			Audience:     tables.MCPServer.Audience,
-			JWKSURL:      tables.MCPServer.JWKSURL,
-			ClientID:     tables.MCPServer.ClientID,
+			Name:         table.MCPServerName,
+			Port:         table.MCPServerPort,
+			Version:      table.MCPServerVersion,
+			BaseURL:      table.MCPServerBaseURL,
+			Host:         table.MCPServerHost,
+			Issuer:       table.MCPServerIssuer,
+			Audience:     table.MCPServerAudience,
+			JWKSURL:      table.MCPServerJWKSURL,
+			ClientID:     table.MCPServerClientID,
 			ClientSecret: secret,
 		}
 	}
@@ -725,13 +664,6 @@ func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, e
 		return nil, nil
 	}
 	channels := &ChannelsConfig{}
-	allowed := make(map[string][]string)
-	for _, row := range tables.ChannelAllowedIDs {
-		allowed[row.Channel+"\x00"+row.AccountID] = append(
-			allowed[row.Channel+"\x00"+row.AccountID],
-			row.Value,
-		)
-	}
 	for _, row := range tables.Channels {
 		switch row.Channel {
 		case "telegram":
@@ -742,7 +674,7 @@ func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, e
 			channels.Telegram = &TelegramChannelConfig{
 				Enabled:    row.Enabled,
 				Token:      token,
-				AllowedIDs: allowed["telegram\x00"],
+				AllowedIDs: splitCSV(row.AllowedIDs),
 				Accounts:   make(map[string]AccountConfig),
 			}
 		case "whatsapp":
@@ -753,7 +685,7 @@ func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, e
 			channels.WhatsApp = &WhatsAppChannelConfig{
 				Enabled:    row.Enabled,
 				BridgeURL:  bridgeURL,
-				AllowedIDs: allowed["whatsapp\x00"],
+				AllowedIDs: splitCSV(row.AllowedIDs),
 				Accounts:   make(map[string]AccountConfig),
 			}
 		case "feishu":
@@ -776,13 +708,13 @@ func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, e
 				EncryptKey:        encryptKey,
 				VerificationToken: verificationToken,
 				WebhookPort:       row.WebhookPort,
-				AllowedIDs:        allowed["feishu\x00"],
+				AllowedIDs:        splitCSV(row.AllowedIDs),
 				Accounts:          make(map[string]AccountConfig),
 			}
 		case "cli":
 			channels.CLI = &CLIChannelConfig{
 				Enabled:      row.Enabled,
-				AllowedIDs:   allowed["cli\x00"],
+				AllowedIDs:   splitCSV(row.AllowedIDs),
 				DefaultAgent: row.DefaultAgent,
 			}
 		case "wxcom":
@@ -801,24 +733,17 @@ func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, e
 		twins[row.AccountID] = &WxComDigitalTwinConfig{
 			Enabled:         row.Enabled,
 			PrivateChatOnly: row.PrivateChatOnly,
+			AllowedSenders:  splitCSV(row.AllowedSenders),
 		}
-	}
-	senders := make(map[string][]string)
-	for _, row := range tables.ChannelDigitalSender {
-		if row.Channel != "wxcom" {
-			continue
-		}
-		senders[row.AccountID] = append(senders[row.AccountID], row.Value)
 	}
 
 	for _, row := range tables.ChannelAccounts {
-		accountKey := row.Channel + "\x00" + row.AccountID
 		switch row.Channel {
 		case "telegram", "whatsapp", "feishu":
 			account := AccountConfig{
 				Enabled:      row.Enabled,
 				Name:         row.Name,
-				AllowedIDs:   allowed[accountKey],
+				AllowedIDs:   splitCSV(row.AllowedIDs),
 				AppID:        row.AppID,
 				WebhookPort:  row.WebhookPort,
 				DefaultAgent: row.DefaultAgent,
@@ -890,11 +815,10 @@ func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, e
 				ReconnectInterval: row.ReconnectInterval,
 				MaxReconnect:      row.MaxReconnect,
 				RequestTimeout:    row.RequestTimeout,
-				AllowedIDs:        allowed[accountKey],
+				AllowedIDs:        splitCSV(row.AllowedIDs),
 				DefaultAgent:      row.DefaultAgent,
 			}
 			if twin := twins[row.AccountID]; twin != nil {
-				twin.AllowedSenders = senders[row.AccountID]
 				account.DigitalTwin = twin
 			}
 			channels.WxCom.Accounts[row.AccountID] = account
@@ -928,4 +852,22 @@ func decryptOptionalSecret(key []byte, value string) (string, error) {
 		return "", err
 	}
 	return string(plaintext), nil
+}
+
+func joinCSV(values []string) string {
+	return strings.Join(values, ",")
+}
+
+func splitCSV(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	parts := strings.Split(value, ",")
+	result := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			result = append(result, part)
+		}
+	}
+	return result
 }

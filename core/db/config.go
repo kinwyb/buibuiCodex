@@ -136,12 +136,7 @@ func (s *configStorage) Init() {
 		&ConfigAudit{},
 		&ConfigWork{},
 		&ConfigRuntime{},
-		&ConfigWebSocket{},
-		&ConfigWebSocketAllowedOrigin{},
-		&ConfigPageRouter{},
-		&ConfigDelegation{},
-		&ConfigDelegationChannel{},
-		&ConfigMCPServer{},
+		&ConfigRuntimeAllowedOrigin{},
 		&ConfigUserMapping{},
 		&ConfigProvider{},
 		&ConfigMCP{},
@@ -156,9 +151,7 @@ func (s *configStorage) Init() {
 		&ConfigAgentMCPOverrideHeader{},
 		&ConfigChannel{},
 		&ConfigChannelAccount{},
-		&ConfigChannelAllowedID{},
 		&ConfigChannelDigitalTwin{},
-		&ConfigChannelDigitalTwinAllowedSender{},
 		&ConfigThreadBinding{},
 	); err != nil {
 		slog.Warn("迁移配置版本表失败", "error", err)

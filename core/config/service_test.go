@@ -226,9 +226,16 @@ func TestServiceStoresReadableFieldTablesAndEncryptedSecrets(t *testing.T) {
 		"config_wxcom_digital_twin",
 		"config_wxcom_digital_twin_user_map",
 		"config_mcp_server_user_map",
+		"config_channel_allowed_ids",
+		"config_channel_digital_twin_senders",
+		"config_websocket",
+		"config_page_router",
+		"config_delegation",
+		"config_delegation_channels",
+		"config_mcp_server",
 	} {
 		if gdb.Migrator().HasTable(tableName) {
-			t.Fatalf("legacy channel table should not be created: %s", tableName)
+			t.Fatalf("split sub-config table should not be created: %s", tableName)
 		}
 	}
 	var mappings []db.ConfigUserMapping
@@ -240,12 +247,15 @@ func TestServiceStoresReadableFieldTablesAndEncryptedSecrets(t *testing.T) {
 		mappings[1].Type != UserMappingTypeMCP {
 		t.Fatalf("user mapping rows = %#v", mappings)
 	}
-	var websocket db.ConfigWebSocket
-	if err := gdb.First(&websocket).Error; err != nil {
+	var runtimeRow db.ConfigRuntime
+	if err := gdb.First(&runtimeRow, 1).Error; err != nil {
 		t.Fatal(err)
 	}
-	if !websocket.Enabled || websocket.Channel != "ws" {
-		t.Fatalf("websocket row = %#v", websocket)
+	if !runtimeRow.WebSocketEnabled ||
+		runtimeRow.WebSocketChannel != "ws" ||
+		!runtimeRow.DelegationEnabled ||
+		runtimeRow.MCPServerName == "" {
+		t.Fatalf("runtime row = %#v", runtimeRow)
 	}
 	var work db.ConfigWork
 	if err := gdb.First(&work, 1).Error; err != nil {

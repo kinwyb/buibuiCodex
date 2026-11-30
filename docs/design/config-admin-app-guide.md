@@ -289,9 +289,9 @@ Channel 通用表：
 
 - 通道主体：`config_channels`，用 `channel` 字段区分 telegram、whatsapp、feishu、cli、wxcom。
 - 通道账号：`config_channel_accounts`，使用 `channel + account_id` 标识。
-- 允许用户：`config_channel_allowed_ids`。
+- 允许 ID：保存在通道或账号父表的 `allowed_ids` 字段中，逗号分隔。
 - 数字分身：`config_channel_digital_twins`。
-- 数字分身允许发送者：`config_channel_digital_twin_senders`。
+- 数字分身允许发送者：保存在 `allowed_senders` 字段中，逗号分隔。
 - 不再为 wxcom 等单一渠道创建专属主体、账号或数字分身表。
 
 ### 6.7 运行参数
@@ -308,6 +308,8 @@ Channel 通用表：
 
 维护内容：
 
+- 公共运行配置统一存放在 `config_runtime` 单行表中，包括 Docker 镜像、Delegation、WebSocket、Page Router 和 MCP Server。
+- WebSocket 允许来源仍是一对多数据，存放在 `config_runtime_allowed_origins`。
 - WebSocket 开关、Host、Port、Path、超时、连接数、上传大小、文件保留时间。
 - Page Router。
 - Delegation 数字分身总开关。

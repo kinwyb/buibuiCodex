@@ -9,8 +9,7 @@ import (
 func TestTablesToRuntimeLoadsUnifiedUserMaps(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
 	tables := &db.ConfigTables{
-		Runtime:   &db.ConfigRuntime{},
-		MCPServer: &db.ConfigMCPServer{Name: "buibui"},
+		Runtime: &db.ConfigRuntime{MCPServerName: "buibui"},
 		UserMappings: []db.ConfigUserMapping{{
 			Type:   UserMappingTypeMCP,
 			Scope:  UserMappingScopeMCPServer,

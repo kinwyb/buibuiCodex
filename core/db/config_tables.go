@@ -13,14 +13,9 @@ const configWorkID = 1
 
 // ConfigTables 是可读配置表的一次完整快照。
 type ConfigTables struct {
-	Runtime                 *ConfigRuntime
-	WebSocket               *ConfigWebSocket
-	WebSocketAllowedOrigins []ConfigWebSocketAllowedOrigin
-	PageRouter              *ConfigPageRouter
-	Delegation              *ConfigDelegation
-	DelegationChannels      []ConfigDelegationChannel
-	MCPServer               *ConfigMCPServer
-	UserMappings            []ConfigUserMapping
+	Runtime               *ConfigRuntime
+	RuntimeAllowedOrigins []ConfigRuntimeAllowedOrigin
+	UserMappings          []ConfigUserMapping
 
 	Providers []ConfigProvider
 
@@ -36,12 +31,10 @@ type ConfigTables struct {
 	AgentOverrideEnvs  []ConfigAgentMCPOverrideEnv
 	AgentOverrideHeads []ConfigAgentMCPOverrideHeader
 
-	Channels             []ConfigChannel
-	ChannelAccounts      []ConfigChannelAccount
-	ChannelAllowedIDs    []ConfigChannelAllowedID
-	ChannelDigitalTwins  []ConfigChannelDigitalTwin
-	ChannelDigitalSender []ConfigChannelDigitalTwinAllowedSender
-	ThreadBindings       []ConfigThreadBinding
+	Channels            []ConfigChannel
+	ChannelAccounts     []ConfigChannelAccount
+	ChannelDigitalTwins []ConfigChannelDigitalTwin
+	ThreadBindings      []ConfigThreadBinding
 }
 
 type ConfigWork struct {
@@ -56,95 +49,63 @@ type ConfigRuntime struct {
 	ID          uint8     `gorm:"primaryKey"`
 	DockerImage string    `gorm:"size:255"`
 	UpdatedAt   time.Time `gorm:"not null"`
+
+	DelegationEnabled bool `gorm:"not null"`
+
+	WebSocketEnabled                bool   `gorm:"not null"`
+	WebSocketPort                   int    `gorm:"not null"`
+	WebSocketHost                   string `gorm:"size:255"`
+	WebSocketPath                   string `gorm:"size:255"`
+	WebSocketReadTimeout            int    `gorm:"not null"`
+	WebSocketWriteTimeout           int    `gorm:"not null"`
+	WebSocketMaxClients             int    `gorm:"not null"`
+	WebSocketSendBuffer             int    `gorm:"not null"`
+	WebSocketStreamCoalesce         *bool
+	WebSocketStreamCoalesceMs       int    `gorm:"not null"`
+	WebSocketStreamCoalesceMaxBytes int    `gorm:"not null"`
+	WebSocketHeartbeatInterval      int    `gorm:"not null"`
+	WebSocketForwardAllChannels     bool   `gorm:"not null"`
+	WebSocketDefaultAgent           string `gorm:"size:128"`
+	WebSocketChannel                string `gorm:"size:64"`
+	WebSocketFileDir                string `gorm:"size:512"`
+	WebSocketMaxUploadSize          int64  `gorm:"not null"`
+	WebSocketFileTTL                int    `gorm:"not null"`
+	WebSocketAgentFiles             bool   `gorm:"not null"`
+
+	PageRouterEnabled          bool   `gorm:"not null"`
+	PageRouterAPIKeyCiphertext string `gorm:"type:text"`
+	PageRouterBaseURL          string `gorm:"size:512"`
+	PageRouterModel            string `gorm:"size:128"`
+	PageRouterDeepAction       *bool
+	PageRouterAnnotate         *bool
+	PageRouterTimeout          int `gorm:"not null"`
+	PageRouterMaxPages         int `gorm:"not null"`
+	PageRouterMaxActions       int `gorm:"not null"`
+
+	MCPServerName                   string `gorm:"size:128"`
+	MCPServerPort                   int    `gorm:"not null"`
+	MCPServerVersion                string `gorm:"size:64"`
+	MCPServerBaseURL                string `gorm:"size:512"`
+	MCPServerHost                   string `gorm:"size:512"`
+	MCPServerIssuer                 string `gorm:"size:512"`
+	MCPServerAudience               string `gorm:"size:512"`
+	MCPServerJWKSURL                string `gorm:"size:512"`
+	MCPServerClientID               string `gorm:"size:255"`
+	MCPServerClientSecretCiphertext string `gorm:"type:text"`
 }
 
 func (ConfigRuntime) TableName() string { return "config_runtime" }
 
-type ConfigWebSocket struct {
-	ID                     uint8  `gorm:"primaryKey"`
-	Enabled                bool   `gorm:"not null"`
-	Port                   int    `gorm:"not null"`
-	Host                   string `gorm:"size:255"`
-	Path                   string `gorm:"size:255"`
-	ReadTimeout            int    `gorm:"not null"`
-	WriteTimeout           int    `gorm:"not null"`
-	MaxClients             int    `gorm:"not null"`
-	SendBuffer             int    `gorm:"not null"`
-	StreamCoalesce         *bool
-	StreamCoalesceMs       int       `gorm:"not null"`
-	StreamCoalesceMaxBytes int       `gorm:"not null"`
-	HeartbeatInterval      int       `gorm:"not null"`
-	ForwardAllChannels     bool      `gorm:"not null"`
-	DefaultAgent           string    `gorm:"size:128"`
-	Channel                string    `gorm:"size:64"`
-	FileDir                string    `gorm:"size:512"`
-	MaxUploadSize          int64     `gorm:"not null"`
-	FileTTL                int       `gorm:"not null"`
-	AgentFiles             bool      `gorm:"not null"`
-	UpdatedAt              time.Time `gorm:"not null"`
+type ConfigRuntimeAllowedOrigin struct {
+	ID        uint64 `gorm:"primaryKey;autoIncrement"`
+	RuntimeID uint8  `gorm:"index;not null"`
+	Position  int    `gorm:"not null"`
+	Value     string `gorm:"size:512;not null"`
 }
 
-func (ConfigWebSocket) TableName() string { return "config_websocket" }
-
-type ConfigWebSocketAllowedOrigin struct {
-	ID          uint64 `gorm:"primaryKey;autoIncrement"`
-	WebSocketID uint8  `gorm:"index;not null"`
-	Position    int    `gorm:"not null"`
-	Value       string `gorm:"size:512;not null"`
+func (ConfigRuntimeAllowedOrigin) TableName() string {
+	return "config_runtime_allowed_origins"
 }
-
-func (ConfigWebSocketAllowedOrigin) TableName() string {
-	return "config_websocket_allowed_origins"
-}
-
-type ConfigPageRouter struct {
-	ID               uint64 `gorm:"primaryKey;autoIncrement"`
-	WebSocketID      uint8  `gorm:"uniqueIndex;not null"`
-	Enabled          bool   `gorm:"not null"`
-	APIKeyCiphertext string `gorm:"type:text"`
-	BaseURL          string `gorm:"size:512"`
-	Model            string `gorm:"size:128"`
-	DeepAction       *bool
-	Annotate         *bool
-	Timeout          int `gorm:"not null"`
-	MaxPages         int `gorm:"not null"`
-	MaxActions       int `gorm:"not null"`
-}
-
-func (ConfigPageRouter) TableName() string { return "config_page_router" }
-
-type ConfigDelegation struct {
-	ID        uint8     `gorm:"primaryKey"`
-	Enabled   bool      `gorm:"not null"`
-	UpdatedAt time.Time `gorm:"not null"`
-}
-
-func (ConfigDelegation) TableName() string { return "config_delegation" }
-
-type ConfigDelegationChannel struct {
-	ID           uint64 `gorm:"primaryKey;autoIncrement"`
-	DelegationID uint8  `gorm:"index;not null"`
-	Position     int    `gorm:"not null"`
-	Value        string `gorm:"size:128;not null"`
-}
-
-func (ConfigDelegationChannel) TableName() string { return "config_delegation_channels" }
-
-type ConfigMCPServer struct {
-	ID                     uint8  `gorm:"primaryKey"`
-	Name                   string `gorm:"size:128"`
-	Port                   int    `gorm:"not null"`
-	Version                string `gorm:"size:64"`
-	BaseURL                string `gorm:"size:512"`
-	Host                   string `gorm:"size:512"`
-	Issuer                 string `gorm:"size:512"`
-	Audience               string `gorm:"size:512"`
-	JWKSURL                string `gorm:"size:512"`
-	ClientID               string `gorm:"size:255"`
-	ClientSecretCiphertext string `gorm:"type:text"`
-}
-
-func (ConfigMCPServer) TableName() string { return "config_mcp_server" }
 
 type ConfigUserMapping struct {
 	ID       uint64 `gorm:"primaryKey;autoIncrement"`
@@ -305,6 +266,7 @@ type ConfigChannel struct {
 	VerificationTokenCiphertext string `gorm:"type:text"`
 	WebhookPort                 int    `gorm:"not null"`
 	DefaultAgent                string `gorm:"size:128"`
+	AllowedIDs                  string `gorm:"type:text"`
 }
 
 func (ConfigChannel) TableName() string { return "config_channels" }
@@ -330,20 +292,11 @@ type ConfigChannelAccount struct {
 	ReconnectInterval           int    `gorm:"not null"`
 	MaxReconnect                int    `gorm:"not null"`
 	RequestTimeout              int    `gorm:"not null"`
+	AllowedIDs                  string `gorm:"type:text"`
 	Position                    int    `gorm:"not null"`
 }
 
 func (ConfigChannelAccount) TableName() string { return "config_channel_accounts" }
-
-type ConfigChannelAllowedID struct {
-	ID        uint64 `gorm:"primaryKey;autoIncrement"`
-	Channel   string `gorm:"size:32;index;not null"`
-	AccountID string `gorm:"size:128;index"`
-	Position  int    `gorm:"not null"`
-	Value     string `gorm:"size:255;not null"`
-}
-
-func (ConfigChannelAllowedID) TableName() string { return "config_channel_allowed_ids" }
 
 type ConfigChannelDigitalTwin struct {
 	ID              uint64 `gorm:"primaryKey;autoIncrement"`
@@ -351,21 +304,10 @@ type ConfigChannelDigitalTwin struct {
 	AccountID       string `gorm:"size:128;uniqueIndex:idx_channel_digital_twin;not null"`
 	Enabled         bool   `gorm:"not null"`
 	PrivateChatOnly *bool
+	AllowedSenders  string `gorm:"type:text"`
 }
 
 func (ConfigChannelDigitalTwin) TableName() string { return "config_channel_digital_twins" }
-
-type ConfigChannelDigitalTwinAllowedSender struct {
-	ID        uint64 `gorm:"primaryKey;autoIncrement"`
-	Channel   string `gorm:"size:32;index;not null"`
-	AccountID string `gorm:"size:128;index;not null"`
-	Position  int    `gorm:"not null"`
-	Value     string `gorm:"size:255;not null"`
-}
-
-func (ConfigChannelDigitalTwinAllowedSender) TableName() string {
-	return "config_channel_digital_twin_senders"
-}
 
 type ConfigThreadBinding struct {
 	ID            uint64 `gorm:"primaryKey;autoIncrement"`
@@ -407,30 +349,6 @@ func (s *configStorage) LoadConfigTables(ctx context.Context) (*ConfigTables, er
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	var websocket ConfigWebSocket
-	if err := db.First(&websocket, configWorkID).Error; err == nil {
-		tables.WebSocket = &websocket
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-	var router ConfigPageRouter
-	if err := db.First(&router).Error; err == nil {
-		tables.PageRouter = &router
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-	var delegation ConfigDelegation
-	if err := db.First(&delegation, configWorkID).Error; err == nil {
-		tables.Delegation = &delegation
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-	var mcpServer ConfigMCPServer
-	if err := db.First(&mcpServer, configWorkID).Error; err == nil {
-		tables.MCPServer = &mcpServer
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
 	for _, query := range []struct {
 		dest any
 		run  func() *gorm.DB
@@ -448,14 +366,9 @@ func (s *configStorage) LoadConfigTables(ctx context.Context) (*ConfigTables, er
 		{&tables.AgentOverrideHeads, func() *gorm.DB { return db.Order("override_id ASC, header_key ASC") }},
 		{&tables.Channels, func() *gorm.DB { return db.Order("channel ASC") }},
 		{&tables.ChannelAccounts, func() *gorm.DB { return db.Order("channel ASC, position ASC") }},
-		{&tables.ChannelAllowedIDs, func() *gorm.DB { return db.Order("channel ASC, account_id ASC, position ASC") }},
 		{&tables.ChannelDigitalTwins, func() *gorm.DB { return db.Order("channel ASC, account_id ASC") }},
-		{&tables.ChannelDigitalSender, func() *gorm.DB {
-			return db.Order("channel ASC, account_id ASC, position ASC")
-		}},
 		{&tables.ThreadBindings, func() *gorm.DB { return db.Order("position ASC, id ASC") }},
-		{&tables.WebSocketAllowedOrigins, func() *gorm.DB { return db.Order("position ASC") }},
-		{&tables.DelegationChannels, func() *gorm.DB { return db.Order("position ASC") }},
+		{&tables.RuntimeAllowedOrigins, func() *gorm.DB { return db.Order("position ASC") }},
 		{&tables.UserMappings, func() *gorm.DB {
 			return db.Order("type ASC, scope ASC, source ASC")
 		}},
@@ -647,19 +560,12 @@ func replaceConfigTablesTx(tx *gorm.DB, tables *ConfigTables) error {
 		&ConfigMCPHeader{},
 		&ConfigMCP{},
 		&ConfigProvider{},
-		&ConfigChannelAllowedID{},
 		&ConfigChannelAccount{},
-		&ConfigChannelDigitalTwinAllowedSender{},
 		&ConfigChannelDigitalTwin{},
 		&ConfigThreadBinding{},
 		&ConfigChannel{},
-		&ConfigWebSocketAllowedOrigin{},
-		&ConfigPageRouter{},
-		&ConfigWebSocket{},
-		&ConfigDelegationChannel{},
-		&ConfigDelegation{},
+		&ConfigRuntimeAllowedOrigin{},
 		&ConfigUserMapping{},
-		&ConfigMCPServer{},
 		&ConfigRuntime{},
 	} {
 		if err := tx.Where("1 = 1").Delete(model).Error; err != nil {
@@ -675,41 +581,9 @@ func replaceConfigTablesTx(tx *gorm.DB, tables *ConfigTables) error {
 			return err
 		}
 	}
-	if tables.WebSocket != nil {
-		tables.WebSocket.ID = configWorkID
-		tables.WebSocket.UpdatedAt = now
-		if err := tx.Create(tables.WebSocket).Error; err != nil {
-			return err
-		}
-		for i := range tables.WebSocketAllowedOrigins {
-			tables.WebSocketAllowedOrigins[i].WebSocketID = configWorkID
-			if err := tx.Create(&tables.WebSocketAllowedOrigins[i]).Error; err != nil {
-				return err
-			}
-		}
-		if tables.PageRouter != nil {
-			tables.PageRouter.WebSocketID = configWorkID
-			if err := tx.Create(tables.PageRouter).Error; err != nil {
-				return err
-			}
-		}
-	}
-	if tables.Delegation != nil {
-		tables.Delegation.ID = configWorkID
-		tables.Delegation.UpdatedAt = now
-		if err := tx.Create(tables.Delegation).Error; err != nil {
-			return err
-		}
-		for i := range tables.DelegationChannels {
-			tables.DelegationChannels[i].DelegationID = configWorkID
-			if err := tx.Create(&tables.DelegationChannels[i]).Error; err != nil {
-				return err
-			}
-		}
-	}
-	if tables.MCPServer != nil {
-		tables.MCPServer.ID = configWorkID
-		if err := tx.Create(tables.MCPServer).Error; err != nil {
+	for i := range tables.RuntimeAllowedOrigins {
+		tables.RuntimeAllowedOrigins[i].RuntimeID = configWorkID
+		if err := tx.Create(&tables.RuntimeAllowedOrigins[i]).Error; err != nil {
 			return err
 		}
 	}
@@ -811,13 +685,7 @@ func replaceConfigTablesTx(tx *gorm.DB, tables *ConfigTables) error {
 	if err := createRows(tx, tables.ChannelAccounts); err != nil {
 		return err
 	}
-	if err := createRows(tx, tables.ChannelAllowedIDs); err != nil {
-		return err
-	}
 	if err := createRows(tx, tables.ChannelDigitalTwins); err != nil {
-		return err
-	}
-	if err := createRows(tx, tables.ChannelDigitalSender); err != nil {
 		return err
 	}
 	if err := createRows(tx, tables.UserMappings); err != nil {
