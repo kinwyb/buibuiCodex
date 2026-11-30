@@ -41,7 +41,23 @@ func main() {
 		slog.Error("load config failed: ", "error", err)
 		return
 	}
+	if err = cfg.BootstrapConfig.Validate(); err != nil {
+		slog.Error("validate bootstrap config failed", "error", err)
+		return
+	}
 	initLog(cfg.Log)
+	if cfg.RuntimeConfigSource != config.RuntimeConfigSourceFile {
+		slog.Error(
+			"load runtime config failed",
+			"field", "runtime_config_source",
+			"error", "database runtime source is not available yet",
+		)
+		return
+	}
+	if err = cfg.RuntimeConfig.ValidateRuntime(); err != nil {
+		slog.Error("validate runtime config failed", "error", err)
+		return
+	}
 	msgBus := bus.NewMessageBus(100)
 
 	var dataStorage *db.Data

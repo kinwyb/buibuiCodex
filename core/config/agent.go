@@ -12,7 +12,7 @@ type ManagerConfig struct {
 	Providers   map[string]*ProviderConfig `json:"providers"`
 	Provider    string                     `json:"provider"`
 	Agent       string                     `json:"agent"`
-	Workspace   string                     `json:"workspace"` // 工作区根目录（所有 agent 共享）
+	Workspace   string                     `json:"-"` // 工作区来自 bootstrap，加载时注入
 	Agents      []*AgentConfig             `json:"agents"`
 	MCP         []*MCPConfig               `json:"mcp"` //mcp配置
 	DockerImage string                     `json:"docker_image"`
