@@ -134,6 +134,14 @@ func (s *Service) LoadActive(ctx context.Context) (uint64, *RuntimeConfig, error
 	return active.RevisionID, runtime, nil
 }
 
+func (s *Service) ActiveRevision(ctx context.Context) (uint64, error) {
+	active, err := s.store.GetActive(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return active.RevisionID, nil
+}
+
 // Activate 先解密并完整校验目标 revision，再事务化切换 active 指针。
 func (s *Service) Activate(ctx context.Context, revisionID uint64, note string) (uint64, error) {
 	if _, err := s.Load(ctx, revisionID); err != nil {

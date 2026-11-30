@@ -47,6 +47,18 @@ func main() {
 		return
 	}
 	logLoadedRuntimeConfig(loaded)
+	adminServer, err := startAdminServer(ctx, cfg, loaded)
+	if err != nil {
+		slog.Error("start admin API failed", "error", err)
+		return
+	}
+	if adminServer != nil {
+		defer func() {
+			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer shutdownCancel()
+			_ = adminServer.Stop(shutdownCtx)
+		}()
+	}
 	runtimeCfg := loaded.Config
 	dataStorage := loaded.Data
 	msgBus := bus.NewMessageBus(100)
