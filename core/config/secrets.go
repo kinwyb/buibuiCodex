@@ -433,7 +433,7 @@ func applySecretTokens(
 	tokens []string,
 	value string,
 	clear bool,
-	createAgentOverride bool,
+	createMissing bool,
 ) error {
 	if cfg == nil {
 		return newValidationError("runtime", "runtime config is required")
@@ -462,7 +462,7 @@ func applySecretTokens(
 		if server == nil {
 			return parentMissing()
 		}
-		if err := applyMCPSecret(server, tokens[2:], value, clear); err != nil {
+		if err := applyMCPSecret(server, tokens[2:], value, clear, createMissing); err != nil {
 			return err
 		}
 	case "agents":
@@ -478,13 +478,13 @@ func applySecretTokens(
 		}
 		server := agent.MCPProvider[tokens[3]]
 		if server == nil {
-			if clear || !createAgentOverride {
+			if clear || !createMissing {
 				return parentMissing()
 			}
 			server = &MCPConfig{Name: tokens[3]}
 			agent.MCPProvider[tokens[3]] = server
 		}
-		if err := applyMCPSecret(server, tokens[4:], value, clear); err != nil {
+		if err := applyMCPSecret(server, tokens[4:], value, clear, createMissing); err != nil {
 			return err
 		}
 	case "channels":
@@ -505,7 +505,7 @@ func applySecretTokens(
 	return nil
 }
 
-func applyMCPSecret(server *MCPConfig, tokens []string, value string, clear bool) error {
+func applyMCPSecret(server *MCPConfig, tokens []string, value string, clear bool, createMissing bool) error {
 	switch tokens[0] {
 	case "auth":
 		if clear {
@@ -514,8 +514,18 @@ func applyMCPSecret(server *MCPConfig, tokens []string, value string, clear bool
 			server.Auth = value
 		}
 	case "env":
+		if !clear && !createMissing {
+			if _, ok := server.Env[tokens[1]]; !ok {
+				return newValidationError("secrets."+joinSecretPath(tokens...), "parent config does not exist")
+			}
+		}
 		writeSecretMapValue(&server.Env, tokens[1], value, clear)
 	case "http_headers":
+		if !clear && !createMissing {
+			if _, ok := server.Headers[tokens[1]]; !ok {
+				return newValidationError("secrets."+joinSecretPath(tokens...), "parent config does not exist")
+			}
+		}
 		writeSecretMapValue(&server.Headers, tokens[1], value, clear)
 	default:
 		return newValidationError("secrets."+joinSecretPath(tokens...), "path is not a supported sensitive field")

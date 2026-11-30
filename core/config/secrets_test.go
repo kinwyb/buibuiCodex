@@ -196,3 +196,28 @@ func TestSecretPathsEscapeDotsInMapKeys(t *testing.T) {
 		t.Fatal("escaped MCP env key was not cleared")
 	}
 }
+
+func TestInheritSecretPathDoesNotRecreateDeletedMapKeys(t *testing.T) {
+	cfg := validRuntimeConfig(t.TempDir())
+	cfg.MCP[0].Env = map[string]string{"KEEP": "old"}
+	cfg.MCP[0].Headers = map[string]string{"X-Keep": "old"}
+
+	if err := inheritSecretPath(cfg, "mcp.tools.env.KEEP", "updated"); err != nil {
+		t.Fatal(err)
+	}
+	if err := inheritSecretPath(cfg, "mcp.tools.http_headers.X-Keep", "updated"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MCP[0].Env["KEEP"] != "updated" || cfg.MCP[0].Headers["X-Keep"] != "updated" {
+		t.Fatalf("existing secrets were not inherited: %#v", cfg.MCP[0])
+	}
+
+	_ = inheritSecretPath(cfg, "mcp.tools.env.DELETED", "secret")
+	_ = inheritSecretPath(cfg, "mcp.tools.http_headers.X-Deleted", "secret")
+	if _, ok := cfg.MCP[0].Env["DELETED"]; ok {
+		t.Fatal("deleted env key was recreated by inheritance")
+	}
+	if _, ok := cfg.MCP[0].Headers["X-Deleted"]; ok {
+		t.Fatal("deleted header key was recreated by inheritance")
+	}
+}

@@ -108,6 +108,54 @@ type ActivationResult struct {
 	ApplyMode       string `json:"applyMode"`
 }
 
+// Provider 是 Provider 模块中的非敏感配置。
+type Provider struct {
+	Provider     string `json:"provider"`
+	APIBaseURL   string `json:"api_base_url"`
+	DefaultModel string `json:"default_model"`
+}
+
+// ProvidersValue 是 Provider 模块的完整值。
+type ProvidersValue struct {
+	Provider  string              `json:"provider"`
+	Providers map[string]Provider `json:"providers"`
+}
+
+// ProvidersSnapshot 是 Provider 模块的脱敏快照与运行状态。
+type ProvidersSnapshot struct {
+	Value             ProvidersValue
+	ConfiguredSecrets []string
+	ActiveRevision    uint64
+	RunningRevision   uint64
+	PendingRestart    bool
+}
+
+// MCPServer 是 MCP 模块中的单个配置。
+type MCPServer struct {
+	Name    string            `json:"name"`
+	Enabled bool              `json:"enabled,omitempty"`
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Auth    string            `json:"auth,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"http_headers,omitempty"`
+}
+
+// MCPValue 是 MCP 模块的完整值。
+type MCPValue struct {
+	MCP []MCPServer `json:"mcp"`
+}
+
+// MCPSnapshot 是 MCP 模块的脱敏快照与运行状态。
+type MCPSnapshot struct {
+	Value             MCPValue
+	ConfiguredSecrets []string
+	ActiveRevision    uint64
+	RunningRevision   uint64
+	PendingRestart    bool
+}
+
 // Client 使用派生认证密钥为每个管理 REST 请求生成 AES-GCM 认证信封。
 type Client struct {
 	base *url.URL
@@ -226,18 +274,77 @@ func (c *Client) SaveAgents(
 	expectedRevision uint64,
 	note string,
 ) (ModuleSaveResult, error) {
+	return c.SaveModule(ctx, "agents", value, nil, nil, expectedRevision, note)
+}
+
+// LoadProviders 读取 Provider 模块。
+func (c *Client) LoadProviders(ctx context.Context) (ProvidersSnapshot, error) {
+	var snap ProvidersSnapshot
+	var module struct {
+		Value             ProvidersValue `json:"value"`
+		ConfiguredSecrets []string       `json:"configuredSecrets"`
+		ActiveRevision    uint64         `json:"activeRevision"`
+		RunningRevision   uint64         `json:"runningRevision"`
+		PendingRestart    bool           `json:"pendingRestart"`
+	}
+	if err := c.get(ctx, "/admin/v1/config/providers", nil, &module); err != nil {
+		return snap, err
+	}
+	snap.Value = module.Value
+	snap.ConfiguredSecrets = module.ConfiguredSecrets
+	snap.ActiveRevision = module.ActiveRevision
+	snap.RunningRevision = module.RunningRevision
+	snap.PendingRestart = module.PendingRestart
+	return snap, nil
+}
+
+// LoadMCP 读取 MCP 模块。
+func (c *Client) LoadMCP(ctx context.Context) (MCPSnapshot, error) {
+	var snap MCPSnapshot
+	var module struct {
+		Value             MCPValue `json:"value"`
+		ConfiguredSecrets []string `json:"configuredSecrets"`
+		ActiveRevision    uint64   `json:"activeRevision"`
+		RunningRevision   uint64   `json:"runningRevision"`
+		PendingRestart    bool     `json:"pendingRestart"`
+	}
+	if err := c.get(ctx, "/admin/v1/config/mcp", nil, &module); err != nil {
+		return snap, err
+	}
+	snap.Value = module.Value
+	snap.ConfiguredSecrets = module.ConfiguredSecrets
+	snap.ActiveRevision = module.ActiveRevision
+	snap.RunningRevision = module.RunningRevision
+	snap.PendingRestart = module.PendingRestart
+	return snap, nil
+}
+
+// SaveModule 基于 active revision 保存任意配置模块并生成候选版本。
+func (c *Client) SaveModule(
+	ctx context.Context,
+	module string,
+	value any,
+	secrets map[string]string,
+	clearSecrets []string,
+	expectedRevision uint64,
+	note string,
+) (ModuleSaveResult, error) {
 	var result ModuleSaveResult
 	payload, err := json.Marshal(struct {
-		Value AgentsValue `json:"value"`
-		Note  string      `json:"note,omitempty"`
+		Value        any               `json:"value"`
+		Secrets      map[string]string `json:"secrets,omitempty"`
+		ClearSecrets []string          `json:"clear_secrets,omitempty"`
+		Note         string            `json:"note,omitempty"`
 	}{
-		Value: value,
-		Note:  note,
+		Value:        value,
+		Secrets:      secrets,
+		ClearSecrets: clearSecrets,
+		Note:         note,
 	})
 	if err != nil {
-		return result, fmt.Errorf("编码 Agent 配置: %w", err)
+		return result, fmt.Errorf("编码 %s 配置: %w", module, err)
 	}
-	if err := c.request(ctx, http.MethodPut, "/admin/v1/config/agents", nil, payload, expectedRevision, &result); err != nil {
+	if err := c.request(ctx, http.MethodPut, "/admin/v1/config/"+module, nil, payload, expectedRevision, &result); err != nil {
 		return result, err
 	}
 	return result, nil

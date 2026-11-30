@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -427,6 +428,380 @@ func TestAgentViewCanRetryFailedInitialLoad(t *testing.T) {
 	})
 }
 
+func TestProviderViewShowsSecretStatusAndPublishesUpdates(t *testing.T) {
+	key := bytes.Repeat([]byte{0x62}, 32)
+	var saveBody struct {
+		Value        api.ProvidersValue `json:"value"`
+		Secrets      map[string]string  `json:"secrets"`
+		ClearSecrets []string           `json:"clear_secrets"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/admin/v1/config/providers":
+			if err := json.NewDecoder(r.Body).Decode(&saveBody); err != nil {
+				t.Errorf("decode provider body: %v", err)
+			}
+			io.WriteString(w, `{"data":{"revision":8,"activeRevision":7,"runningRevision":7,"pendingRestart":false}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/v1/config/revisions/8/activate":
+			io.WriteString(w, `{"data":{"activeRevision":8,"runningRevision":7,"pendingRestart":true,"applyMode":"restart"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	a := testApp(api.Overview{}, nil)
+	a.newClient = func(context.Context) (*api.Client, error) {
+		return api.New(server.URL, key)
+	}
+	seedProviders(a, api.ProvidersSnapshot{
+		ActiveRevision:  7,
+		RunningRevision: 7,
+		Value: api.ProvidersValue{
+			Provider: "openai",
+			Providers: map[string]api.Provider{
+				"openai":    {Provider: "openai", APIBaseURL: "https://api.openai.com/v1", DefaultModel: "gpt-5"},
+				"anthropic": {Provider: "anthropic", DefaultModel: "claude-sonnet"},
+			},
+		},
+		ConfiguredSecrets: []string{"providers.openai.api_key"},
+	})
+	a.store.SetPage(state.PageProviders)
+	tt := ui.NewTester(a.view, 1120, 760)
+	for _, text := range []string{
+		"Provider 配置", "openai", "anthropic", "https://api.openai.com/v1",
+		"gpt-5", "已配置", "未配置", "编辑 openai",
+	} {
+		if !tt.HasText(text) {
+			t.Errorf("view has no %q; texts: %q", text, tt.Texts())
+		}
+	}
+
+	a.store.UpdateProviderDraft(state.ProviderDraft{
+		OriginalName:     "openai",
+		Name:             "openai",
+		Kind:             "openai",
+		APIBaseURL:       "https://api.openai.com/v1",
+		DefaultModel:     "gpt-5",
+		APIKey:           "sk-new",
+		APIKeyConfigured: true,
+		IsDefault:        true,
+	})
+	tt.Frame()
+	if err := tt.Click("保存候选"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		return a.store.Snapshot().Providers.CandidateRevision == 8
+	})
+	if saveBody.Secrets["providers.openai.api_key"] != "sk-new" || len(saveBody.ClearSecrets) != 0 {
+		t.Fatalf("provider secret body = %+v", saveBody)
+	}
+	tt.Frame()
+	if err := tt.Click("激活候选"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		return a.store.Snapshot().Providers.ActiveRevision == 8
+	})
+}
+
+func TestProviderValueSupportsClearingSecret(t *testing.T) {
+	page := state.ProviderPage{
+		DefaultProvider: "openai",
+		Items: []state.ProviderItem{{
+			Name:             "openai",
+			Value:            api.Provider{Provider: "openai", DefaultModel: "gpt-5"},
+			SecretConfigured: true,
+		}},
+	}
+	value, secrets, clearSecrets, configured := providersValue(page, state.ProviderDraft{
+		OriginalName:     "openai",
+		Name:             "openai",
+		Kind:             "openai",
+		DefaultModel:     "gpt-5",
+		APIKeyConfigured: true,
+		ClearAPIKey:      true,
+		IsDefault:        true,
+	})
+	if value.Provider != "openai" || len(secrets) != 0 ||
+		len(clearSecrets) != 1 || clearSecrets[0] != "providers.openai.api_key" || configured {
+		t.Fatalf("value=%+v secrets=%+v clear=%q configured=%v", value, secrets, clearSecrets, configured)
+	}
+}
+
+func TestProviderRejectsDuplicateNameWithoutOverwriting(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedProviders(a, api.ProvidersSnapshot{
+		ActiveRevision:  7,
+		RunningRevision: 7,
+		Value: api.ProvidersValue{
+			Provider:  "openai",
+			Providers: map[string]api.Provider{"openai": {Provider: "openai", DefaultModel: "gpt-5"}},
+		},
+	})
+	a.store.SetPage(state.PageProviders)
+	a.store.UpdateProviderDraft(state.ProviderDraft{
+		New:          true,
+		Name:         "openai",
+		Kind:         "openai",
+		DefaultModel: "gpt-5",
+	})
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("保存候选"); err != nil {
+		t.Fatal(err)
+	}
+	page := a.store.Snapshot().Providers
+	if !strings.Contains(page.Err, "config_invalid") ||
+		len(page.FieldErrors) != 1 ||
+		page.FieldErrors[0].Message != "Provider 名称已存在" {
+		t.Fatalf("duplicate provider error = %+v", page)
+	}
+}
+
+func TestProviderAndMCPViewsFitMinimumWindow(t *testing.T) {
+	provider := testApp(api.Overview{}, nil)
+	seedProviders(provider, api.ProvidersSnapshot{
+		ActiveRevision:  7,
+		RunningRevision: 7,
+		Value: api.ProvidersValue{
+			Provider:  "openai",
+			Providers: map[string]api.Provider{"openai": {Provider: "openai", DefaultModel: "gpt-5"}},
+		},
+	})
+	provider.store.SetPage(state.PageProviders)
+	tt := ui.NewTester(provider.view, 760, 520)
+	tt.Frame()
+	rect, ok := tt.Find("编辑 openai")
+	if !ok || rect.W <= 0 || rect.H <= 0 {
+		t.Fatalf("provider inspector is not visible at minimum window: %+v, found=%v", rect, ok)
+	}
+
+	mcp := testApp(api.Overview{}, nil)
+	seedMCP(mcp, api.MCPSnapshot{
+		ActiveRevision:  9,
+		RunningRevision: 9,
+		Value: api.MCPValue{MCP: []api.MCPServer{{
+			Name: "tools", Enabled: true, Command: "npx",
+		}}},
+	})
+	mcp.store.SetPage(state.PageMCP)
+	tt = ui.NewTester(mcp.view, 760, 520)
+	tt.Frame()
+	rect, ok = tt.Find("编辑 tools")
+	if !ok || rect.W <= 0 || rect.H <= 0 {
+		t.Fatalf("MCP inspector is not visible at minimum window: %+v, found=%v", rect, ok)
+	}
+}
+
+func TestMCPViewShowsBothModesAndSecretState(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedMCP(a, api.MCPSnapshot{
+		ActiveRevision:  9,
+		RunningRevision: 9,
+		Value: api.MCPValue{MCP: []api.MCPServer{
+			{
+				Name:    "tools",
+				Enabled: true,
+				Command: "npx",
+				Args:    []string{"-y", "tools"},
+				Env:     map[string]string{"TOKEN": "[REDACTED]"},
+				Auth:    "[REDACTED]",
+			},
+			{
+				Name:    "web",
+				Enabled: true,
+				URL:     "https://mcp.example.com",
+				Headers: map[string]string{"Authorization": "[REDACTED]"},
+			},
+		}},
+		ConfiguredSecrets: []string{
+			"mcp.tools.auth",
+			"mcp.tools.env.TOKEN",
+			"mcp.web.http_headers.Authorization",
+		},
+	})
+	a.store.SetPage(state.PageMCP)
+	tt := ui.NewTester(a.view, 1120, 760)
+	for _, text := range []string{
+		"MCP 配置", "tools", "stdio", "启用", "npx", "web", "HTTP",
+		"https://mcp.example.com", "编辑 tools", "已配置",
+	} {
+		if !tt.HasText(text) {
+			t.Errorf("view has no %q; texts: %q", text, tt.Texts())
+		}
+	}
+	if env := a.store.Snapshot().MCP.Draft.Env; len(env) != 1 || env[0].Key != "TOKEN" {
+		t.Fatalf("stdio env keys = %+v", env)
+	}
+	a.store.SelectMCP("web")
+	tt.Frame()
+	for _, text := range []string{"编辑 web", "URL", "Headers", "添加 Header"} {
+		if !tt.HasText(text) {
+			t.Errorf("HTTP inspector has no %q; texts: %q", text, tt.Texts())
+		}
+	}
+	if headers := a.store.Snapshot().MCP.Draft.Headers; len(headers) != 1 || headers[0].Key != "Authorization" {
+		t.Fatalf("HTTP header keys = %+v", headers)
+	}
+}
+
+func TestMCPValueWritesSecretsAndSupportsDeleteErrors(t *testing.T) {
+	page := state.MCPPage{
+		Items: []state.MCPItem{{
+			Config: api.MCPServer{
+				Name:    "tools",
+				Enabled: true,
+				Command: "npx",
+				Env:     map[string]string{"TOKEN": ""},
+			},
+			AuthConfigured: true,
+		}},
+		ConfiguredSecrets: map[string]bool{
+			"mcp.tools.auth":      true,
+			"mcp.tools.env.TOKEN": true,
+		},
+	}
+	value, secrets, clearSecrets := mcpValue(page, state.MCPDraft{
+		OriginalName:   "tools",
+		Name:           "tools",
+		Mode:           "stdio",
+		Enabled:        true,
+		Command:        "npx",
+		Args:           "-y\ntools",
+		Env:            []state.KeyValueDraft{{Key: "TOKEN"}, {Key: "API_KEY", Value: "secret-value"}},
+		Auth:           "auth-value",
+		AuthConfigured: true,
+	})
+	if len(value.MCP) != 1 ||
+		value.MCP[0].Command != "npx" ||
+		len(value.MCP[0].Args) != 2 ||
+		secrets["mcp.tools.auth"] != "auth-value" ||
+		secrets["mcp.tools.env.API_KEY"] != "secret-value" ||
+		len(clearSecrets) != 0 {
+		t.Fatalf("value=%+v secrets=%+v clear=%q", value, secrets, clearSecrets)
+	}
+
+	_, _, clearSecrets = mcpValue(page, state.MCPDraft{
+		OriginalName: "tools",
+		Name:         "tools",
+		Mode:         "stdio",
+		Enabled:      true,
+		Command:      "npx",
+	})
+	if len(clearSecrets) != 1 || clearSecrets[0] != "mcp.tools.env.TOKEN" {
+		t.Fatalf("deleted env clear paths = %q", clearSecrets)
+	}
+
+	a := testApp(api.Overview{}, nil)
+	seedMCP(a, api.MCPSnapshot{
+		ActiveRevision:  9,
+		RunningRevision: 9,
+		Value:           api.MCPValue{MCP: []api.MCPServer{{Name: "tools", Enabled: true}}},
+	})
+	a.store.SetPage(state.PageMCP)
+	a.store.BeginMCPAction()
+	a.store.FailMCPAction(&api.APIError{
+		Status:  http.StatusUnprocessableEntity,
+		Code:    "config_invalid",
+		Message: "配置校验失败",
+		Fields: []api.ErrorField{{
+			Path:    "agents[0].mcp[0]",
+			Message: `MCP "tools" is not defined`,
+		}},
+	})
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText("config_invalid") || !tt.HasText(`agents[0].mcp[0]: MCP "tools" is not defined`) {
+		t.Fatalf("MCP reference error is missing: %q", tt.Texts())
+	}
+}
+
+func TestMCPValueSupportsHTTPHeaders(t *testing.T) {
+	page := state.MCPPage{}
+	value, secrets, clearSecrets := mcpValue(page, state.MCPDraft{
+		New:     true,
+		Name:    "web",
+		Mode:    "http",
+		Enabled: true,
+		URL:     "https://mcp.example.com",
+		Headers: []state.KeyValueDraft{{Key: "Authorization", Value: "Bearer token"}},
+	})
+	if len(value.MCP) != 1 ||
+		value.MCP[0].URL != "https://mcp.example.com" ||
+		value.MCP[0].Headers["Authorization"] != "" ||
+		secrets["mcp.web.http_headers.Authorization"] != "Bearer token" ||
+		len(clearSecrets) != 0 {
+		t.Fatalf("value=%+v secrets=%+v clear=%q", value, secrets, clearSecrets)
+	}
+}
+
+func TestMCPViewSavesStdioEnvSecret(t *testing.T) {
+	key := bytes.Repeat([]byte{0x63}, 32)
+	var saveBody struct {
+		Value   api.MCPValue      `json:"value"`
+		Secrets map[string]string `json:"secrets"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPut && r.URL.Path == "/admin/v1/config/mcp" {
+			if err := json.NewDecoder(r.Body).Decode(&saveBody); err != nil {
+				t.Errorf("decode MCP body: %v", err)
+			}
+			io.WriteString(w, `{"data":{"revision":10,"activeRevision":9,"runningRevision":9,"pendingRestart":false}}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	a := testApp(api.Overview{}, nil)
+	a.newClient = func(context.Context) (*api.Client, error) {
+		return api.New(server.URL, key)
+	}
+	seedMCP(a, api.MCPSnapshot{
+		ActiveRevision:  9,
+		RunningRevision: 9,
+		Value: api.MCPValue{MCP: []api.MCPServer{{
+			Name:    "tools",
+			Enabled: true,
+			Command: "npx",
+			Env:     map[string]string{"TOKEN": ""},
+		}}},
+		ConfiguredSecrets: []string{"mcp.tools.env.TOKEN"},
+	})
+	a.store.SetPage(state.PageMCP)
+	tt := ui.NewTester(a.view, 1120, 1100)
+	a.store.UpdateMCPDraft(state.MCPDraft{
+		OriginalName: "tools",
+		Name:         "tools",
+		Mode:         "stdio",
+		Enabled:      true,
+		Command:      "npx",
+		Args:         "-y\ntools",
+		Env: []state.KeyValueDraft{
+			{Key: "TOKEN"},
+			{Key: "API_KEY", Value: "new-secret"},
+		},
+	})
+	tt.Frame()
+	if err := tt.Click("保存候选"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && a.store.Snapshot().MCP.CandidateRevision != 10 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if page := a.store.Snapshot().MCP; page.CandidateRevision != 10 {
+		t.Fatalf("candidate was not saved: %+v", page)
+	}
+	if saveBody.Secrets["mcp.tools.env.API_KEY"] != "new-secret" ||
+		saveBody.Value.MCP[0].Env["API_KEY"] != "" ||
+		saveBody.Value.MCP[0].Command != "npx" {
+		t.Fatalf("MCP save body = %+v", saveBody)
+	}
+}
+
 func TestViewRendersLoadErrorAndRetry(t *testing.T) {
 	a := testApp(api.Overview{}, errors.New("读取运行状态: 连接被拒绝"))
 	tt := ui.NewTester(a.view, 760, 520)
@@ -483,6 +858,20 @@ func seedAgents(a *app, snapshot api.AgentsSnapshot) {
 		panic("agent load already in progress")
 	}
 	a.store.FinishAgents(snapshot, nil)
+}
+
+func seedProviders(a *app, snapshot api.ProvidersSnapshot) {
+	if !a.store.BeginProvidersLoad() {
+		panic("provider load already in progress")
+	}
+	a.store.FinishProviders(snapshot, nil)
+}
+
+func seedMCP(a *app, snapshot api.MCPSnapshot) {
+	if !a.store.BeginMCPLoad() {
+		panic("MCP load already in progress")
+	}
+	a.store.FinishMCP(snapshot, nil)
 }
 
 func waitFor(t *testing.T, done func() bool) {
