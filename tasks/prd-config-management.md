@@ -159,7 +159,7 @@
 
 **Acceptance Criteria:**
 
-- [ ] 独立 `config-admin` Go module 可用 `go tool mygo dev` 启动。
+- [ ] 独立 `cmd/app` Go module 可用 `go tool mygo dev` 启动。
 - [ ] `go tool mygo build` 可生成当前平台原生应用。
 - [ ] 应用使用 MyGo `package ui`，不包含 WebView、HTML 或 JavaScript。
 - [ ] Sidebar 包含概览、Agent、Provider、MCP、Channel、运行参数和发布历史。

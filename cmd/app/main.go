@@ -13,9 +13,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/kinwyb/buibuiCodex/config-admin/internal/api"
-	"github.com/kinwyb/buibuiCodex/config-admin/internal/state"
-	"github.com/kinwyb/buibuiCodex/config-admin/internal/views"
+	"github.com/kinwyb/buibuiCodex/cmd/app/internal/api"
+	"github.com/kinwyb/buibuiCodex/cmd/app/internal/state"
+	"github.com/kinwyb/buibuiCodex/cmd/app/internal/views"
 )
 
 const adminClientFile = "admin-client.json"
@@ -96,7 +96,7 @@ func main() {
 			Height:    760,
 			MinWidth:  760,
 			MinHeight: 520,
-			StateKey:  "config-admin",
+			StateKey:  "app",
 			Content:   ui.View(a.view),
 		})
 		a.reload()

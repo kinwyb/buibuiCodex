@@ -68,7 +68,7 @@ Status: Under review
 ### 系统边界
 
 ```text
-config-admin
+cmd/app
 MyGo 原生 Go 应用
         │
         │ HTTPS + AES-GCM 认证信封
@@ -617,7 +617,7 @@ core/adminapi/
 cmd/configctl/
 └── main.go               [NEW: import、validate、activate、export、derive-auth-key]
 
-config-admin/
+cmd/app/
 ├── main.go               [NEW: MyGo 应用入口]
 ├── mygo.json             [NEW: 原生应用元数据]
 ├── resources/icon.png    [NEW: 应用图标]
@@ -627,7 +627,7 @@ config-admin/
 └── internal/pages/       [NEW: 七个配置模块]
 ```
 
-`core/adminapi` 不能导入 `core/ws`。`config-admin` 是独立 Go module，只依赖 REST DTO 和 MyGo，不依赖服务端内部包。
+`core/adminapi` 不能导入 `core/ws`。`cmd/app` 是独立 Go module，只依赖 REST DTO 和 MyGo，不依赖服务端内部包。
 
 ## Rationale / 理由与取舍
 
@@ -718,7 +718,7 @@ config-admin/
 
 ### 阶段五：实现 MyGo 原生管理端
 
-- 新建 `config-admin` 独立 Go module。
+- 新建 `cmd/app` 独立 Go module。
 - 使用 `go tool mygo dev` 和 `go tool mygo build`。
 - 建立 Sidebar、Toolbar、Table、SplitView Inspector 和 Dialog。
 - 完成概览、Agent、Provider、MCP、Channel、运行参数和发布历史。

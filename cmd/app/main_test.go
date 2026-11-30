@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/kinwyb/buibuiCodex/config-admin/internal/api"
-	"github.com/kinwyb/buibuiCodex/config-admin/internal/state"
+	"github.com/kinwyb/buibuiCodex/cmd/app/internal/api"
+	"github.com/kinwyb/buibuiCodex/cmd/app/internal/state"
 )
 
 func TestOverviewViewShowsVersionsCountsAndModules(t *testing.T) {

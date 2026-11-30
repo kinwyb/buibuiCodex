@@ -3,7 +3,7 @@ package state
 import (
 	"sync"
 
-	"github.com/kinwyb/buibuiCodex/config-admin/internal/api"
+	"github.com/kinwyb/buibuiCodex/cmd/app/internal/api"
 )
 
 type Page string

@@ -1,4 +1,4 @@
-module github.com/kinwyb/buibuiCodex/config-admin
+module github.com/kinwyb/buibuiCodex/cmd/app
 
 go 1.27.1
 

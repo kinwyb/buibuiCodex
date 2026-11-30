@@ -1,6 +1,6 @@
 {
   "name": "Buibui Config Admin",
-  "identifier": "com.kinwyb.buibui.config-admin",
+  "identifier": "com.kinwyb.buibui.app",
   "version": "0.1.0",
   "out": "build"
 }
