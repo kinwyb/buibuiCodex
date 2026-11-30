@@ -9,10 +9,51 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/db"
 )
+
+type revisionSummary struct {
+	Revision  uint64    `json:"revision"`
+	CreatedAt time.Time `json:"createdAt"`
+	Note      string    `json:"note"`
+	CreatedBy string    `json:"createdBy"`
+	Active    bool      `json:"active"`
+	Running   bool      `json:"running"`
+}
+
+func (s *Server) handleConfigRevisions(w http.ResponseWriter, r *http.Request) {
+	revisions, err := s.opts.Config.ListRevisions(r.Context())
+	if err != nil {
+		writeConfigServiceError(w, err)
+		return
+	}
+	activeRevision, err := s.opts.Config.ActiveRevision(r.Context())
+	if err != nil {
+		writeConfigServiceError(w, err)
+		return
+	}
+
+	items := make([]revisionSummary, 0, len(revisions))
+	for _, revision := range revisions {
+		items = append(items, revisionSummary{
+			Revision:  revision.ID,
+			CreatedAt: revision.CreatedAt,
+			Note:      revision.Note,
+			CreatedBy: revision.CreatedBy,
+			Active:    revision.ID == activeRevision,
+			Running:   revision.ID == s.opts.RunningRevision,
+		})
+	}
+	writeJSON(w, http.StatusOK, dataResponse{Data: map[string]any{
+		"revisions":       items,
+		"activeRevision":  activeRevision,
+		"runningRevision": s.opts.RunningRevision,
+		"pendingRestart":  activeRevision != s.opts.RunningRevision,
+	}})
+}
 
 func (s *Server) handleConfigModule(w http.ResponseWriter, r *http.Request) {
 	moduleName := r.PathValue("module")

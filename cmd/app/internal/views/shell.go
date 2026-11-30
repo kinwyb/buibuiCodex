@@ -62,6 +62,12 @@ type Actions struct {
 	DiscardRuntime      func()
 	SaveRuntime         func()
 	ActivateRuntime     func()
+	ReloadHistory       func()
+	SelectHistory       func(uint64)
+	RequestHistory      func(uint64)
+	CancelHistory       func()
+	ActivateHistory     func()
+	HistoryList         *ui.ListState
 }
 
 // Shell 构建 Sidebar、Toolbar 和当前页面。
@@ -100,7 +106,7 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 					case state.PageRuntime:
 						runtimePage(c, s.Runtime, actions)
 					case state.PageHistory:
-						modulePlaceholder(c, "发布历史", "发布历史模块")
+						historyPage(c, s.History, actions)
 					default:
 						overviewPage(c, s.Overview)
 					}
@@ -151,6 +157,8 @@ func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 		reload = actions.ReloadChannels
 	case state.PageRuntime:
 		reload = actions.ReloadRuntime
+	case state.PageHistory:
+		reload = actions.ReloadHistory
 	}
 	ui.Toolbar(c, func() {
 		ui.Text(c, "配置管理").Bold()
@@ -187,6 +195,8 @@ func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 			disabled = disabled || s.Channels.Loading || s.Channels.Busy || s.Channels.Dirty
 		case state.PageRuntime:
 			disabled = disabled || s.Runtime.Loading || s.Runtime.Busy || s.Runtime.Dirty
+		case state.PageHistory:
+			disabled = disabled || s.History.Loading || s.History.Busy
 		}
 		if ui.Button(c, "刷新").Disabled(disabled).Clicked() && reload != nil {
 			reload()
@@ -221,6 +231,11 @@ func revisionState(s state.Snapshot) (active, running uint64, loaded, pending bo
 			s.Runtime.RunningRevision,
 			true,
 			s.Runtime.PendingRestart || s.Runtime.ActiveRevision != s.Runtime.RunningRevision
+	case s.Page == state.PageHistory && s.History.Loaded:
+		return s.History.ActiveRevision,
+			s.History.RunningRevision,
+			true,
+			s.History.PendingRestart || s.History.ActiveRevision != s.History.RunningRevision
 	}
 	return s.Overview.ActiveRevision,
 		s.Overview.RunningRevision,
@@ -512,7 +527,7 @@ func agentInspector(c *ui.Context, page state.AgentPage, actions Actions) {
 				ui.Combobox(c, &draft.Provider, page.ProviderOptions).OnChange(update)
 			})
 			ui.Field(c, "模型", func() {
-				ui.TextInput(c, &draft.Model).OnChange(update)
+				ui.TextInput(c, &draft.Model).Label("Agent 模型").OnChange(update)
 			})
 			ui.Field(c, "Docker 镜像", func() {
 				ui.TextInput(c, &draft.DockerImage).OnChange(update)

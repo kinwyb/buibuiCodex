@@ -31,6 +31,7 @@ type Snapshot struct {
 	MCP       MCPPage
 	Channels  ChannelPage
 	Runtime   RuntimePage
+	History   HistoryPage
 	Loading   bool
 	Err       string
 }
@@ -82,6 +83,7 @@ type Store struct {
 	mcp       MCPPage
 	channels  ChannelPage
 	runtime   RuntimePage
+	history   HistoryPage
 	loading   bool
 	err       string
 }
@@ -101,6 +103,7 @@ func (s *Store) Snapshot() Snapshot {
 		MCP:       cloneMCPPage(s.mcp),
 		Channels:  cloneChannelPage(s.channels),
 		Runtime:   cloneRuntimePage(s.runtime),
+		History:   cloneHistoryPage(s.history),
 		Loading:   s.loading,
 		Err:       s.err,
 	}

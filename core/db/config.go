@@ -173,7 +173,10 @@ func (s *configStorage) GetRevision(ctx context.Context, revisionID uint64) (*Co
 
 func (s *configStorage) ListRevisions(ctx context.Context) ([]ConfigRevision, error) {
 	var revisions []ConfigRevision
-	if err := s.db.WithContext(ctx).Order("id DESC").Find(&revisions).Error; err != nil {
+	if err := s.db.WithContext(ctx).
+		Select("id", "schema_version", "checksum", "note", "created_by", "created_at").
+		Order("id DESC").
+		Find(&revisions).Error; err != nil {
 		return nil, err
 	}
 	return revisions, nil

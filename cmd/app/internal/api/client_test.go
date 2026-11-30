@@ -242,6 +242,49 @@ func TestClientLoadAgentsFiltersDisabledMCP(t *testing.T) {
 	}
 }
 
+func TestClientLoadsRevisionHistory(t *testing.T) {
+	key := bytes.Repeat([]byte{0x58}, 32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := verifySignedRequest(r, key); err != nil {
+			t.Errorf("request %s: %v", r.URL.Path, err)
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/admin/v1/config/revisions" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"data":{
+			"revisions":[
+				{"revision":13,"createdAt":"2026-11-30T06:00:00Z","note":"candidate","createdBy":"admin-key","active":false,"running":false},
+				{"revision":12,"createdAt":"2026-11-30T05:00:00Z","note":"rollback target","createdBy":"admin-key","active":true,"running":true}
+			],
+			"activeRevision":12,
+			"runningRevision":11,
+			"pendingRestart":true
+		}}`)
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := client.LoadRevisions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Revisions) != 2 ||
+		history.Revisions[1].Revision != 12 ||
+		history.Revisions[1].Note != "rollback target" ||
+		!history.Revisions[1].Active ||
+		history.Revisions[0].CreatedAt.IsZero() ||
+		history.ActiveRevision != 12 ||
+		history.RunningRevision != 11 ||
+		!history.PendingRestart {
+		t.Fatalf("history = %+v", history)
+	}
+}
+
 func TestClientSavesModuleSecretMutations(t *testing.T) {
 	key := bytes.Repeat([]byte{0x55}, 32)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -48,6 +48,7 @@ func New(opts Options) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/v1/config", s.handleConfig)
+	mux.HandleFunc("GET /admin/v1/config/revisions", s.handleConfigRevisions)
 	mux.HandleFunc("GET /admin/v1/config/{module}", s.handleConfigModule)
 	mux.HandleFunc("PUT /admin/v1/config/{module}", s.handleConfigModuleUpdate)
 	mux.HandleFunc("POST /admin/v1/config/revisions/{id}/activate", s.handleActivateRevision)
