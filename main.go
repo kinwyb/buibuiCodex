@@ -16,7 +16,6 @@ import (
 	"github.com/kinwyb/buibuiCodex/core"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws"
@@ -41,39 +40,17 @@ func main() {
 		slog.Error("load config failed: ", "error", err)
 		return
 	}
-	if err = cfg.BootstrapConfig.Validate(); err != nil {
-		slog.Error("validate bootstrap config failed", "error", err)
-		return
-	}
 	initLog(cfg.Log)
-	if cfg.RuntimeConfigSource != config.RuntimeConfigSourceFile {
-		slog.Error(
-			"load runtime config failed",
-			"field", "runtime_config_source",
-			"error", "database runtime source is not available yet",
-		)
+	loaded, err := loadRuntimeConfig(ctx, cfg, os.Getenv)
+	if err != nil {
+		slog.Error("load runtime config failed", "error", err)
 		return
 	}
-	if err = cfg.RuntimeConfig.ValidateRuntime(); err != nil {
-		slog.Error("validate runtime config failed", "error", err)
-		return
-	}
+	logLoadedRuntimeConfig(loaded)
+	runtimeCfg := loaded.Config
+	dataStorage := loaded.Data
 	msgBus := bus.NewMessageBus(100)
 
-	var dataStorage *db.Data
-	if cfg.DataBase != nil {
-		ms, err := db.NewMysqlStorage(cfg.DataBase.Username, cfg.DataBase.Password, cfg.DataBase.Server, cfg.DataBase.Database)
-		if err != nil {
-			panic(err)
-		}
-		dataStorage = db.NewData(ms)
-	} else {
-		sqlite, err := db.NewSQLiteStorage(filepath.Join(cfg.Workspace, "buibui.db"))
-		if err != nil {
-			panic(err)
-		}
-		dataStorage = db.NewData(sqlite)
-	}
 	manager := core.NewManager(msgBus, dataStorage)
 	defer manager.Stop()
 	// 界面工具（ui_observe / ui_act）：必须在 InitFromConfig 之前注册，
@@ -81,13 +58,13 @@ func main() {
 	uiBridge := core.NewUIBridge()
 	uiBridge.SetAgentTmpDir(manager.AgentTmpDir)
 	core.RegisterUITools(uiBridge)
-	err = manager.InitFromConfig(ctx, &cfg.ManagerConfig)
+	err = manager.InitFromConfig(ctx, &runtimeCfg.ManagerConfig)
 	if err != nil {
 		slog.Error("register agents failed ", "error", err)
 		return
 	}
 
-	mcpConfig := cfg.McpServer
+	mcpConfig := runtimeCfg.McpServer
 	mcpConfig.SetDefaults()
 	ms := mcp.NewMcp(&mcp.Config{
 		Name:      mcpConfig.Name,
@@ -112,10 +89,10 @@ func main() {
 	// channel.Manager.SetDelegator 在 StartAll 之前注入。
 	channelManager := channel.NewManager(msgBus)
 	var wsServer *ws.Server
-	if cfg.WebSocket != nil && cfg.WebSocket.Enabled {
+	if runtimeCfg.WebSocket != nil && runtimeCfg.WebSocket.Enabled {
 		wsServer = ws.New(ws.Options{
-			Config:            cfg.WebSocket,
-			Delegation:        cfg.Delegation,
+			Config:            runtimeCfg.WebSocket,
+			Delegation:        runtimeCfg.Delegation,
 			Bus:               msgBus,
 			Canceller:         manager,
 			Approver:          manager,
@@ -136,7 +113,7 @@ func main() {
 		}
 	}
 	channelManager.SetDelegator(delegationBus)
-	if err = channelManager.InitializeFromConfig(ctx, cfg.Channels); err != nil {
+	if err = channelManager.InitializeFromConfig(ctx, runtimeCfg.Channels); err != nil {
 		slog.Error("init channel failed", "error", err)
 		return
 	}
@@ -181,6 +158,10 @@ func main() {
 		sig := <-sigChan
 		if sig != syscall.SIGHUP {
 			break
+		}
+		if cfg.RuntimeConfigSource != config.RuntimeConfigSourceFile {
+			slog.Info("SIGHUP ignored in database runtime mode")
+			continue
 		}
 		if err := reloadWxComDigitalTwinSwitches(cfgPath, channelManager); err != nil {
 			slog.Error("reload wxcom digital twin switches failed", "error", err)
