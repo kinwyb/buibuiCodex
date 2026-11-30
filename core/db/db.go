@@ -41,6 +41,7 @@ type Data struct {
 	storage IStorage
 	session ISession
 	cron    ITask
+	config  IConfig
 }
 
 func NewData(storage IStorage) *Data {
@@ -51,8 +52,10 @@ func NewData(storage IStorage) *Data {
 		db := storage.GetDB()
 		ret.session = newSessionStorage(db)
 		ret.cron = newTaskStorage(db)
+		ret.config = newConfigStorage(db)
 		ret.session.Init()
 		ret.cron.Init()
+		ret.config.Init()
 	}
 	return ret
 }
@@ -69,6 +72,13 @@ func (d *Data) Cron() ITask {
 		d.cron = &taskDefaultStorage{}
 	}
 	return d.cron
+}
+
+func (d *Data) Config() IConfig {
+	if d.config == nil {
+		d.config = &configDefaultStorage{}
+	}
+	return d.config
 }
 
 func (d *Data) Close() {
