@@ -7,13 +7,17 @@ import (
 )
 
 type Config struct {
+	RuntimeConfig
+	BootstrapConfig
+}
+
+// RuntimeConfig 包含业务对象初始化所需的运行配置。
+type RuntimeConfig struct {
 	ManagerConfig
 	Channels   *ChannelsConfig   `json:"channels"`
-	Log        *LogConfig        `json:"log"`        // 日志配置
 	WebSocket  *WebSocketConfig  `json:"websocket"`  // WebSocket 服务配置
 	Delegation *DelegationConfig `json:"delegation"` // 数字分身总开关与来源路由
 	McpServer  *MCPServerConfig  `json:"mcp_server"`
-	DataBase   *DBConfig         `json:"database"`
 }
 
 type DBConfig struct {
@@ -85,6 +89,8 @@ func Load(path string) (*Config, error) {
 	if err := json.Unmarshal(content, &cfg); err != nil {
 		return nil, fmt.Errorf("failed to parse config file: %w", err)
 	}
+	cfg.BootstrapConfig.setDefaults()
+	cfg.ManagerConfig.Workspace = cfg.BootstrapConfig.Workspace
 
 	return &cfg, nil
 }
