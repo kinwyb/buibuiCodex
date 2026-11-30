@@ -242,6 +242,122 @@ func TestClientLoadAgentsFiltersDisabledMCP(t *testing.T) {
 	}
 }
 
+func TestClientSavesModuleSecretMutations(t *testing.T) {
+	key := bytes.Repeat([]byte{0x55}, 32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := verifySignedRequest(r, key); err != nil {
+			t.Errorf("request %s: %v", r.URL.Path, err)
+		}
+		if got := r.Header.Get("If-Match"); got != `"8"` {
+			t.Errorf("If-Match = %q", got)
+		}
+		var body struct {
+			Value        ProvidersValue    `json:"value"`
+			Secrets      map[string]string `json:"secrets"`
+			ClearSecrets []string          `json:"clear_secrets"`
+			Note         string            `json:"note"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		if body.Value.Provider != "openai" ||
+			body.Value.Providers["openai"].DefaultModel != "gpt-5" ||
+			body.Secrets["providers.openai.api_key"] != "sk-new" ||
+			len(body.ClearSecrets) != 1 ||
+			body.ClearSecrets[0] != "providers.anthropic.api_key" ||
+			body.Note != "rotate provider secrets" {
+			t.Errorf("save body = %#v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"data":{"revision":9,"activeRevision":8,"runningRevision":8,"pendingRestart":false}}`)
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.SaveModule(context.Background(), "providers", ProvidersValue{
+		Provider: "openai",
+		Providers: map[string]Provider{
+			"openai": {Provider: "openai", DefaultModel: "gpt-5"},
+		},
+	}, map[string]string{
+		"providers.openai.api_key": "sk-new",
+	}, []string{
+		"providers.anthropic.api_key",
+	}, 8, "rotate provider secrets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Revision != 9 {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestClientLoadsProviderAndMCPModules(t *testing.T) {
+	key := bytes.Repeat([]byte{0x56}, 32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := verifySignedRequest(r, key); err != nil {
+			t.Errorf("request %s: %v", r.URL.Path, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/admin/v1/config/providers":
+			io.WriteString(w, `{"data":{
+				"value":{
+					"provider":"openai",
+					"providers":{
+						"openai":{"provider":"openai","api_base_url":"https://api.openai.com/v1","default_model":"gpt-5"}
+					}
+				},
+				"configuredSecrets":["providers.openai.api_key"],
+				"activeRevision":7,
+				"runningRevision":6,
+				"pendingRestart":true
+			}}`)
+		case "/admin/v1/config/mcp":
+			io.WriteString(w, `{"data":{
+				"value":{"mcp":[
+					{"name":"tools","enabled":true,"command":"npx","args":["-y","tools"],"env":{"TOKEN":"[REDACTED]"},"auth":"[REDACTED]"},
+					{"name":"web","enabled":true,"url":"https://mcp.example.com"}
+				]},
+				"configuredSecrets":["mcp.tools.auth","mcp.tools.env.TOKEN"],
+				"activeRevision":7,
+				"runningRevision":6,
+				"pendingRestart":true
+			}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers, err := client.LoadProviders(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if providers.Value.Provider != "openai" ||
+		providers.Value.Providers["openai"].DefaultModel != "gpt-5" ||
+		len(providers.ConfiguredSecrets) != 1 {
+		t.Fatalf("providers = %+v", providers)
+	}
+	mcp, err := client.LoadMCP(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mcp.Value.MCP) != 2 ||
+		mcp.Value.MCP[0].Command != "npx" ||
+		mcp.Value.MCP[1].URL != "https://mcp.example.com" ||
+		len(mcp.ConfiguredSecrets) != 2 {
+		t.Fatalf("MCP = %+v", mcp)
+	}
+}
+
 func TestNewValidatesClientConfig(t *testing.T) {
 	key := bytes.Repeat([]byte{0x44}, 32)
 	for _, tt := range []struct {

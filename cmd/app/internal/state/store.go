@@ -24,11 +24,13 @@ const (
 
 // Snapshot 是 view 一次构建看到的状态副本。
 type Snapshot struct {
-	Page     Page
-	Overview api.Overview
-	Agents   AgentPage
-	Loading  bool
-	Err      string
+	Page      Page
+	Overview  api.Overview
+	Agents    AgentPage
+	Providers ProviderPage
+	MCP       MCPPage
+	Loading   bool
+	Err       string
 }
 
 // AgentDraft 是 Inspector 中正在编辑的 Agent 配置。
@@ -70,12 +72,14 @@ type AgentPage struct {
 
 // Store 保存原生界面状态，并允许 REST goroutine 安全地提交结果。
 type Store struct {
-	mu       sync.Mutex
-	page     Page
-	overview api.Overview
-	agents   AgentPage
-	loading  bool
-	err      string
+	mu        sync.Mutex
+	page      Page
+	overview  api.Overview
+	agents    AgentPage
+	providers ProviderPage
+	mcp       MCPPage
+	loading   bool
+	err       string
 }
 
 func New() *Store {
@@ -86,11 +90,13 @@ func (s *Store) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Snapshot{
-		Page:     s.page,
-		Overview: s.overview,
-		Agents:   cloneAgentPage(s.agents),
-		Loading:  s.loading,
-		Err:      s.err,
+		Page:      s.page,
+		Overview:  s.overview,
+		Agents:    cloneAgentPage(s.agents),
+		Providers: cloneProviderPage(s.providers),
+		MCP:       cloneMCPPage(s.mcp),
+		Loading:   s.loading,
+		Err:       s.err,
 	}
 }
 

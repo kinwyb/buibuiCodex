@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -26,18 +27,24 @@ type clientConfig struct {
 }
 
 type app struct {
-	store      *state.Store
-	load       func(context.Context) (api.Overview, error)
-	newClient  func(context.Context) (*api.Client, error)
-	agentSplit float32
-	agentList  ui.ListState
-	win        *mygo.Window
+	store         *state.Store
+	load          func(context.Context) (api.Overview, error)
+	newClient     func(context.Context) (*api.Client, error)
+	agentSplit    float32
+	agentList     ui.ListState
+	providerSplit float32
+	providerList  ui.ListState
+	mcpSplit      float32
+	mcpList       ui.ListState
+	win           *mygo.Window
 }
 
 func newApp() *app {
 	a := &app{
-		store:      state.New(),
-		agentSplit: 520,
+		store:         state.New(),
+		agentSplit:    520,
+		providerSplit: 520,
+		mcpSplit:      520,
 	}
 	a.load = a.loadFromUserData
 	a.newClient = a.clientFromUserData
@@ -46,17 +53,36 @@ func newApp() *app {
 
 func (a *app) view(c *ui.Context) {
 	views.Shell(c, a.store.Snapshot(), views.Actions{
-		SetPage:          a.setPage,
-		Reload:           a.reload,
-		ReloadAgents:     a.reloadAgents,
-		SelectAgent:      a.store.SelectAgent,
-		DiscardAgent:     a.store.DiscardAgentDraft,
-		NewAgent:         a.store.NewAgent,
-		UpdateAgentDraft: a.store.UpdateAgentDraft,
-		SaveAgent:        a.saveAgent,
-		ActivateAgent:    a.activateAgent,
-		AgentSplit:       &a.agentSplit,
-		AgentList:        &a.agentList,
+		SetPage:             a.setPage,
+		Reload:              a.reload,
+		ReloadAgents:        a.reloadAgents,
+		SelectAgent:         a.store.SelectAgent,
+		DiscardAgent:        a.store.DiscardAgentDraft,
+		NewAgent:            a.store.NewAgent,
+		UpdateAgentDraft:    a.store.UpdateAgentDraft,
+		SaveAgent:           a.saveAgent,
+		ActivateAgent:       a.activateAgent,
+		AgentSplit:          &a.agentSplit,
+		AgentList:           &a.agentList,
+		ReloadProviders:     a.reloadProviders,
+		SelectProvider:      a.store.SelectProvider,
+		DiscardProvider:     a.store.DiscardProviderDraft,
+		NewProvider:         a.store.NewProvider,
+		UpdateProviderDraft: a.store.UpdateProviderDraft,
+		SaveProvider:        a.saveProvider,
+		ActivateProvider:    a.activateProvider,
+		ProviderSplit:       &a.providerSplit,
+		ProviderList:        &a.providerList,
+		ReloadMCP:           a.reloadMCP,
+		SelectMCP:           a.store.SelectMCP,
+		DiscardMCP:          a.store.DiscardMCPDraft,
+		NewMCP:              a.store.NewMCP,
+		UpdateMCPDraft:      a.store.UpdateMCPDraft,
+		SaveMCP:             a.saveMCP,
+		DeleteMCP:           a.deleteMCP,
+		ActivateMCP:         a.activateMCP,
+		MCPSplit:            &a.mcpSplit,
+		MCPList:             &a.mcpList,
 	})
 }
 
@@ -77,8 +103,13 @@ func (a *app) reload() {
 
 func (a *app) setPage(page state.Page) {
 	a.store.SetPage(page)
-	if page == state.PageAgents && !a.store.AgentsLoaded() {
+	switch {
+	case page == state.PageAgents && !a.store.AgentsLoaded():
 		a.reloadAgents()
+	case page == state.PageProviders && !a.store.ProvidersLoaded():
+		a.reloadProviders()
+	case page == state.PageMCP && !a.store.MCPLoaded():
+		a.reloadMCP()
 	}
 }
 
@@ -158,6 +189,208 @@ func (a *app) activateAgent() {
 	}()
 }
 
+func (a *app) reloadProviders() {
+	if !a.store.BeginProvidersLoad() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err != nil {
+			a.store.FinishProviders(api.ProvidersSnapshot{}, err)
+		} else {
+			snapshot, loadErr := client.LoadProviders(ctx)
+			a.store.FinishProviders(snapshot, loadErr)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) saveProvider(draft state.ProviderDraft) {
+	page := a.store.Snapshot().Providers
+	if draft.New {
+		for _, item := range page.Items {
+			if item.Name == draft.Name {
+				if a.store.BeginProviderAction() {
+					a.store.FailProviderAction(&api.APIError{
+						Status:  422,
+						Code:    "config_invalid",
+						Message: "配置校验失败",
+						Fields: []api.ErrorField{{
+							Path:    "providers." + draft.Name,
+							Message: "Provider 名称已存在",
+						}},
+					})
+				}
+				return
+			}
+		}
+	}
+	if !a.store.BeginProviderAction() {
+		return
+	}
+	value, secrets, clearSecrets, configured := providersValue(page, draft)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ModuleSaveResult
+			result, err = client.SaveModule(ctx, "providers", value, secrets, clearSecrets, page.ActiveRevision, draft.Note)
+			if err == nil {
+				a.store.FinishProviderSave(result, value, configured)
+			}
+		}
+		if err != nil {
+			a.store.FailProviderAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) activateProvider() {
+	page := a.store.Snapshot().Providers
+	if page.CandidateRevision == 0 || page.ActiveRevision == 0 || !a.store.BeginProviderAction() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ActivationResult
+			result, err = client.ActivateRevision(
+				ctx,
+				page.CandidateRevision,
+				page.ActiveRevision,
+				"从 MyGo Provider Inspector 激活",
+			)
+			if err == nil {
+				a.store.FinishProviderActivate(result)
+			}
+		}
+		if err != nil {
+			a.store.FailProviderAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) reloadMCP() {
+	if !a.store.BeginMCPLoad() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err != nil {
+			a.store.FinishMCP(api.MCPSnapshot{}, err)
+		} else {
+			snapshot, loadErr := client.LoadMCP(ctx)
+			a.store.FinishMCP(snapshot, loadErr)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) saveMCP(draft state.MCPDraft) {
+	if !a.store.BeginMCPAction() {
+		return
+	}
+	page := a.store.Snapshot().MCP
+	value, secrets, clearSecrets := mcpValue(page, draft)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ModuleSaveResult
+			result, err = client.SaveModule(ctx, "mcp", value, secrets, clearSecrets, page.ActiveRevision, draft.Note)
+			if err == nil {
+				a.store.FinishMCPSave(result, value, draft)
+			}
+		}
+		if err != nil {
+			a.store.FailMCPAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) deleteMCP() {
+	page := a.store.Snapshot().MCP
+	name := page.Selected
+	if name == "" || !a.store.BeginMCPAction() {
+		return
+	}
+	value := api.MCPValue{MCP: make([]api.MCPServer, 0, len(page.Items))}
+	for _, item := range page.Items {
+		if item.Config.Name != name {
+			value.MCP = append(value.MCP, item.Config)
+		}
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ModuleSaveResult
+			result, err = client.SaveModule(ctx, "mcp", value, nil, nil, page.ActiveRevision, "删除 MCP "+name)
+			if err == nil {
+				a.store.FinishMCPDelete(result, value, name)
+			}
+		}
+		if err != nil {
+			a.store.FailMCPAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) activateMCP() {
+	page := a.store.Snapshot().MCP
+	if page.CandidateRevision == 0 || page.ActiveRevision == 0 || !a.store.BeginMCPAction() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var result api.ActivationResult
+			result, err = client.ActivateRevision(
+				ctx,
+				page.CandidateRevision,
+				page.ActiveRevision,
+				"从 MyGo MCP Inspector 激活",
+			)
+			if err == nil {
+				a.store.FinishMCPActivate(result)
+			}
+		}
+		if err != nil {
+			a.store.FailMCPAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
 func agentsValue(page state.AgentPage, draft state.AgentDraft) api.AgentsValue {
 	value := api.AgentsValue{
 		Agent:  page.DefaultAgent,
@@ -192,6 +425,134 @@ func agentsValue(page state.AgentPage, draft state.AgentDraft) api.AgentsValue {
 		value.Agent = ""
 	}
 	return value
+}
+
+func providersValue(
+	page state.ProviderPage,
+	draft state.ProviderDraft,
+) (api.ProvidersValue, map[string]string, []string, bool) {
+	value := api.ProvidersValue{
+		Provider:  page.DefaultProvider,
+		Providers: make(map[string]api.Provider, len(page.Items)+1),
+	}
+	for _, item := range page.Items {
+		value.Providers[item.Name] = item.Value
+	}
+	if !draft.New {
+		delete(value.Providers, draft.OriginalName)
+	}
+	value.Providers[draft.Name] = api.Provider{
+		Provider:     draft.Kind,
+		APIBaseURL:   draft.APIBaseURL,
+		DefaultModel: draft.DefaultModel,
+	}
+	switch {
+	case draft.IsDefault:
+		value.Provider = draft.Name
+	case page.DefaultProvider == draft.OriginalName:
+		value.Provider = ""
+	}
+
+	var secrets map[string]string
+	var clearSecrets []string
+	configured := draft.APIKeyConfigured
+	path := state.SecretPath("providers", draft.Name, "api_key")
+	switch {
+	case draft.APIKey != "":
+		secrets = map[string]string{path: draft.APIKey}
+		configured = true
+	case draft.ClearAPIKey:
+		clearSecrets = []string{path}
+		configured = false
+	}
+	return value, secrets, clearSecrets, configured
+}
+
+func mcpValue(page state.MCPPage, draft state.MCPDraft) (api.MCPValue, map[string]string, []string) {
+	value := api.MCPValue{MCP: make([]api.MCPServer, 0, len(page.Items)+1)}
+	var original *api.MCPServer
+	for _, item := range page.Items {
+		if !draft.New && item.Config.Name == draft.OriginalName {
+			original = &item.Config
+			continue
+		}
+		value.MCP = append(value.MCP, item.Config)
+	}
+	server := api.MCPServer{
+		Name:    draft.Name,
+		Enabled: draft.Enabled,
+	}
+	if draft.Mode == "http" {
+		server.URL = draft.URL
+		server.Headers = keyValueMap(draft.Headers)
+	} else {
+		server.Command = draft.Command
+		server.Args = splitArgs(draft.Args)
+		server.Env = keyValueMap(draft.Env)
+	}
+	value.MCP = append(value.MCP, server)
+
+	secrets := make(map[string]string)
+	if draft.Auth != "" {
+		secrets[state.SecretPath("mcp", draft.Name, "auth")] = draft.Auth
+	}
+	if draft.Mode == "http" {
+		for _, entry := range draft.Headers {
+			if entry.Key != "" && entry.Value != "" {
+				secrets[state.SecretPath("mcp", draft.Name, "http_headers", entry.Key)] = entry.Value
+			}
+		}
+	} else {
+		for _, entry := range draft.Env {
+			if entry.Key != "" && entry.Value != "" {
+				secrets[state.SecretPath("mcp", draft.Name, "env", entry.Key)] = entry.Value
+			}
+		}
+	}
+	if len(secrets) == 0 {
+		secrets = nil
+	}
+	var clearSecrets []string
+	if draft.ClearAuth && draft.Auth == "" {
+		clearSecrets = []string{state.SecretPath("mcp", draft.Name, "auth")}
+	}
+	if original != nil {
+		for key := range original.Env {
+			if _, ok := server.Env[key]; !ok {
+				clearSecrets = append(clearSecrets, state.SecretPath("mcp", draft.Name, "env", key))
+			}
+		}
+		for key := range original.Headers {
+			if _, ok := server.Headers[key]; !ok {
+				clearSecrets = append(clearSecrets, state.SecretPath("mcp", draft.Name, "http_headers", key))
+			}
+		}
+	}
+	sort.Strings(clearSecrets)
+	return value, secrets, clearSecrets
+}
+
+func keyValueMap(entries []state.KeyValueDraft) map[string]string {
+	values := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if entry.Key != "" {
+			values[entry.Key] = ""
+		}
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	return values
+}
+
+func splitArgs(value string) []string {
+	var args []string
+	for _, line := range strings.Split(value, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			args = append(args, line)
+		}
+	}
+	return args
 }
 
 func (a *app) loadFromUserData(ctx context.Context) (api.Overview, error) {

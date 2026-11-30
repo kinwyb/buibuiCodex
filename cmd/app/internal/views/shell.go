@@ -12,17 +12,36 @@ import (
 
 // Actions 是原生界面触发的页面与配置操作。
 type Actions struct {
-	SetPage          func(state.Page)
-	Reload           func()
-	ReloadAgents     func()
-	SelectAgent      func(string)
-	DiscardAgent     func()
-	NewAgent         func()
-	UpdateAgentDraft func(state.AgentDraft)
-	SaveAgent        func(state.AgentDraft)
-	ActivateAgent    func()
-	AgentSplit       *float32
-	AgentList        *ui.ListState
+	SetPage             func(state.Page)
+	Reload              func()
+	ReloadAgents        func()
+	SelectAgent         func(string)
+	DiscardAgent        func()
+	NewAgent            func()
+	UpdateAgentDraft    func(state.AgentDraft)
+	SaveAgent           func(state.AgentDraft)
+	ActivateAgent       func()
+	AgentSplit          *float32
+	AgentList           *ui.ListState
+	ReloadProviders     func()
+	SelectProvider      func(string)
+	DiscardProvider     func()
+	NewProvider         func()
+	UpdateProviderDraft func(state.ProviderDraft)
+	SaveProvider        func(state.ProviderDraft)
+	ActivateProvider    func()
+	ProviderSplit       *float32
+	ProviderList        *ui.ListState
+	ReloadMCP           func()
+	SelectMCP           func(string)
+	DiscardMCP          func()
+	NewMCP              func()
+	UpdateMCPDraft      func(state.MCPDraft)
+	SaveMCP             func(state.MCPDraft)
+	DeleteMCP           func()
+	ActivateMCP         func()
+	MCPSplit            *float32
+	MCPList             *ui.ListState
 }
 
 // Shell 构建 Sidebar、Toolbar 和当前页面。
@@ -53,9 +72,9 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 					case state.PageAgents:
 						agentsPage(c, s.Agents, actions)
 					case state.PageProviders:
-						modulePlaceholder(c, "Provider", "Provider 配置模块")
+						providersPage(c, s.Providers, actions)
 					case state.PageMCP:
-						modulePlaceholder(c, "MCP", "MCP 配置模块")
+						mcpPage(c, s.MCP, actions)
 					case state.PageChannels:
 						modulePlaceholder(c, "Channel", "Channel 配置模块")
 					case state.PageRuntime:
@@ -99,9 +118,15 @@ func sidebar(c *ui.Context, page *state.Page) {
 func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 	t := c.Theme()
 	active, running, loaded, waitingRestart := revisionState(s)
+	dirty, candidate := modulePublishState(s)
 	reload := actions.Reload
-	if s.Page == state.PageAgents {
+	switch s.Page {
+	case state.PageAgents:
 		reload = actions.ReloadAgents
+	case state.PageProviders:
+		reload = actions.ReloadProviders
+	case state.PageMCP:
+		reload = actions.ReloadMCP
 	}
 	ui.Toolbar(c, func() {
 		ui.Text(c, "配置管理").Bold()
@@ -109,14 +134,12 @@ func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 		ui.Text(c, "active "+revision(loaded, active)).TextColor(t.TextMuted)
 		ui.Text(c, "·").TextColor(t.TextMuted)
 		ui.Text(c, "running "+revision(loaded, running)).TextColor(t.TextMuted)
-		if s.Page == state.PageAgents {
-			if s.Agents.Dirty {
-				ui.Text(c, "未保存").Bold().TextColor(t.Warning)
-			}
-			if s.Agents.CandidateRevision != 0 {
-				ui.Text(c, "候选 v"+strconv.FormatUint(s.Agents.CandidateRevision, 10)).Bold()
-				ui.Text(c, "待激活").TextColor(t.Warning)
-			}
+		if dirty {
+			ui.Text(c, "未保存").Bold().TextColor(t.Warning)
+		}
+		if candidate != 0 {
+			ui.Text(c, "候选 v"+strconv.FormatUint(candidate, 10)).Bold()
+			ui.Text(c, "待激活").TextColor(t.Warning)
 		}
 		if loaded {
 			if waitingRestart {
@@ -129,8 +152,13 @@ func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 		}
 		ui.Spacer(c)
 		disabled := s.Loading
-		if s.Page == state.PageAgents {
+		switch s.Page {
+		case state.PageAgents:
 			disabled = disabled || s.Agents.Loading || s.Agents.Busy || s.Agents.Dirty
+		case state.PageProviders:
+			disabled = disabled || s.Providers.Loading || s.Providers.Busy || s.Providers.Dirty
+		case state.PageMCP:
+			disabled = disabled || s.MCP.Loading || s.MCP.Busy || s.MCP.Dirty
 		}
 		if ui.Button(c, "刷新").Disabled(disabled).Clicked() && reload != nil {
 			reload()
@@ -139,16 +167,40 @@ func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 }
 
 func revisionState(s state.Snapshot) (active, running uint64, loaded, pending bool) {
-	if s.Page == state.PageAgents && s.Agents.Loaded {
+	switch {
+	case s.Page == state.PageAgents && s.Agents.Loaded:
 		return s.Agents.ActiveRevision,
 			s.Agents.RunningRevision,
 			true,
 			s.Agents.PendingRestart || s.Agents.ActiveRevision != s.Agents.RunningRevision
+	case s.Page == state.PageProviders && s.Providers.Loaded:
+		return s.Providers.ActiveRevision,
+			s.Providers.RunningRevision,
+			true,
+			s.Providers.PendingRestart || s.Providers.ActiveRevision != s.Providers.RunningRevision
+	case s.Page == state.PageMCP && s.MCP.Loaded:
+		return s.MCP.ActiveRevision,
+			s.MCP.RunningRevision,
+			true,
+			s.MCP.PendingRestart || s.MCP.ActiveRevision != s.MCP.RunningRevision
 	}
 	return s.Overview.ActiveRevision,
 		s.Overview.RunningRevision,
 		s.Overview.RuntimeLoaded,
 		pendingRestart(s.Overview)
+}
+
+func modulePublishState(s state.Snapshot) (dirty bool, candidate uint64) {
+	switch s.Page {
+	case state.PageAgents:
+		return s.Agents.Dirty, s.Agents.CandidateRevision
+	case state.PageProviders:
+		return s.Providers.Dirty, s.Providers.CandidateRevision
+	case state.PageMCP:
+		return s.MCP.Dirty, s.MCP.CandidateRevision
+	default:
+		return false, 0
+	}
 }
 
 func overviewPage(c *ui.Context, o api.Overview) {
@@ -275,26 +327,29 @@ func agentsPage(c *ui.Context, page state.AgentPage, actions Actions) {
 		return
 	}
 
-	splitValue := float32(520)
-	if actions.AgentSplit != nil {
-		splitValue = *actions.AgentSplit
-	}
-	if width, _ := c.Size(); width > 0 {
-		available := width - 222 - 52
-		if maxLeft := available - 240; maxLeft > 0 && splitValue > maxLeft {
-			splitValue = maxLeft
-		}
-	}
-	split := &splitValue
-	if actions.AgentSplit != nil {
-		*actions.AgentSplit = splitValue
-		split = actions.AgentSplit
-	}
+	split := moduleSplit(c, actions.AgentSplit, 520)
 	ui.Split(c, split, func() {
 		agentListPanel(c, page, actions)
 	}, func() {
 		agentInspector(c, page, actions)
 	}).FillWidth().MinHeight(430).Disabled(page.Busy)
+}
+
+func moduleSplit(c *ui.Context, preferred *float32, fallback float32) *float32 {
+	value := fallback
+	if preferred != nil {
+		value = *preferred
+	}
+	if width, _ := c.Size(); width > 0 {
+		if maxLeft := width - 222 - 52 - 240; maxLeft > 0 && value > maxLeft {
+			value = maxLeft
+		}
+	}
+	if preferred != nil {
+		*preferred = value
+		return preferred
+	}
+	return &value
 }
 
 func agentListPanel(c *ui.Context, page state.AgentPage, actions Actions) {
