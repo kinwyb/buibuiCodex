@@ -14,6 +14,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -43,6 +45,13 @@ type APIError struct {
 	Status  int
 	Code    string
 	Message string
+	Fields  []ErrorField
+}
+
+// ErrorField 是管理 API 返回的字段级校验错误。
+type ErrorField struct {
+	Path    string `json:"path"`
+	Message string `json:"message"`
 }
 
 func (e *APIError) Error() string {
@@ -50,6 +59,53 @@ func (e *APIError) Error() string {
 		return fmt.Sprintf("管理 API 返回 HTTP %d", e.Status)
 	}
 	return fmt.Sprintf("%s (%s, HTTP %d)", e.Message, e.Code, e.Status)
+}
+
+// Agent 是 Agent 模块中的单个配置。
+type Agent struct {
+	Name         string                     `json:"name"`
+	Description  string                     `json:"description"`
+	Provider     string                     `json:"provider"`
+	Model        string                     `json:"model"`
+	MCP          []string                   `json:"mcp,omitempty"`
+	MCPProvider  map[string]json.RawMessage `json:"mcp_provider,omitempty"`
+	DockerImage  string                     `json:"docker_image"`
+	EnableMemory bool                       `json:"enable_memory"`
+}
+
+// AgentsValue 是 Agent 模块保存和读取的完整值。
+type AgentsValue struct {
+	Agent  string  `json:"agent"`
+	Agents []Agent `json:"agents"`
+}
+
+// AgentsSnapshot 是 Agent 模块的脱敏快照与运行状态。
+type AgentsSnapshot struct {
+	Module            string
+	Value             AgentsValue
+	ConfiguredSecrets []string
+	ActiveRevision    uint64
+	RunningRevision   uint64
+	PendingRestart    bool
+	ETag              string
+	Providers         []string
+	MCP               []string
+}
+
+// ModuleSaveResult 是保存模块后返回的候选版本信息。
+type ModuleSaveResult struct {
+	Revision        uint64 `json:"revision"`
+	ActiveRevision  uint64 `json:"activeRevision"`
+	RunningRevision uint64 `json:"runningRevision"`
+	PendingRestart  bool   `json:"pendingRestart"`
+}
+
+// ActivationResult 是激活候选版本后返回的运行状态。
+type ActivationResult struct {
+	ActiveRevision  uint64 `json:"activeRevision"`
+	RunningRevision uint64 `json:"runningRevision"`
+	PendingRestart  bool   `json:"pendingRestart"`
+	ApplyMode       string `json:"applyMode"`
 }
 
 // Client 使用派生认证密钥为每个管理 REST 请求生成 AES-GCM 认证信封。
@@ -118,16 +174,128 @@ func (c *Client) LoadOverview(ctx context.Context) (Overview, error) {
 	return ov, errors.Join(errs...)
 }
 
+// LoadAgents 读取 Agent 模块和当前 Provider、MCP 选项。
+func (c *Client) LoadAgents(ctx context.Context) (AgentsSnapshot, error) {
+	var snap AgentsSnapshot
+	var module struct {
+		Module            string      `json:"module"`
+		Value             AgentsValue `json:"value"`
+		ConfiguredSecrets []string    `json:"configuredSecrets"`
+		ActiveRevision    uint64      `json:"activeRevision"`
+		RunningRevision   uint64      `json:"runningRevision"`
+		PendingRestart    bool        `json:"pendingRestart"`
+		ETag              string      `json:"etag"`
+	}
+	if err := c.get(ctx, "/admin/v1/config/agents", nil, &module); err != nil {
+		return snap, err
+	}
+	snap.Module = module.Module
+	snap.Value = module.Value
+	snap.ConfiguredSecrets = module.ConfiguredSecrets
+	snap.ActiveRevision = module.ActiveRevision
+	snap.RunningRevision = module.RunningRevision
+	snap.PendingRestart = module.PendingRestart
+	snap.ETag = module.ETag
+
+	var cfg runtimeConfig
+	if err := c.get(ctx, "/admin/v1/config", nil, &cfg); err != nil {
+		return snap, fmt.Errorf("读取 Agent 选项: %w", err)
+	}
+	snap.Providers = make([]string, 0, len(cfg.Providers))
+	for name := range cfg.Providers {
+		snap.Providers = append(snap.Providers, name)
+	}
+	sort.Strings(snap.Providers)
+	for _, raw := range cfg.MCP {
+		var server struct {
+			Name    string `json:"name"`
+			Enabled bool   `json:"enabled"`
+		}
+		if err := json.Unmarshal(raw, &server); err == nil && server.Name != "" && server.Enabled {
+			snap.MCP = append(snap.MCP, server.Name)
+		}
+	}
+	sort.Strings(snap.MCP)
+	return snap, nil
+}
+
+// SaveAgents 基于 active revision 保存 Agent 模块并生成候选版本。
+func (c *Client) SaveAgents(
+	ctx context.Context,
+	value AgentsValue,
+	expectedRevision uint64,
+	note string,
+) (ModuleSaveResult, error) {
+	var result ModuleSaveResult
+	payload, err := json.Marshal(struct {
+		Value AgentsValue `json:"value"`
+		Note  string      `json:"note,omitempty"`
+	}{
+		Value: value,
+		Note:  note,
+	})
+	if err != nil {
+		return result, fmt.Errorf("编码 Agent 配置: %w", err)
+	}
+	if err := c.request(ctx, http.MethodPut, "/admin/v1/config/agents", nil, payload, expectedRevision, &result); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+// ActivateRevision 激活指定候选版本。
+func (c *Client) ActivateRevision(
+	ctx context.Context,
+	revision uint64,
+	expectedRevision uint64,
+	note string,
+) (ActivationResult, error) {
+	var result ActivationResult
+	payload, err := json.Marshal(struct {
+		Note string `json:"note,omitempty"`
+	}{Note: note})
+	if err != nil {
+		return result, fmt.Errorf("编码激活请求: %w", err)
+	}
+	path := fmt.Sprintf("/admin/v1/config/revisions/%d/activate", revision)
+	if err := c.request(ctx, http.MethodPost, path, nil, payload, expectedRevision, &result); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
 func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
+	return c.request(ctx, http.MethodGet, path, query, nil, 0, out)
+}
+
+func (c *Client) request(
+	ctx context.Context,
+	method string,
+	path string,
+	query url.Values,
+	payload []byte,
+	ifMatch uint64,
+	out any,
+) error {
 	u := *c.base
 	u.Path = joinPath(c.base.Path, path)
 	u.RawQuery = query.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	var body io.Reader
+	if payload != nil {
+		body = strings.NewReader(string(payload))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return err
 	}
-	if err := c.sign(req); err != nil {
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if ifMatch != 0 {
+		req.Header.Set("If-Match", fmt.Sprintf("%q", strconv.FormatUint(ifMatch, 10)))
+	}
+	if err := c.sign(req, payload); err != nil {
 		return err
 	}
 
@@ -137,18 +305,18 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, out any
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return decodeAPIError(resp.StatusCode, body)
+		return decodeAPIError(resp.StatusCode, responseBody)
 	}
 
 	var envelope struct {
 		Data json.RawMessage `json:"data"`
 	}
-	if err := json.Unmarshal(body, &envelope); err != nil {
+	if err := json.Unmarshal(responseBody, &envelope); err != nil {
 		return fmt.Errorf("解析响应: %w", err)
 	}
 	if len(envelope.Data) == 0 {
@@ -160,14 +328,14 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, out any
 	return nil
 }
 
-func (c *Client) sign(req *http.Request) error {
+func (c *Client) sign(req *http.Request, body []byte) error {
 	nonce := make([]byte, 12)
 	if _, err := io.ReadFull(c.rand, nonce); err != nil {
 		return fmt.Errorf("生成 nonce: %w", err)
 	}
 	nonceText := base64.StdEncoding.EncodeToString(nonce)
 	timestamp := c.now().Unix()
-	bodySum := sha256.Sum256(nil)
+	bodySum := sha256.Sum256(body)
 	claim := authClaim{
 		Version:    authVersion,
 		Timestamp:  timestamp,
@@ -244,12 +412,18 @@ func (c channelsConfig) enabledCount() int {
 func decodeAPIError(status int, body []byte) error {
 	var envelope struct {
 		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
+			Code    string       `json:"code"`
+			Message string       `json:"message"`
+			Fields  []ErrorField `json:"fields"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &envelope); err == nil && envelope.Error.Code != "" {
-		return &APIError{Status: status, Code: envelope.Error.Code, Message: envelope.Error.Message}
+		return &APIError{
+			Status:  status,
+			Code:    envelope.Error.Code,
+			Message: envelope.Error.Message,
+			Fields:  envelope.Error.Fields,
+		}
 	}
 	return &APIError{Status: status}
 }

@@ -100,6 +100,148 @@ func TestClientReturnsStructuredAPIError(t *testing.T) {
 	}
 }
 
+func TestClientSavesAndActivatesAgents(t *testing.T) {
+	key := bytes.Repeat([]byte{0x52}, 32)
+	var sawSave, sawActivate bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := verifySignedRequest(r, key); err != nil {
+			t.Errorf("request %s: %v", r.URL.Path, err)
+			http.Error(w, "bad auth", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/admin/v1/config/agents":
+			sawSave = true
+			if got := r.Header.Get("If-Match"); got != `"12"` {
+				t.Errorf("If-Match = %q", got)
+			}
+			var body struct {
+				Value AgentsValue `json:"value"`
+				Note  string      `json:"note"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode save body: %v", err)
+			}
+			if body.Value.Agent != "main" || len(body.Value.Agents) != 1 ||
+				body.Value.Agents[0].Model != "gpt-5-mini" ||
+				body.Value.Agents[0].MCPProvider["tools"] == nil ||
+				body.Note != "change model" {
+				t.Errorf("save body = %#v", body)
+			}
+			io.WriteString(w, `{"data":{"revision":13,"activeRevision":12,"runningRevision":11,"pendingRestart":true}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/v1/config/revisions/13/activate":
+			sawActivate = true
+			if got := r.Header.Get("If-Match"); got != `"12"` {
+				t.Errorf("activate If-Match = %q", got)
+			}
+			io.WriteString(w, `{"data":{"activeRevision":13,"runningRevision":11,"pendingRestart":true,"applyMode":"restart"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save, err := client.SaveAgents(context.Background(), AgentsValue{
+		Agent: "main",
+		Agents: []Agent{{
+			Name:        "main",
+			Provider:    "openai",
+			Model:       "gpt-5-mini",
+			MCPProvider: map[string]json.RawMessage{"tools": json.RawMessage(`{"auth":"***"}`)},
+		}},
+	}, 12, "change model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if save.Revision != 13 || save.ActiveRevision != 12 || !save.PendingRestart {
+		t.Fatalf("save result = %+v", save)
+	}
+	activate, err := client.ActivateRevision(context.Background(), 13, 12, "activate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activate.ActiveRevision != 13 || activate.RunningRevision != 11 || activate.ApplyMode != "restart" {
+		t.Fatalf("activate result = %+v", activate)
+	}
+	if !sawSave || !sawActivate {
+		t.Fatalf("requests seen: save=%v activate=%v", sawSave, sawActivate)
+	}
+}
+
+func TestClientPreservesConfigValidationFields(t *testing.T) {
+	key := bytes.Repeat([]byte{0x53}, 32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		io.WriteString(w, `{"error":{"code":"config_invalid","message":"配置校验失败","fields":[{"path":"agents[0].provider","message":"provider is not defined"}]}}`)
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.SaveAgents(context.Background(), AgentsValue{}, 12, "")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("error = %v, want APIError", err)
+	}
+	if apiErr.Status != http.StatusUnprocessableEntity || apiErr.Code != "config_invalid" ||
+		len(apiErr.Fields) != 1 || apiErr.Fields[0].Path != "agents[0].provider" {
+		t.Fatalf("API error = %+v", apiErr)
+	}
+}
+
+func TestClientLoadAgentsFiltersDisabledMCP(t *testing.T) {
+	key := bytes.Repeat([]byte{0x54}, 32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := verifySignedRequest(r, key); err != nil {
+			t.Errorf("request %s: %v", r.URL.Path, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/admin/v1/config/agents":
+			io.WriteString(w, `{"data":{
+				"module":"agents",
+				"value":{"agent":"main","agents":[{"name":"main","provider":"openai","model":"gpt-5"}]},
+				"activeRevision":12,
+				"runningRevision":12
+			}}`)
+		case "/admin/v1/config":
+			io.WriteString(w, `{"data":{
+				"providers":{"openai":{},"anthropic":{}},
+				"mcp":[
+					{"name":"tools","enabled":true},
+					{"name":"disabled","enabled":false}
+				]
+			}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := client.LoadAgents(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Providers) != 2 || snapshot.Providers[0] != "anthropic" || snapshot.Providers[1] != "openai" {
+		t.Fatalf("providers = %q", snapshot.Providers)
+	}
+	if len(snapshot.MCP) != 1 || snapshot.MCP[0] != "tools" {
+		t.Fatalf("MCP options = %q", snapshot.MCP)
+	}
+}
+
 func TestNewValidatesClientConfig(t *testing.T) {
 	key := bytes.Repeat([]byte{0x44}, 32)
 	for _, tt := range []struct {
@@ -154,7 +296,13 @@ func verifySignedRequest(r *http.Request, key []byte) error {
 	if err := json.Unmarshal(plaintext, &claim); err != nil {
 		return err
 	}
-	bodySum := sha256.Sum256(nil)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	bodySum := sha256.Sum256(body)
 	if claim.Version != authVersion ||
 		claim.Nonce != nonceText ||
 		claim.Method != r.Method ||
