@@ -111,7 +111,7 @@ func connectionDialog(c *ui.Context, settings ConnectionSettings, actions Action
 				if ui.Button(c, "取消").Clicked() && actions.CloseSettings != nil {
 					actions.CloseSettings()
 				}
-				if ui.PrimaryButton(c, "保存连接").Clicked() && actions.SaveSettings != nil {
+				if ui.PrimaryButton(c, "保存修改").Clicked() && actions.SaveSettings != nil {
 					actions.SaveSettings()
 				}
 			})

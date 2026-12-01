@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -98,13 +99,20 @@ func TestConnectionSettingsSwitchesProfileAndSavesAddress(t *testing.T) {
 	if a.settingsProfile != "prod" || a.settingsBaseURL != "http://127.0.0.1:9092" {
 		t.Fatalf("selected profile = %+v", a)
 	}
+	saved, err := readClientConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Active != "prod" {
+		t.Fatalf("selection did not persist active: %q", saved.Active)
+	}
 	a.settingsBaseURL = "http://127.0.0.1:9192"
 	a.saveConnectionSettings()
 	if a.settingsErr != "" {
 		t.Fatal(a.settingsErr)
 	}
 
-	saved, err := readClientConfig(path)
+	saved, err = readClientConfig(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +122,44 @@ func TestConnectionSettingsSwitchesProfileAndSavesAddress(t *testing.T) {
 	if saved.Profiles[0].BaseURL != "http://127.0.0.1:9091" ||
 		saved.Profiles[1].BaseURL != "http://127.0.0.1:9192" {
 		t.Fatalf("profiles = %+v", saved.Profiles)
+	}
+}
+
+func TestConnectionSettingsBlocksSwitchWithUnsavedEdits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), adminClientFile)
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x64}, 32))
+	initial, err := json.Marshal(clientConfig{
+		Active: "dev",
+		Profiles: []clientProfile{
+			{Name: "dev", BaseURL: "http://127.0.0.1:9091", AdminAuthKey: key},
+			{Name: "prod", BaseURL: "http://127.0.0.1:9092", AdminAuthKey: key},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, initial, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := testApp(api.Overview{}, nil)
+	a.clientPath = func() (string, error) { return path, nil }
+	a.load = func(context.Context) (api.Overview, error) { return api.Overview{}, nil }
+	a.openConnectionSettings()
+	a.settingsBaseURL = "http://127.0.0.1:9191"
+	a.selectConnectionProfile("prod")
+	if !strings.Contains(a.settingsErr, "未保存") {
+		t.Fatalf("switch error = %q", a.settingsErr)
+	}
+	if a.settingsProfile != "dev" {
+		t.Fatalf("dirty switch changed profile to %q", a.settingsProfile)
+	}
+	saved, err := readClientConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Active != "dev" {
+		t.Fatalf("dirty switch persisted active %q", saved.Active)
 	}
 }
 

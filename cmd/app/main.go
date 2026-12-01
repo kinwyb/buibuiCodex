@@ -1274,17 +1274,44 @@ func (a *app) selectConnectionProfile(name string) {
 		a.settingsErr = err.Error()
 		return
 	}
+	current, err := cfg.profile(cfg.Active)
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	if a.settingsProfile == cfg.Active && a.connectionProfileDirty(current) {
+		a.settingsProfile = cfg.Active
+		a.settingsErr = "当前环境有未保存的修改，请先保存"
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+		return
+	}
 	profile, err := cfg.profile(name)
 	if err != nil {
 		a.settingsErr = err.Error()
 		return
 	}
+	if len(cfg.Profiles) > 0 && name != cfg.Active {
+		cfg.Active = name
+		if err := writeClientConfig(path, cfg); err != nil {
+			a.settingsErr = err.Error()
+			return
+		}
+	}
 	a.settingsProfile = profile.Name
 	a.applyConnectionProfile(profile)
 	a.settingsErr = ""
+	a.reload()
 	if a.win != nil {
 		a.win.Invalidate()
 	}
+}
+
+func (a *app) connectionProfileDirty(profile clientProfile) bool {
+	return strings.TrimSpace(a.settingsBaseURL) != strings.TrimSpace(profile.BaseURL) ||
+		strings.TrimSpace(a.settingsKeyFile) != strings.TrimSpace(profile.ConfigKeyFile) ||
+		strings.TrimSpace(a.settingsAuthKey) != ""
 }
 
 func (a *app) addConnectionProfile() {

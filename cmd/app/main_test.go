@@ -1002,7 +1002,7 @@ func TestConnectionSettingsSavesAddressAndKeepsExistingKey(t *testing.T) {
 
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://admin.example.com")
-	if err := tt.Click("保存连接"); err != nil {
+	if err := tt.Click("保存修改"); err != nil {
 		t.Fatal(err)
 	}
 	if a.settingsOpen || a.settingsErr != "" {
