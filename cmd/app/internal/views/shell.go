@@ -18,6 +18,8 @@ type Actions struct {
 	OpenSettings          func()
 	CloseSettings         func()
 	SelectSettingsProfile func(string)
+	AddSettingsProfile    func()
+	DeleteSettingsProfile func()
 	SaveSettings          func()
 	ReloadAgents          func()
 	SelectAgent           func(string)

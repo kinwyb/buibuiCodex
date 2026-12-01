@@ -1,18 +1,23 @@
 package views
 
-import "github.com/egoist/mygo/ui"
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // ConnectionSettings 是管理 REST 连接配置的编辑状态。
 type ConnectionSettings struct {
-	Open     *bool
-	Profile  *string
-	Profiles []string
-	BaseURL  *string
-	KeyFile  *string
-	AuthKey  *string
-	HasKey   *bool
-	Error    *string
-	Path     *string
+	Open       *bool
+	Profile    *string
+	Profiles   []string
+	NewProfile *string
+	BaseURL    *string
+	KeyFile    *string
+	AuthKey    *string
+	HasKey     *bool
+	Error      *string
+	Path       *string
 }
 
 func connectionDialog(c *ui.Context, settings ConnectionSettings, actions Actions) {
@@ -24,14 +29,34 @@ func connectionDialog(c *ui.Context, settings ConnectionSettings, actions Action
 	ui.Modal(c, &open, func() {
 		ui.Column(c).Width(500).Gap(16).Children(func() {
 			ui.Text(c, "连接设置").FontSize(22).Bold()
-			ui.Text(c, "配置管理 REST 服务端地址与认证密钥。").
+			ui.Text(c, "配置管理 REST 服务端地址、根密钥文件或认证密钥。").
 				FontSize(12).TextColor(t.TextMuted)
 
 			if len(settings.Profiles) > 0 && settings.Profile != nil {
 				ui.Text(c, "连接环境").FontSize(12).Bold()
-				profileSelect := ui.Select(c, settings.Profile, settings.Profiles).Label("连接环境")
-				if profileSelect.Changed() && actions.SelectSettingsProfile != nil {
-					actions.SelectSettingsProfile(*settings.Profile)
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					profileSelect := ui.Select(c, settings.Profile, settings.Profiles).
+						Label("连接环境").Grow(1)
+					if profileSelect.Changed() && actions.SelectSettingsProfile != nil {
+						actions.SelectSettingsProfile(*settings.Profile)
+					}
+					if ui.Button(c, "删除环境").Disabled(len(settings.Profiles) <= 1).Clicked() &&
+						actions.DeleteSettingsProfile != nil {
+						actions.DeleteSettingsProfile()
+					}
+				})
+				if settings.NewProfile != nil {
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c, settings.NewProfile).
+							Label("新环境名称").
+							Placeholder("新环境名称").
+							Grow(1)
+						if ui.Button(c, "新增环境").
+							Disabled(strings.TrimSpace(*settings.NewProfile) == "").
+							Clicked() && actions.AddSettingsProfile != nil {
+							actions.AddSettingsProfile()
+						}
+					})
 				}
 			}
 			if settings.BaseURL != nil {
@@ -42,24 +67,27 @@ func connectionDialog(c *ui.Context, settings ConnectionSettings, actions Action
 					AutoFocus()
 			}
 			if settings.KeyFile != nil {
-				ui.Text(c, "根密钥文件").FontSize(12).Bold()
+				ui.Text(c, "服务端根密钥文件（可选）").FontSize(12).Bold()
 				ui.TextInput(c, settings.KeyFile).
-					Label("根密钥文件").
+					Label("服务端根密钥文件").
 					Placeholder("~/.config/buibui/config.key")
 			}
 			if settings.AuthKey != nil {
-				ui.Text(c, "认证密钥").FontSize(12).Bold()
+				ui.Text(c, "管理端认证密钥").FontSize(12).Bold()
 				placeholder := "输入 Base64 认证密钥"
-				if settings.HasKey != nil && *settings.HasKey {
+				if settings.KeyFile != nil && strings.TrimSpace(*settings.KeyFile) != "" {
+					placeholder = "留空则由根密钥文件自动派生"
+				} else if settings.HasKey != nil && *settings.HasKey {
 					placeholder = "输入新密钥，留空表示不修改"
-				} else if settings.KeyFile != nil && *settings.KeyFile != "" {
-					placeholder = "留空使用根密钥文件自动派生"
 				}
 				ui.TextInput(c, settings.AuthKey).
-					Label("认证密钥").
+					Label("管理端认证密钥").
 					Password().
 					Placeholder(placeholder)
-				if settings.HasKey != nil && *settings.HasKey {
+				if settings.KeyFile != nil && strings.TrimSpace(*settings.KeyFile) != "" {
+					ui.Text(c, "认证密钥将由根密钥文件自动派生").
+						FontSize(11).TextColor(t.TextMuted)
+				} else if settings.HasKey != nil && *settings.HasKey {
 					ui.Text(c, "已保存认证密钥").
 						FontSize(11).TextColor(t.TextMuted)
 				}

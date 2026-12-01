@@ -75,6 +75,7 @@ func readClientConfigForEdit(path string) (clientConfig, error) {
 func (cfg clientConfig) profile(name string) (clientProfile, error) {
 	if len(cfg.Profiles) == 0 {
 		return clientProfile{
+			Name:          "默认",
 			BaseURL:       cfg.BaseURL,
 			AdminAuthKey:  cfg.AdminAuthKey,
 			ConfigKeyFile: cfg.ConfigKeyFile,
@@ -119,6 +120,23 @@ func (p clientProfile) authKey() ([]byte, error) {
 		return key, nil
 	}
 	return nil, errors.New("未配置认证密钥或根密钥文件")
+}
+
+func writeClientConfig(path string, cfg clientConfig) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("生成连接配置: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("创建用户数据目录: %w", err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
+		return fmt.Errorf("写入连接配置: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return fmt.Errorf("设置连接配置权限: %w", err)
+	}
+	return nil
 }
 
 func expandHome(path string) string {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -42,16 +41,17 @@ type app struct {
 	historyList   ui.ListState
 	win           *mygo.Window
 
-	clientPath       func() (string, error)
-	settingsOpen     bool
-	settingsProfile  string
-	settingsProfiles []string
-	settingsBaseURL  string
-	settingsKeyFile  string
-	settingsAuthKey  string
-	settingsHasKey   bool
-	settingsErr      string
-	settingsPath     string
+	clientPath         func() (string, error)
+	settingsOpen       bool
+	settingsProfile    string
+	settingsProfiles   []string
+	settingsNewProfile string
+	settingsBaseURL    string
+	settingsKeyFile    string
+	settingsAuthKey    string
+	settingsHasKey     bool
+	settingsErr        string
+	settingsPath       string
 }
 
 func newApp() *app {
@@ -74,19 +74,22 @@ func (a *app) view(c *ui.Context) {
 		SetPage: a.setPage,
 		Reload:  a.reload,
 		Connection: views.ConnectionSettings{
-			Open:     &a.settingsOpen,
-			Profile:  &a.settingsProfile,
-			Profiles: a.settingsProfiles,
-			BaseURL:  &a.settingsBaseURL,
-			KeyFile:  &a.settingsKeyFile,
-			AuthKey:  &a.settingsAuthKey,
-			HasKey:   &a.settingsHasKey,
-			Error:    &a.settingsErr,
-			Path:     &a.settingsPath,
+			Open:       &a.settingsOpen,
+			Profile:    &a.settingsProfile,
+			Profiles:   a.settingsProfiles,
+			NewProfile: &a.settingsNewProfile,
+			BaseURL:    &a.settingsBaseURL,
+			KeyFile:    &a.settingsKeyFile,
+			AuthKey:    &a.settingsAuthKey,
+			HasKey:     &a.settingsHasKey,
+			Error:      &a.settingsErr,
+			Path:       &a.settingsPath,
 		},
 		OpenSettings:          a.openConnectionSettings,
 		CloseSettings:         a.closeConnectionSettings,
 		SelectSettingsProfile: a.selectConnectionProfile,
+		AddSettingsProfile:    a.addConnectionProfile,
+		DeleteSettingsProfile: a.deleteConnectionProfile,
 		SaveSettings:          a.saveConnectionSettings,
 		ReloadAgents:          a.reloadAgents,
 		SelectAgent:           a.store.SelectAgent,
@@ -1217,6 +1220,7 @@ func (a *app) openConnectionSettings() {
 	a.settingsOpen = true
 	a.settingsProfile = ""
 	a.settingsProfiles = nil
+	a.settingsNewProfile = ""
 	a.settingsBaseURL = defaultAdminBaseURL
 	a.settingsKeyFile = ""
 	a.settingsAuthKey = ""
@@ -1244,6 +1248,9 @@ func (a *app) openConnectionSettings() {
 		return
 	}
 	a.settingsProfiles = cfg.profileNames()
+	if len(a.settingsProfiles) == 0 {
+		a.settingsProfiles = []string{"默认"}
+	}
 	a.settingsProfile = profile.Name
 	a.applyConnectionProfile(profile)
 }
@@ -1275,6 +1282,118 @@ func (a *app) selectConnectionProfile(name string) {
 	a.settingsProfile = profile.Name
 	a.applyConnectionProfile(profile)
 	a.settingsErr = ""
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+}
+
+func (a *app) addConnectionProfile() {
+	name := strings.TrimSpace(a.settingsNewProfile)
+	if name == "" {
+		a.settingsErr = "请输入环境名称"
+		return
+	}
+	path, err := a.resolveClientPath()
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	cfg, err := readClientConfigForEdit(path)
+	if errors.Is(err, os.ErrNotExist) {
+		cfg = clientConfig{}
+	} else if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	if len(cfg.Profiles) == 0 {
+		legacy, err := cfg.profile("")
+		if err != nil {
+			a.settingsErr = err.Error()
+			return
+		}
+		cfg.Profiles = []clientProfile{legacy}
+		cfg.BaseURL = ""
+		cfg.AdminAuthKey = ""
+		cfg.ConfigKeyFile = ""
+	}
+	for _, profile := range cfg.Profiles {
+		if profile.Name == name {
+			a.settingsErr = fmt.Sprintf("环境 %q 已存在", name)
+			return
+		}
+	}
+	current, err := cfg.profile(a.settingsProfile)
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	profile := clientProfile{
+		Name:          name,
+		BaseURL:       strings.TrimSpace(a.settingsBaseURL),
+		AdminAuthKey:  strings.TrimSpace(a.settingsAuthKey),
+		ConfigKeyFile: strings.TrimSpace(a.settingsKeyFile),
+	}
+	if profile.AdminAuthKey == "" && profile.ConfigKeyFile == "" {
+		profile.AdminAuthKey = current.AdminAuthKey
+		profile.ConfigKeyFile = current.ConfigKeyFile
+	}
+	cfg.Profiles = append(cfg.Profiles, profile)
+	cfg.Active = name
+	if err := writeClientConfig(path, cfg); err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	a.settingsProfiles = cfg.profileNames()
+	a.settingsProfile = name
+	a.settingsNewProfile = ""
+	a.applyConnectionProfile(profile)
+	a.settingsErr = ""
+	a.reload()
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+}
+
+func (a *app) deleteConnectionProfile() {
+	path, err := a.resolveClientPath()
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	cfg, err := readClientConfigForEdit(path)
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	if len(cfg.Profiles) <= 1 {
+		a.settingsErr = "至少保留一个连接环境"
+		return
+	}
+	name := a.settingsProfile
+	next := cfg.Profiles[:0]
+	for _, profile := range cfg.Profiles {
+		if profile.Name != name {
+			next = append(next, profile)
+		}
+	}
+	cfg.Profiles = next
+	if cfg.Active == name {
+		cfg.Active = cfg.Profiles[0].Name
+	}
+	if err := writeClientConfig(path, cfg); err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	profile, err := cfg.profile(cfg.Active)
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	a.settingsProfiles = cfg.profileNames()
+	a.settingsProfile = profile.Name
+	a.applyConnectionProfile(profile)
+	a.settingsErr = ""
+	a.reload()
 	if a.win != nil {
 		a.win.Invalidate()
 	}
@@ -1342,21 +1461,8 @@ func (a *app) saveConnectionSettings() {
 		cfg.AdminAuthKey = profile.AdminAuthKey
 		cfg.ConfigKeyFile = profile.ConfigKeyFile
 	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		a.settingsErr = fmt.Sprintf("生成连接配置: %v", err)
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		a.settingsErr = fmt.Sprintf("创建用户数据目录: %v", err)
-		return
-	}
-	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
-		a.settingsErr = fmt.Sprintf("写入连接配置: %v", err)
-		return
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		a.settingsErr = fmt.Sprintf("设置连接配置权限: %v", err)
+	if err := writeClientConfig(path, cfg); err != nil {
+		a.settingsErr = err.Error()
 		return
 	}
 

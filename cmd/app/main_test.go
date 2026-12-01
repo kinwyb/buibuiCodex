@@ -983,7 +983,7 @@ func TestConnectionSettingsSavesAddressAndKeepsExistingKey(t *testing.T) {
 	a := testApp(api.Overview{}, errors.New("management API unavailable"))
 	a.clientPath = func() (string, error) { return path, nil }
 	a.load = func(context.Context) (api.Overview, error) { return api.Overview{}, nil }
-	tt := ui.NewTester(a.view, 760, 520)
+	tt := ui.NewTester(a.view, 760, 680)
 
 	if !tt.HasText("连接设置") {
 		t.Fatalf("connection settings entry is missing: %q", tt.Texts())

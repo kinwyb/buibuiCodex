@@ -138,9 +138,66 @@ func TestConnectionSettingsShowsProfilesAndKeyFile(t *testing.T) {
 	a.clientPath = func() (string, error) { return path, nil }
 	a.openConnectionSettings()
 	tt := ui.NewTester(a.view, 760, 620)
-	for _, text := range []string{"连接环境", "根密钥文件", "dev"} {
+	for _, text := range []string{"连接环境", "根密钥文件", "dev", "新增环境", "删除环境"} {
 		if !tt.HasText(text) {
 			t.Errorf("settings dialog has no %q; texts: %q", text, tt.Texts())
 		}
+	}
+}
+
+func TestConnectionSettingsAddsAndDeletesProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), adminClientFile)
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x63}, 32))
+	initial, err := json.Marshal(clientConfig{
+		BaseURL:      "http://127.0.0.1:9091",
+		AdminAuthKey: key,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, initial, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := testApp(api.Overview{}, nil)
+	a.clientPath = func() (string, error) { return path, nil }
+	a.load = func(context.Context) (api.Overview, error) { return api.Overview{}, nil }
+	a.openConnectionSettings()
+	if a.settingsProfile != "默认" || len(a.settingsProfiles) != 1 {
+		t.Fatalf("legacy profile state = %q %v", a.settingsProfile, a.settingsProfiles)
+	}
+
+	a.settingsNewProfile = "prod"
+	a.settingsBaseURL = "http://127.0.0.1:9092"
+	a.settingsKeyFile = "~/prod.key"
+	a.addConnectionProfile()
+	if a.settingsErr != "" {
+		t.Fatal(a.settingsErr)
+	}
+	saved, err := readClientConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Active != "prod" || len(saved.Profiles) != 2 {
+		t.Fatalf("saved config = %+v", saved)
+	}
+	if saved.Profiles[0].Name != "默认" || saved.Profiles[0].BaseURL != "http://127.0.0.1:9091" {
+		t.Fatalf("legacy profile was not migrated: %+v", saved.Profiles[0])
+	}
+	if saved.Profiles[1].ConfigKeyFile != "~/prod.key" {
+		t.Fatalf("new profile key file = %q", saved.Profiles[1].ConfigKeyFile)
+	}
+
+	a.selectConnectionProfile("默认")
+	a.deleteConnectionProfile()
+	if a.settingsErr != "" {
+		t.Fatal(a.settingsErr)
+	}
+	saved, err = readClientConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Active != "prod" || len(saved.Profiles) != 1 || saved.Profiles[0].Name != "prod" {
+		t.Fatalf("config after delete = %+v", saved)
 	}
 }
