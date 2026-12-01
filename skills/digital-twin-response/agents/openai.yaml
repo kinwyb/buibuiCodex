@@ -1,0 +1,4 @@
+interface:
+  display_name: "数字分身回复"
+  short_description: "数字分身任务只回复业务结果，不描述界面操作与页面状态"
+  default_prompt: "使用 $digital-twin-response 处理数字分身任务并只回复业务结果。"

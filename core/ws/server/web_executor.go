@@ -11,6 +11,11 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/types"
 )
 
+const (
+	digitalTwinResponseSkillName = "digital-twin-response"
+	digitalTwinResponseSkillPath = "/root/.codex/skills/digital-twin-response/SKILL.md"
+)
+
 // Delegate 将一个通用委派任务投递给在线 Web 执行器并进入 Manager 输入流程。
 func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*types.DelegationResult, error) {
 	if !s.delegationEnabled.Load() {
@@ -52,6 +57,13 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 		Content:   content,
 		Media:     req.Media,
 		AgentName: req.AgentName,
+		// 分身用户看不到 Web 页面，固定加载回复规范，避免向外部渠道描述界面过程。
+		Skills: []types.Skill{{
+			Name:        digitalTwinResponseSkillName,
+			DisplayName: "数字分身回复",
+			Path:        digitalTwinResponseSkillPath,
+			Enabled:     true,
+		}},
 		Delegation: &types.DelegationContext{
 			TaskID:   taskID,
 			Executor: types.ExecutorWeb,

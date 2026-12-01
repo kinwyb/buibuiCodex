@@ -642,6 +642,7 @@ WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根
 - 新前端发送 `executor.ready.mode=action`；实际任务是只读还是可操作由来源 Channel 配置决定。
 - 同一用户只保留一个执行器；忙碌时拒绝接管和 unready。
 - 委派任务使用独立会话 `ws_<userID>_twin_<viewerID>`。
+- 委派任务固定加载 `digital-twin-response` 技能，最终回复只包含业务结果，不描述页面和界面操作。
 - UI 请求携带 `targetID/mode`，只投递给目标 `clientID`。
 - 任务按 `reqID` 收集最后一条完整回答，在 finished 或终态 error 时回传来源渠道。
 - 停止命令按来源匹配最近任务，只取消当前目标 turn，不清空已排队消息。

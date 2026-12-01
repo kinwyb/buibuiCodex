@@ -60,6 +60,10 @@ func TestWebExecutorDelegatesToActiveExecutor(t *testing.T) {
 	if len(msg.Media) != 1 || msg.Media[0].URL != "/tmp/orders.xlsx" {
 		t.Fatalf("任务应保留归一化媒体: %+v", msg.Media)
 	}
+	if len(msg.Skills) != 1 || msg.Skills[0].Name != digitalTwinResponseSkillName ||
+		msg.Skills[0].Path != digitalTwinResponseSkillPath || !msg.Skills[0].Enabled {
+		t.Fatalf("分身任务应固定加载回复技能: %+v", msg.Skills)
+	}
 	if msg.Delegation == nil || msg.Delegation.TargetID != "viewer-a" ||
 		msg.Delegation.Executor != types.ExecutorWeb || msg.Delegation.Mode != types.DelegationModeRead {
 		t.Fatalf("任务缺少受信任委派上下文: %+v", msg.Delegation)
