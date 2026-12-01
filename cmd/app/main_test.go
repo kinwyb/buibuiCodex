@@ -1308,7 +1308,7 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 1400)
 	for _, text := range []string{
 		"运行参数", "WebSocket", "基础配置", "Docker 镜像", "数字分身", "页面路由", "MCP Server",
-		"单文件上限（MB）", "最大连接数", "最大动作数", "客户端ID", "SSO客户端密钥", "已配置", "待重启",
+		"单文件上限（MB）", "最大连接数", "最大动作数", "客户端 ID", "SSO客户端密钥", "已配置", "待重启",
 	} {
 		if !tt.HasText(text) {
 			t.Errorf("view has no %q; texts: %q", text, tt.Texts())

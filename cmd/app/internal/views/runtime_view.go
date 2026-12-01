@@ -148,7 +148,7 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 				ui.Field(c, "SSO回调地址", func() {
 					ui.TextInput(c, &server.Issuer).OnChange(update)
 				})
-				ui.Field(c, "客户端ID", func() {
+				ui.Field(c, "客户端 ID", func() {
 					ui.TextInput(c, &server.ClientID).OnChange(update)
 				})
 				ui.Field(c, "SSO客户端密钥", func() {
