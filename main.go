@@ -65,12 +65,12 @@ func main() {
 
 	var hotRestartDigest, hotConfigDigest []byte
 	if adminServer != nil && loaded.Source == config.RuntimeConfigSourceDB {
-		hotRestartDigest, err = config.RestartOnlyDigest(runtimeCfg)
+		hotRestartDigest, err = loaded.AdminService.RestartOnlyDigest(runtimeCfg)
 		if err != nil {
 			slog.Error("build restart config digest failed", "error", err)
 			return
 		}
-		hotConfigDigest, err = config.HotOnlyDigest(runtimeCfg)
+		hotConfigDigest, err = loaded.AdminService.HotOnlyDigest(runtimeCfg)
 		if err != nil {
 			slog.Error("build hot config digest failed", "error", err)
 			return
@@ -149,6 +149,7 @@ func main() {
 			loaded.RunningRevision,
 			hotRestartDigest,
 			hotConfigDigest,
+			loaded.AdminService,
 			wsServer,
 			channelManager,
 			ms,

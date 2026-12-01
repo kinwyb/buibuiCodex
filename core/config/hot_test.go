@@ -107,6 +107,42 @@ func TestHotOnlyDigestDetectsHotFields(t *testing.T) {
 	}
 }
 
+func TestServiceRestartOnlyDigestUsesStorageNormalizedConfig(t *testing.T) {
+	backend := openTestService(t)
+	base := validRuntimeConfig(backend.workspace)
+	base.WebSocket = &WebSocketConfig{Enabled: true, DefaultAgent: "main"}
+	base.McpServer = &MCPServerConfig{Name: "buibui"}
+
+	next := cloneRuntimeConfig(t, base)
+	account := next.Channels.WxCom.Accounts["work"]
+	account.DigitalTwin = &WxComDigitalTwinConfig{
+		Enabled: true,
+		UserMap: map[string]string{"wx-1": "Emp002"},
+	}
+	next.Channels.WxCom.Accounts["work"] = account
+
+	before, err := backend.service.RestartOnlyDigest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := backend.service.RestartOnlyDigest(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("digital twin change affected normalized restart digest\nbefore=%s\nafter=%s", before, after)
+	}
+
+	next.Agents[0].Model = "gpt-5-mini"
+	after, err = backend.service.RestartOnlyDigest(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(before, after) {
+		t.Fatal("agent model change was ignored by normalized restart digest")
+	}
+}
+
 func cloneRuntimeConfig(t *testing.T, cfg *RuntimeConfig) *RuntimeConfig {
 	t.Helper()
 	data, err := json.Marshal(cfg)

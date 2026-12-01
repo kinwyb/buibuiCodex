@@ -19,6 +19,7 @@ type runtimeHotApplier struct {
 	runningRevision uint64
 	restartDigest   []byte
 	hotDigest       []byte
+	service         *config.Service
 
 	wsServer       *ws.Server
 	channelManager *channel.Manager
@@ -29,6 +30,7 @@ func newRuntimeHotApplier(
 	runningRevision uint64,
 	restartDigest []byte,
 	hotDigest []byte,
+	service *config.Service,
 	wsServer *ws.Server,
 	channelManager *channel.Manager,
 	mcpServer *mcp.Mcp,
@@ -37,6 +39,7 @@ func newRuntimeHotApplier(
 		runningRevision: runningRevision,
 		restartDigest:   restartDigest,
 		hotDigest:       hotDigest,
+		service:         service,
 		wsServer:        wsServer,
 		channelManager:  channelManager,
 		mcpServer:       mcpServer,
@@ -53,7 +56,7 @@ func (h *runtimeHotApplier) ApplyActivation(
 	defer h.mu.Unlock()
 
 	result := adminapi.HotApplyResult{RunningRevision: h.runningRevision}
-	nextRestart, err := config.RestartOnlyDigest(cfg)
+	nextRestart, err := h.service.RestartOnlyDigest(cfg)
 	if err != nil {
 		slog.Error("build restart config digest failed", "revision", revisionID, "error", err)
 		result.PendingRestart = true
@@ -61,7 +64,7 @@ func (h *runtimeHotApplier) ApplyActivation(
 	}
 	result.PendingRestart = !bytes.Equal(h.restartDigest, nextRestart)
 
-	nextHot, err := config.HotOnlyDigest(cfg)
+	nextHot, err := h.service.HotOnlyDigest(cfg)
 	if err != nil {
 		slog.Error("build hot config digest failed", "revision", revisionID, "error", err)
 		result.PendingRestart = true

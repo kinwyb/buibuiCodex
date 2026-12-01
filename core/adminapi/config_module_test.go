@@ -629,7 +629,99 @@ func TestAdminAPIActivationAppliesHotConfigAndAdvancesRunningRevision(t *testing
 	}
 }
 
-func newModuleAdminFixture(t *testing.T, runningRevision uint64) moduleAdminFixture {
+func TestChannelDigitalTwinUpdateKeepsRestartDigestStable(t *testing.T) {
+	fixture := newModuleAdminFixture(t, 1, func(runtime *config.RuntimeConfig) {
+		runtime.Channels = &config.ChannelsConfig{
+			WxCom: &config.WxComChannelConfig{
+				Enabled: true,
+				Accounts: map[string]config.WxComAccountConfig{
+					"work": {
+						Enabled:      true,
+						BotID:        "bot-1",
+						Secret:       "wx-secret",
+						DefaultAgent: "main",
+					},
+				},
+			},
+		}
+	})
+	getResp := doSignedHandlerRequest(
+		t,
+		fixture.handler,
+		http.MethodGet,
+		"/admin/v1/config/channels",
+		nil,
+		fixture.authKey,
+		"",
+	)
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET channels status = %d", getResp.StatusCode)
+	}
+	var getBody struct {
+		Data struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"data"`
+	}
+	decodeResponse(t, getResp, &getBody)
+	var channels config.ChannelsModule
+	if err := json.Unmarshal(getBody.Data.Value, &channels); err != nil {
+		t.Fatal(err)
+	}
+	account := channels.Channels.WxCom.Accounts["work"]
+	account.DigitalTwin = &config.WxComDigitalTwinConfig{
+		Enabled:         true,
+		PrivateChatOnly: new(bool),
+		UserMap:         map[string]string{"wx-1": "Emp002"},
+	}
+	channels.Channels.WxCom.Accounts["work"] = account
+	value, err := json.Marshal(channels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/channels",
+		map[string]any{"value": json.RawMessage(value), "note": "digital twin"},
+		fixture.authKey,
+		fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision)),
+	)
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT channels status = %d", putResp.StatusCode)
+	}
+	var putResult struct {
+		Data struct {
+			Revision uint64 `json:"revision"`
+		} `json:"data"`
+	}
+	decodeResponse(t, putResp, &putResult)
+	activeRuntime, err := fixture.service.Load(t.Context(), fixture.activeRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidateRuntime, err := fixture.service.Load(t.Context(), putResult.Data.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeDigest, err := fixture.service.RestartOnlyDigest(activeRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidateDigest, err := fixture.service.RestartOnlyDigest(candidateRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(activeDigest, candidateDigest) {
+		t.Fatalf("digital twin update changed restart digest\nactive=%s\ncandidate=%s", activeDigest, candidateDigest)
+	}
+}
+
+func newModuleAdminFixture(
+	t *testing.T,
+	runningRevision uint64,
+	mutate ...func(*config.RuntimeConfig),
+) moduleAdminFixture {
 	t.Helper()
 	workspace := t.TempDir()
 	rootKey := bytes.Repeat([]byte{0x35}, 32)
@@ -647,7 +739,11 @@ func newModuleAdminFixture(t *testing.T, runningRevision uint64) moduleAdminFixt
 	if err != nil {
 		t.Fatal(err)
 	}
-	revisionID, err := service.Import(t.Context(), moduleAdminRuntime(workspace), "module API test")
+	runtime := moduleAdminRuntime(workspace)
+	for _, apply := range mutate {
+		apply(runtime)
+	}
+	revisionID, err := service.Import(t.Context(), runtime, "module API test")
 	if err != nil {
 		t.Fatal(err)
 	}

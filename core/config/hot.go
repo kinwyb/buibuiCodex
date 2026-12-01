@@ -13,6 +13,33 @@ func HotOnlyDigest(cfg *RuntimeConfig) ([]byte, error) {
 	return json.Marshal(hotOnlyView(cfg))
 }
 
+// RestartOnlyDigest 先按配置表的存储结构规范化再比较，避免 nil、空 map 和
+// 默认指针在 revision payload 与字段表往返后形成假差异。
+func (s *Service) RestartOnlyDigest(cfg *RuntimeConfig) ([]byte, error) {
+	canonical, err := s.canonicalRuntime(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return RestartOnlyDigest(canonical)
+}
+
+// HotOnlyDigest 与 RestartOnlyDigest 使用同一份规范化结果。
+func (s *Service) HotOnlyDigest(cfg *RuntimeConfig) ([]byte, error) {
+	canonical, err := s.canonicalRuntime(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return HotOnlyDigest(canonical)
+}
+
+func (s *Service) canonicalRuntime(cfg *RuntimeConfig) (*RuntimeConfig, error) {
+	tables, err := runtimeToTables(cfg, s.key)
+	if err != nil {
+		return nil, err
+	}
+	return tablesToRuntime(tables, s.key, s.workspace)
+}
+
 type restartOnlyRuntime struct {
 	ManagerConfig
 	Channels  *ChannelsConfig  `json:"channels"`
