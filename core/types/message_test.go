@@ -87,9 +87,10 @@ func TestMediaFromAttachments(t *testing.T) {
 		{Type: "file", Name: "报价.xlsx", URL: "/tmp/a_报价.xlsx"},
 		{Type: "localImage", Path: "/tmp/a.png"},
 		{Type: "image", URL: "https://example.com/b.png"},
+		{Type: "image", URL: "data:image/png;base64,iVBORw0KGgo="},
 	})
-	if len(got) != 3 {
-		t.Fatalf("应转换三个附件: %+v", got)
+	if len(got) != 4 {
+		t.Fatalf("应转换四个附件: %+v", got)
 	}
 	if got[0].Type != MediaTypeFile || got[0].URL != "/tmp/a_报价.xlsx" || got[0].Metadata["filename"] != "报价.xlsx" {
 		t.Fatalf("文件附件结构不符: %+v", got[0])
@@ -99,6 +100,10 @@ func TestMediaFromAttachments(t *testing.T) {
 	}
 	if got[2].Type != MediaTypeImage || got[2].URL != "https://example.com/b.png" {
 		t.Fatalf("远程图片应取 url: %+v", got[2])
+	}
+	if got[3].Type != MediaTypeImage || got[3].URL != "" ||
+		got[3].Base64 != "iVBORw0KGgo=" || got[3].MimeType != "image/png" {
+		t.Fatalf("data URL 图片应拆成内联结构: %+v", got[3])
 	}
 	if MediaFromAttachments(nil) != nil {
 		t.Fatal("无附件应返回 nil")

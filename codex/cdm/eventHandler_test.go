@@ -432,6 +432,32 @@ func Test_lifeEventParse_userMessageContentArray(t *testing.T) {
 	}
 }
 
+func Test_lifeEventParse_userMessageImageContent(t *testing.T) {
+	raw := `{"item":{"id":"u1","type":"userMessage","content":[{"type":"text","text":"看图","text_elements":[]},{"type":"image","url":"data:image/png;base64,iVBORw0KGgo=","detail":null}]}}`
+	a := &Agent{}
+	state := types.NewState(&types.InputMessage{ID: "req_u", Session: "ws_user_chat", Channel: "ws"})
+	var got *types.Event
+	state.EventHandler = func(event *types.Event) { got = event }
+
+	a.codexEventParse(state, &codex.Event{
+		Type:    codex.EventTypeNotification,
+		Method:  string(codex.ItemCompleted),
+		RawData: []byte(raw),
+	})
+
+	if got == nil || got.Type != types.EventUserMessageCompleted {
+		t.Fatalf("应映射成用户消息完成帧: %+v", got)
+	}
+	if got.Message.Content != "看图" {
+		t.Fatalf("正文不正确: %q", got.Message.Content)
+	}
+	if len(got.Message.Media) != 1 || got.Message.Media[0].Type != types.MediaTypeImage ||
+		got.Message.Media[0].Base64 != "iVBORw0KGgo=" ||
+		got.Message.Media[0].MimeType != "image/png" {
+		t.Fatalf("图片附件应解析进 media: %+v", got.Message.Media)
+	}
+}
+
 // content 数组里的 ui_events 批次应映射成工具帧：事件不是用户消息
 func Test_lifeEventParse_uiEventBatchFromContentArray(t *testing.T) {
 	raw := `{"item":{"id":"ui_1","type":"userMessage","content":[{"type":"text","text":"<ui_events>{\"v\":1,\"events\":[{\"ts\":1,\"view\":\"V1\",\"event\":\"selection.change\"}]}</ui_events>\n请分析"}]}}`

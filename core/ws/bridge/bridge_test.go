@@ -64,7 +64,15 @@ func TestConvertIncludesDelegationSource(t *testing.T) {
 		SessionID: "ws_u1_twin_viewer-a",
 		Type:      types.EventUserMessageCompleted,
 		Channel:   "ws",
-		Message:   &types.Message{Role: types.RoleUser, Content: "查询订单"},
+		Message: &types.Message{
+			Role:    types.RoleUser,
+			Content: "查询订单",
+			Media: []types.Media{{
+				Type:     types.MediaTypeImage,
+				Base64:   "iVBORw0KGgo=",
+				MimeType: "image/png",
+			}},
+		},
 		Delegation: &types.DelegationContext{
 			Origin: types.DelegationOrigin{Channel: "wxcom:work", AccountID: "bot-1"},
 		},
@@ -75,6 +83,9 @@ func TestConvertIncludesDelegationSource(t *testing.T) {
 	}
 	if data.Source == nil || data.Source.Channel != "wxcom:work" || data.Source.AccountID != "bot-1" {
 		t.Fatalf("来源字段不符合预期: %+v", data.Source)
+	}
+	if len(data.Media) != 1 || data.Media[0].Base64 != "iVBORw0KGgo=" || data.Media[0].MimeType != "image/png" {
+		t.Fatalf("分身用户消息图片应透传到前端: %+v", data.Media)
 	}
 }
 

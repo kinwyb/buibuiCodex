@@ -143,7 +143,7 @@ func MediaFromAttachments(items []jsonRpc.InputItem) []Media {
 	for _, it := range items {
 		switch it.Type {
 		case "image":
-			out = append(out, Media{Type: MediaTypeImage, URL: it.URL})
+			out = append(out, imageMedia(it.URL))
 		case "localImage":
 			out = append(out, Media{Type: MediaTypeImage, URL: it.Path})
 		default:
@@ -155,6 +155,23 @@ func MediaFromAttachments(items []jsonRpc.InputItem) []Media {
 		}
 	}
 	return out
+}
+
+// imageMedia 把 app-server 回显的图片地址还原成前端熟悉的结构。
+// data URL 拆回 base64 + mimetype，和 chat.send 上传图片的形态保持一致。
+func imageMedia(url string) Media {
+	media := Media{Type: MediaTypeImage, URL: url}
+	if !strings.HasPrefix(url, "data:") {
+		return media
+	}
+	idx := strings.Index(url, ";base64,")
+	if idx <= len("data:") {
+		return media
+	}
+	media.MimeType = url[len("data:"):idx]
+	media.Base64 = url[idx+len(";base64,"):]
+	media.URL = ""
+	return media
 }
 
 // Skill 是 Codex 已加载的技能，以及本轮显式选择的技能。
