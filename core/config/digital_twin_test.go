@@ -9,7 +9,7 @@ func TestDelegationConfigDefaultsClosed(t *testing.T) {
 	}
 }
 
-func TestWxComDigitalTwinConfigDefaults(t *testing.T) {
+func TestDigitalTwinConfigDefaults(t *testing.T) {
 	var account *WxComAccountConfig
 	if account.DigitalTwinEnabled() {
 		t.Fatal("nil 企业微信账号不应启用分身")
@@ -17,7 +17,7 @@ func TestWxComDigitalTwinConfigDefaults(t *testing.T) {
 
 	private := false
 	cfg := &WxComAccountConfig{
-		DigitalTwin: &WxComDigitalTwinConfig{
+		DigitalTwin: &DigitalTwinConfig{
 			Enabled:         true,
 			PrivateChatOnly: &private,
 		},
@@ -27,6 +27,17 @@ func TestWxComDigitalTwinConfigDefaults(t *testing.T) {
 	}
 	if cfg.DigitalTwin.PrivateChatOnlyEnabled() {
 		t.Fatal("private_chat_only=false 应被保留")
+	}
+	if got := cfg.DigitalTwin.ModeOrDefault(); got != DigitalTwinModeRead {
+		t.Fatalf("未配置 mode 时应默认 read，实际 %q", got)
+	}
+	cfg.DigitalTwin.Mode = DigitalTwinModeAction
+	if !cfg.DigitalTwin.ValidMode() || cfg.DigitalTwin.ModeOrDefault() != DigitalTwinModeAction {
+		t.Fatal("action 应为合法分身模式")
+	}
+	cfg.DigitalTwin.Mode = "admin"
+	if cfg.DigitalTwin.ValidMode() {
+		t.Fatal("未知分身模式不应通过校验")
 	}
 
 	cfg.DigitalTwin.PrivateChatOnly = nil

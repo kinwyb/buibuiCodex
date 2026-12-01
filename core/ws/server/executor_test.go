@@ -97,6 +97,25 @@ func TestExecutorReadyRejectsTargetMismatch(t *testing.T) {
 	}
 }
 
+func TestExecutorReadyRejectsUnknownMode(t *testing.T) {
+	s := executorTestServer(t)
+	conn := dial(t, s, "?token=tk&viewerID=viewer-a")
+	_ = readHello(t, conn)
+	env := sendExecutorReady(t, conn, protocol.ExecutorReadyData{
+		TargetID:      "viewer-a",
+		Mode:          "write",
+		UIReady:       true,
+		BridgeVersion: 1,
+	})
+	var body protocol.ErrorBody
+	if err := env.DecodeData(&body); err != nil {
+		t.Fatalf("解析错误失败: %v", err)
+	}
+	if body.Code != protocol.CodeBadRequest {
+		t.Fatalf("未知模式应被拒绝，实际 %+v", body)
+	}
+}
+
 func TestExecutorReadyTakeoverAndTargetedUI(t *testing.T) {
 	s := executorTestServer(t)
 	first := dial(t, s, "?token=tk&viewerID=viewer-a")

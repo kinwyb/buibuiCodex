@@ -195,6 +195,12 @@ func (cfg *RuntimeConfig) validateChannels(agentNames map[string]struct{}) error
 	if channels.WxCom != nil && channels.WxCom.Enabled {
 		channelNames["wxcom"] = struct{}{}
 		for accountID, account := range channels.WxCom.Accounts {
+			if account.DigitalTwin != nil && !account.DigitalTwin.ValidMode() {
+				return newValidationError(
+					"channels.wxcom.accounts."+accountID+".digital_twin.mode",
+					"mode must be read or action",
+				)
+			}
 			if !account.Enabled {
 				continue
 			}

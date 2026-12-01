@@ -23,6 +23,7 @@ type WxComAccountDraft struct {
 	AllowedIDs       string
 	DefaultAgent     string
 	DigitalTwin      bool
+	Mode             string
 	PrivateChatOnly  bool
 	AllowedSenders   string
 	UserMap          map[string]string
@@ -139,6 +140,7 @@ func (s *Store) NewWxComAccount() {
 	s.channels.Draft.Account = WxComAccountDraft{
 		New:             true,
 		Enabled:         true,
+		Mode:            api.DigitalTwinModeRead,
 		PrivateChatOnly: true,
 	}
 	s.channels.Dirty = true
@@ -500,6 +502,13 @@ func sanitizeChannelsValue(value api.ChannelsValue) api.ChannelsValue {
 
 func sanitizeWxComAccount(account api.WxComAccount) api.WxComAccount {
 	account.Secret = ""
+	if account.DigitalTwin != nil {
+		twin := *account.DigitalTwin
+		if twin.Mode == "" {
+			twin.Mode = api.DigitalTwinModeRead
+		}
+		account.DigitalTwin = &twin
+	}
 	return account
 }
 
@@ -525,10 +534,14 @@ func wxComAccountDraft(id string, account api.WxComAccount, secretConfigured boo
 		SecretConfigured: secretConfigured,
 		AllowedIDs:       joinList(account.AllowedIDs),
 		DefaultAgent:     account.DefaultAgent,
+		Mode:             api.DigitalTwinModeRead,
 		PrivateChatOnly:  true,
 	}
 	if account.DigitalTwin != nil {
 		draft.DigitalTwin = account.DigitalTwin.Enabled
+		if account.DigitalTwin.Mode != "" {
+			draft.Mode = account.DigitalTwin.Mode
+		}
 		draft.AllowedSenders = joinList(account.DigitalTwin.AllowedSenders)
 		if account.DigitalTwin.PrivateChatOnly != nil {
 			draft.PrivateChatOnly = *account.DigitalTwin.PrivateChatOnly
@@ -568,6 +581,7 @@ func wxComAccountValue(draft WxComAccountDraft, original api.WxComAccount) api.W
 		}
 		account.DigitalTwin = &api.DigitalTwin{
 			Enabled:         draft.DigitalTwin,
+			Mode:            draft.Mode,
 			PrivateChatOnly: privateOnly,
 			AllowedSenders:  allowedSenders,
 			UserMap:         userMap,

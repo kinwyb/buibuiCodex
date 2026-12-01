@@ -14,13 +14,13 @@ type DelegationMode string
 const (
 	// DelegationModeRead 只允许读取和页面状态转换，不允许业务写操作。
 	DelegationModeRead DelegationMode = "read"
-	// DelegationModeWrite 允许业务写操作，当前阶段尚未启用。
-	DelegationModeWrite DelegationMode = "write"
+	// DelegationModeAction 允许业务操作。
+	DelegationModeAction DelegationMode = "action"
 )
 
 // Valid 判断模式是否属于已定义的委派模式。
 func (m DelegationMode) Valid() bool {
-	return m == DelegationModeRead || m == DelegationModeWrite
+	return m == DelegationModeRead || m == DelegationModeAction
 }
 
 // DelegationOrigin 企业微信等来源渠道的原始消息位置。
@@ -47,6 +47,7 @@ type DelegationContext struct {
 type DelegationRequest struct {
 	UserID    string           `json:"userID"`
 	Executor  ExecutorType     `json:"executor,omitempty"`
+	Mode      DelegationMode   `json:"mode,omitempty"`
 	Content   string           `json:"content"`
 	Media     []Media          `json:"media,omitempty"`
 	AgentName string           `json:"agentName,omitempty"`

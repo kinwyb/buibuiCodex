@@ -303,6 +303,7 @@ type ConfigChannelDigitalTwin struct {
 	Channel         string `gorm:"size:32;uniqueIndex:idx_channel_digital_twin;not null"`
 	AccountID       string `gorm:"size:128;uniqueIndex:idx_channel_digital_twin;not null"`
 	Enabled         bool   `gorm:"not null"`
+	Mode            string `gorm:"size:16;not null;default:read"`
 	PrivateChatOnly *bool
 	AllowedSenders  string `gorm:"type:text"`
 }

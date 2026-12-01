@@ -36,8 +36,8 @@ func TestDelegationContextJSONRoundTrip(t *testing.T) {
 }
 
 func TestDelegationModeValid(t *testing.T) {
-	if !DelegationModeRead.Valid() || !DelegationModeWrite.Valid() {
-		t.Fatal("read/write 应为合法委派模式")
+	if !DelegationModeRead.Valid() || !DelegationModeAction.Valid() {
+		t.Fatal("read/action 应为合法委派模式")
 	}
 	if DelegationMode("admin").Valid() {
 		t.Fatal("未知委派模式不应通过校验")

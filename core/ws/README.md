@@ -639,12 +639,13 @@ WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根
 
 - `delegation.enabled` 只控制数字分身总线与 WS 执行器能力；来源是否触发委派由具体 Channel/账号自己的数字分身开关决定。
 - 用户只在页面桥就绪后发送 `executor.ready`，服务端才登记活动执行器。
+- 新前端发送 `executor.ready.mode=action`；实际任务是只读还是可操作由来源 Channel 配置决定。
 - 同一用户只保留一个执行器；忙碌时拒绝接管和 unready。
 - 委派任务使用独立会话 `ws_<userID>_twin_<viewerID>`。
 - UI 请求携带 `targetID/mode`，只投递给目标 `clientID`。
 - 任务按 `reqID` 收集最后一条完整回答，在 finished 或终态 error 时回传来源渠道。
 - 停止命令按来源匹配最近任务，只取消当前目标 turn，不清空已排队消息。
-- 第一阶段只读边界由页面桥 `read/state/write` 动作分级强制；它不限制 shell/MCP 工具，生产使用需受信用户灰度。
+- 任务模式由来源 channel 配置；页面桥按 `read/state/action` 动作分级强制，`read` 任务拒绝 `effect=action`。它不限制 shell/MCP 工具，生产使用需受信用户灰度。
 
 限制：
 

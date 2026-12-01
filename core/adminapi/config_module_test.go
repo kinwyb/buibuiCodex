@@ -668,8 +668,9 @@ func TestChannelDigitalTwinUpdateKeepsRestartDigestStable(t *testing.T) {
 		t.Fatal(err)
 	}
 	account := channels.Channels.WxCom.Accounts["work"]
-	account.DigitalTwin = &config.WxComDigitalTwinConfig{
+	account.DigitalTwin = &config.DigitalTwinConfig{
 		Enabled:         true,
+		Mode:            config.DigitalTwinModeAction,
 		PrivateChatOnly: new(bool),
 		UserMap:         map[string]string{"wx-1": "Emp002"},
 	}
@@ -703,6 +704,10 @@ func TestChannelDigitalTwinUpdateKeepsRestartDigestStable(t *testing.T) {
 	candidateRuntime, err := fixture.service.Load(t.Context(), putResult.Data.Revision)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := candidateRuntime.Channels.WxCom.Accounts["work"].DigitalTwin; got == nil ||
+		got.Mode != config.DigitalTwinModeAction {
+		t.Fatalf("digital twin mode was not persisted: %+v", got)
 	}
 	activeDigest, err := fixture.service.RestartOnlyDigest(activeRuntime)
 	if err != nil {

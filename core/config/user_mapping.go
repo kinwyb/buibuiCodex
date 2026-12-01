@@ -86,7 +86,7 @@ func (cfg *RuntimeConfig) normalizeUserMappings() error {
 				continue
 			}
 			if account.DigitalTwin == nil {
-				account.DigitalTwin = &WxComDigitalTwinConfig{}
+				account.DigitalTwin = &DigitalTwinConfig{}
 			}
 			account.DigitalTwin.UserMap = users
 			cfg.Channels.WxCom.Accounts[id] = account
@@ -121,7 +121,7 @@ func (cfg *RuntimeConfig) applyUserMappings() {
 			continue
 		}
 		if account.DigitalTwin == nil {
-			account.DigitalTwin = &WxComDigitalTwinConfig{}
+			account.DigitalTwin = &DigitalTwinConfig{}
 		}
 		account.DigitalTwin.UserMap = users
 		cfg.Channels.WxCom.Accounts[id] = account

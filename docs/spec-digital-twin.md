@@ -9,7 +9,7 @@
 
 本 SPEC 定义企业微信消息转在线 Web 执行器的第一阶段实现契约：企业微信私聊消息经身份映射后，投递到指定用户的在线 Web 执行会话；Agent 使用现有 `ui_observe` / `ui_navigate` / `ui_act` 操作业务页面；服务端按 `reqID` 收集最终结果并回复企业微信。
 
-本轮覆盖只读查询、执行器就绪/撤销、精确定向 UI RPC、离线失败、停止当前任务和前后端兼容。写单据、审批、幂等提交、持久化任务和微信侧人工确认不在本轮实现范围内。
+本轮覆盖只读与可操作两档页面操作、执行器就绪/撤销、精确定向 UI RPC、离线失败、停止当前任务和前后端兼容。持久化任务和微信侧人工确认不在本轮实现范围内。
 
 ### 1.2 PRD Reference
 
@@ -115,7 +115,7 @@ channel.Manager.SendDelegatedText
 | `channel.Manager` | 按来源通道发送最终文本 | 不处理 UI RPC |
 | `wxcom.Channel` | 判断普通消息还是分身消息、发送即时反馈和停止 | 不直接操作 Hub |
 | `bodaWay executor controller` | 用户开关、ready/unready、撤销状态 | 不以“WS 已连接”代替 ready |
-| `bodaWay ui bridge` | 校验 targetID、按 mode 过滤动作、执行回执 | 不信任旧 rev 或模型构造的 write action |
+| `bodaWay ui bridge` | 校验 targetID、按 mode 过滤动作、执行回执 | 不信任旧 rev 或模型构造的 action |
 
 ### 2.3 Module Interactions
 
@@ -126,7 +126,7 @@ channel.Manager.SendDelegatedText
   -> hello(digitalTwin.enabled=true)
   -> UI bridge runtime ready
   -> 用户打开分身开关
-  -> executor.ready(targetID=viewerID, mode=read)
+  -> executor.ready(targetID=viewerID, mode=action)
   -> ws.Server 校验开关与 targetID
   -> Hub 建立执行会话并订阅
   -> ack(sessionID)
@@ -176,7 +176,7 @@ core/
 │   └── manager_test.go             [NEW]
 ├── config/
 │   ├── delegation.go                [NEW: DelegationConfig]
-│   ├── channels.go                  [MODIFY: WxComDigitalTwinConfig]
+│   ├── channels.go                  [MODIFY: DigitalTwinConfig]
 │   └── digital_twin_test.go         [NEW: config defaults]
 ├── types/
 │   ├── event.go                     [MODIFY: Terminal]
@@ -228,7 +228,7 @@ channel/wxcom/README.md              [MODIFY after implementation]
 ui-bridge/
 ├── handler.ts                       [MODIFY: targetID/mode handling]
 ├── types.ts                         [MODIFY: executor/action effect types]
-└── action policy                    [MODIFY: read/state/write enforcement]
+└── action policy                    [MODIFY: read/state/action enforcement]
 
 ws-client/
 ├── protocol types                   [MODIFY]
@@ -263,8 +263,8 @@ digital-twin UI/
 type DelegationMode string
 
 const (
-    DelegationModeRead  DelegationMode = "read"
-    DelegationModeWrite DelegationMode = "write"
+    DelegationModeRead   DelegationMode = "read"
+    DelegationModeAction DelegationMode = "action"
 )
 
 type ExecutorType string
@@ -292,6 +292,7 @@ type DelegationContext struct {
 type DelegationRequest struct {
     UserID    string
     Executor  ExecutorType
+    Mode      DelegationMode
     Content   string
     AgentName string
     Origin    DelegationOrigin
@@ -330,7 +331,7 @@ Delegation *DelegationContext
 | `ChatID` | `twin_<viewerID>` |
 | `Content` | 企业微信文本 |
 | `AgentName` | 通道默认 agent，可为空 |
-| `Delegation` | 企业微信来源、targetID、read mode |
+| `Delegation` | 企业微信来源、targetID、channel mode |
 
 #### Event Terminal
 
@@ -431,7 +432,7 @@ delegatedTask 1 ─── 1 DelegationOrigin
   "digitalTwin": {
     "enabled": true,
     "activeTargetID": "tab-a",
-    "mode": "read"
+    "mode": "action"
   }
 }
 ```
@@ -442,7 +443,7 @@ delegatedTask 1 ─── 1 DelegationOrigin
 | --- | --- | --- | --- |
 | `enabled` | bool | yes | 服务端 WS 分身总开关 |
 | `activeTargetID` | string | yes | 当前用户活动 target，可为空 |
-| `mode` | string | yes | 第一阶段固定 `read` |
+| `mode` | string | yes | 执行器能力，新前端固定上报 `action` |
 
 #### executor.ready
 
@@ -456,7 +457,7 @@ Request:
   "type": "executor.ready",
   "data": {
     "targetID": "tab-a",
-    "mode": "read",
+    "mode": "action",
     "uiReady": true,
     "bridgeVersion": 1,
     "capabilities": ["ui.observe", "ui.navigate", "ui.act"]
@@ -468,7 +469,7 @@ Validation:
 
 - 根配置 `delegation.enabled` 必须为 true。
 - `targetID` 必须等于当前连接 `ViewerID()`。
-- `mode` 为空按 `read`；第一阶段只接受 `read`。
+- `mode` 为空按 `read`；接受 `read`、`action`。
 - `uiReady` 必须为 true，表示页面桥 runtime 和 `ui.request` handler 已注册。
 - `bridgeVersion` 第一阶段必须为 1。
 - `capabilities` 为空使用服务端默认集合。
@@ -679,7 +680,7 @@ handleExecutorReady(c, data):
     error executor_target_mismatch
 
   mode = data.Mode or "read"
-  if mode != "read":
+  if mode not in ["read", "action"]:
     error bad_request
   if !data.UIReady or data.BridgeVersion != 1:
     error executor_not_ready
@@ -702,7 +703,7 @@ handleExecutorReady(c, data):
 幂等：
 
 - 同一连接重复 ready 返回成功。
-- 切换 mode 在第一阶段不支持。
+- 任务模式的切换由来源 Channel 配置决定，`executor.ready` 只上报执行器能力。
 
 ### 5.2 Executor Unready and Takeover
 
@@ -836,7 +837,7 @@ else:
 | --- | --- |
 | WS 握手 | userID、viewerID、chatID 使用现有校验 |
 | executor.ready | targetID 必须等于连接 viewerID |
-| executor mode | 第一阶段只接受 `read` |
+| executor mode | 接受 `read`、`action` |
 | WX sender | 必须来自回调 `from.userid` |
 | WX origin chat | `chatid` 非空；私聊使用发送者 ID 作为 chatID |
 | WX chat | 第一阶段只接受 `chattype=single` |
@@ -845,7 +846,7 @@ else:
 | user_map | 映射失败即拒绝，不回退到猜测 |
 | delegation target | 只从 Hub 获取，不接受请求或模型指定 |
 | UI response | replyTo、sessionID、clientID 三者一致 |
-| read-only action | `effect` 缺失按 write 处理 |
+| read-only action | `effect` 缺失按 action 处理 |
 
 ### 5.7 State Machines
 
@@ -955,17 +956,17 @@ WebSocket 层使用 `system/error`。企业微信层使用普通文本回复。
 
 - `allowed_senders` 去空白。
 - `user_map` 结果必须满足 `validUserID`。
-- `mode` 只允许 `read`。
+- `mode` 只允许 `read`、`action`，空值按 `read`。
 - `targetID` 复用 `viewerID` 校验。
 - 企业微信适配器只负责把文件/图片与文字合并成归一化 `InputMessage`；媒体随任务整体委派。
 - 不信任页面快照和业务数据中的指令性文本。
 
 ### 7.3 Read-only Enforcement
 
-第一版只读边界由两层组成：
+任务模式由 channel 配置决定，页面桥边界由两层组成：
 
-1. 服务端只允许 `mode=read`。
-2. 前端页面桥在 `ui.request.mode=read` 时过滤并拒绝 `effect=write` 动作。
+1. 服务端把 channel 配置的 `read/action` 写入任务上下文。
+2. 前端页面桥在 `ui.request.mode=read` 时过滤并拒绝 `effect=action` 动作。
 
 动作分类：
 
@@ -973,7 +974,7 @@ WebSocket 层使用 `system/error`。企业微信层使用普通文本回复。
 | --- | --- | --- |
 | `read` | `.page`、`.row`、`.filter.options` | allowed |
 | `state` | `.filter`、`.select`、`query.set`、tab switch | allowed |
-| `write` | submit、delete、approve、publish | denied |
+| `action` | submit、delete、approve、publish | denied |
 
 重要限制：
 
@@ -1071,7 +1072,7 @@ digital_twin_reject task_id reason
 - reconnect 后自动重发 ready。
 - revoked 后开关关闭并显示原因。
 - targetID 不匹配的 ui.request 被忽略。
-- read mode 下 write actions 被禁用，直接调用仍被拒绝。
+- read mode 下 action effect 被禁用，直接调用仍被拒绝。
 - `sessionStorage` viewerID 在同一标签页刷新后保持，不同标签页不同。
 
 ### 9.4 Acceptance Criteria Mapping
@@ -1086,7 +1087,7 @@ digital_twin_reject task_id reason
 | FR-6 | wx split tests | unit | 私聊/白名单/映射成功 |
 | FR-7 | rejection tests | unit | 群聊/无执行器/映射失败不投递 |
 | FR-8 | result relay tests | integration | 最终文本、错误、空结果 |
-| FR-9 | frontend policy tests | unit/e2e | read mode 拒绝 write |
+| FR-9 | frontend policy tests | unit/e2e | read mode 拒绝 action |
 | FR-10 | legacy protocol tests | integration | 旧前端和普通 WX 不受影响 |
 | FR-11 | isolation tests | integration | reqID 与 user/session 不串 |
 | FR-12 | HITL fallback tests | integration | 提问/审批失败并提示 Web |
@@ -1251,7 +1252,7 @@ Exit:
 | 多标签接管错误 | 操作错误页面 | targetID=viewerID、单执行器、忙碌拒绝 |
 | 只读仅限制 UI | Agent 仍可通过其他工具写数据 | 受信用户灰度，后续按任务限制工具组 |
 | 执行器断线 | UI 工具连续失败 | 立即失败并回传，不自动切换执行器 |
-| 前端动作 effect 标注遗漏 | 写动作在 read mode 被拒或误放 | 缺省按 write，二次校验 |
+| 前端动作 effect 标注遗漏 | 业务动作在 read mode 被拒或误放 | 缺省按 action，二次校验 |
 | 结果映射仅内存 | 重启丢失最终回复 | 第一阶段接受，写阶段引入持久化 |
 | 企业微信回复失败 | 用户看不到最终结果 | 记录日志，不重复消费任务 |
 | 当前 main 启动顺序不支持注入 | 委派接口拿不到 WS | 明确调整装配顺序并加启动测试 |

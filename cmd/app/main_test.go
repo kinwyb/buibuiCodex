@@ -1085,13 +1085,15 @@ func TestChannelViewShowsTabsWxComAccountsAndSecrets(t *testing.T) {
 	for _, text := range []string{
 		"Channel 配置", "企业微信", "飞书", "Telegram", "WhatsApp", "CLI", "会话绑定",
 		"企业微信账号", "main-bot", "bot-100", "编辑 main-bot", "已配置", "数字分身",
+		"分身模式", "只读", "可操作",
 	} {
 		if !tt.HasText(text) {
 			t.Errorf("view has no %q; texts: %q", text, tt.Texts())
 		}
 	}
 	if draft := a.store.Snapshot().Channels.Draft.Account; draft.AllowedIDs != "user-1" ||
-		draft.DefaultAgent != "main" || !draft.SecretConfigured {
+		draft.DefaultAgent != "main" || !draft.SecretConfigured ||
+		draft.Mode != api.DigitalTwinModeRead {
 		t.Fatalf("wxcom draft = %+v", draft)
 	}
 }
@@ -1137,6 +1139,10 @@ func TestChannelsValueWritesSecretsAndPreservesAdvancedFields(t *testing.T) {
 							BotID:        "bot-1",
 							WSURL:        "wss://custom.example.com",
 							MaxReconnect: 7,
+							DigitalTwin: &api.DigitalTwin{
+								Enabled: true,
+								Mode:    api.DigitalTwinModeAction,
+							},
 						},
 					},
 				},
@@ -1149,6 +1155,8 @@ func TestChannelsValueWritesSecretsAndPreservesAdvancedFields(t *testing.T) {
 				BotID:            "bot-1",
 				Secret:           "wxcom-new",
 				SecretConfigured: true,
+				DigitalTwin:      true,
+				Mode:             api.DigitalTwinModeAction,
 			},
 			ClearSecrets: map[string]bool{
 				"channels.telegram.token": true,
@@ -1165,8 +1173,49 @@ func TestChannelsValueWritesSecretsAndPreservesAdvancedFields(t *testing.T) {
 	}
 	account := value.Channels.WxCom.Accounts["main"]
 	if account.Secret != "" || account.WSURL != "wss://custom.example.com" ||
-		account.MaxReconnect != 7 || value.Channels.Feishu.AppSecret != "" {
+		account.MaxReconnect != 7 || value.Channels.Feishu.AppSecret != "" ||
+		account.DigitalTwin == nil || account.DigitalTwin.Mode != api.DigitalTwinModeAction {
 		t.Fatalf("value leaked or lost fields: %+v", value)
+	}
+}
+
+func TestChannelViewPersistsDigitalTwinActionMode(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			WxCom: api.WxComChannel{
+				Enabled: true,
+				Accounts: map[string]api.WxComAccount{
+					"main-bot": {
+						Enabled:      true,
+						BotID:        "bot-100",
+						DefaultAgent: "main",
+						DigitalTwin: &api.DigitalTwin{
+							Enabled: true,
+							Mode:    api.DigitalTwinModeRead,
+						},
+					},
+				},
+			},
+		}},
+		AgentOptions:   []string{"main"},
+		ChannelOptions: []string{"wxcom", "wxcom:main-bot"},
+	})
+	a.store.SetPage(state.PageChannels)
+	tt := ui.NewTester(a.view, 1120, 760)
+	if err := tt.Click("可操作"); err != nil {
+		t.Fatal(err)
+	}
+	page := a.store.Snapshot().Channels
+	if page.Draft.Account.Mode != api.DigitalTwinModeAction {
+		t.Fatalf("可操作没有写回账号草稿: %+v", page.Draft.Account)
+	}
+	value, _, _ := channelsValue(page)
+	if got := value.Channels.WxCom.Accounts["main-bot"].DigitalTwin; got == nil ||
+		got.Mode != api.DigitalTwinModeAction {
+		t.Fatalf("保存值丢失分身模式: %+v", got)
 	}
 }
 

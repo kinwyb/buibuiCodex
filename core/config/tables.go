@@ -352,6 +352,7 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 					Channel:         "wxcom",
 					AccountID:       accountID,
 					Enabled:         account.DigitalTwin.Enabled,
+					Mode:            account.DigitalTwin.ModeOrDefault(),
 					PrivateChatOnly: account.DigitalTwin.PrivateChatOnly,
 					AllowedSenders:  joinCSV(account.DigitalTwin.AllowedSenders),
 				})
@@ -725,13 +726,14 @@ func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, e
 		}
 	}
 
-	twins := make(map[string]*WxComDigitalTwinConfig)
+	twins := make(map[string]*DigitalTwinConfig)
 	for _, row := range tables.ChannelDigitalTwins {
 		if row.Channel != "wxcom" {
 			continue
 		}
-		twins[row.AccountID] = &WxComDigitalTwinConfig{
+		twins[row.AccountID] = &DigitalTwinConfig{
 			Enabled:         row.Enabled,
+			Mode:            row.Mode,
 			PrivateChatOnly: row.PrivateChatOnly,
 			AllowedSenders:  splitCSV(row.AllowedSenders),
 		}

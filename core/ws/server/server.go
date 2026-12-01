@@ -441,7 +441,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	chatID = c.ChatID()
 	digitalTwin := &protocol.DigitalTwinState{
 		Enabled: s.delegationEnabled.Load(),
-		Mode:    string(types.DelegationModeRead),
+		Mode:    string(types.DelegationModeAction),
 	}
 	if binding, ok := s.hub.ActiveExecutor(userID); ok {
 		digitalTwin.ActiveTargetID = binding.TargetID

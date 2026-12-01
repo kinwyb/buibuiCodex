@@ -262,6 +262,7 @@ func (c *BaseChannel) tryDelegate(ctx context.Context, msg *types.InputMessage) 
 	result, err := c.delegator.Delegate(ctx, types.DelegationRequest{
 		UserID:    webUserID,
 		Executor:  types.ExecutorWeb,
+		Mode:      policy.Mode,
 		Content:   strings.TrimSpace(msg.Content),
 		Media:     msg.Media,
 		AgentName: c.defaultAgent,

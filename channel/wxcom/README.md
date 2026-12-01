@@ -26,6 +26,7 @@
         "work": {
           "digital_twin": {
             "enabled": true,
+            "mode": "action",
             "private_chat_only": true,
             "allowed_senders": ["wx-user-1"],
             "user_map": {
@@ -51,7 +52,7 @@
 - user_input/approval 在远程任务中会提示用户到 Web 页面处理并结束当前任务。
 - 第一阶段只读约束由 Web 页面桥执行；企业微信渠道本身不提供 shell/MCP 沙箱。
 
-运行中关闭账号分身时，修改配置后向进程发送 `SIGHUP` 即可重新加载各已注册 wxcom 账号的 `digital_twin.enabled`，无需重启。启动时未创建的账号不能通过 SIGHUP 补建。
+`digital_twin.mode` 可选 `read` 或 `action`，默认 `read`。运行中修改分身配置后，通过配置管理激活候选版本即可热更新，无需重启。启动时未创建的账号不能通过热更新补建。
 
 ## 消息流转架构
 

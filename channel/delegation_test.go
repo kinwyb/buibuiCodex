@@ -163,6 +163,7 @@ func TestBaseChannelDelegatesNormalizedMessageWithMedia(t *testing.T) {
 	}
 	source.ConfigureDigitalTwin(delegator, nil, source, DigitalTwinPolicy{
 		Enabled:         true,
+		Mode:            types.DelegationModeAction,
 		PrivateChatOnly: true,
 		AllowedSenders:  []string{"wx-u1"},
 		UserMap:         map[string]string{"wx-u1": "Emp001"},
@@ -183,7 +184,8 @@ func TestBaseChannelDelegatesNormalizedMessageWithMedia(t *testing.T) {
 	if delegator.calls != 1 {
 		t.Fatalf("应委派一次，实际 %d", delegator.calls)
 	}
-	if delegator.req.UserID != "Emp001" || delegator.req.Content != "分析这个报价" {
+	if delegator.req.UserID != "Emp001" || delegator.req.Content != "分析这个报价" ||
+		delegator.req.Mode != types.DelegationModeAction {
 		t.Fatalf("委派内容不正确: %+v", delegator.req)
 	}
 	if len(delegator.req.Media) != 1 || delegator.req.Media[0].URL != media.URL {
@@ -372,6 +374,7 @@ func TestDigitalTwinErrorText(t *testing.T) {
 		delegation.ErrDelegationDisabled,
 		delegation.ErrIdentityInvalid,
 		delegation.ErrTargetUnavailable,
+		delegation.ErrExecutorModeUnsupported,
 		errors.New("boom"),
 	}
 	for _, err := range cases {

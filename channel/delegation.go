@@ -38,6 +38,7 @@ type DigitalTwinPolicySwitch interface {
 // 是否委派、拒绝提示和停止处理由 BaseChannel 统一完成。
 type DigitalTwinPolicy struct {
 	Enabled         bool
+	Mode            types.DelegationMode
 	PrivateChatOnly bool
 	AllowedSenders  []string
 	UserMap         map[string]string
@@ -63,6 +64,8 @@ func digitalTwinErrorText(err error) string {
 		return "未找到你的 Web 账号绑定，请联系管理员"
 	case errors.Is(err, delegation.ErrTargetUnavailable), errors.Is(err, delegation.ErrExecutorUnavailable):
 		return "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"
+	case errors.Is(err, delegation.ErrExecutorModeUnsupported):
+		return "当前在线数字分身不支持可操作模式，请刷新 Web 系统后重试"
 	default:
 		return "数字分身暂时不可用，请稍后再试"
 	}

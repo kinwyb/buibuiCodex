@@ -470,8 +470,9 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 				RequestTimeout:    30,
 				AllowedIDs:        []string{"wx-user"},
 				DefaultAgent:      "main",
-				DigitalTwin: &WxComDigitalTwinConfig{
+				DigitalTwin: &DigitalTwinConfig{
 					Enabled:         true,
+					Mode:            DigitalTwinModeAction,
 					PrivateChatOnly: &privateOnly,
 					AllowedSenders:  []string{"sender-1"},
 					UserMap:         map[string]string{"sender-1": "mapped-user"},
@@ -550,6 +551,7 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 	wxcom := got.Channels.WxCom.Accounts["work"]
 	if wxcom.Secret != "wxcom-secret" ||
 		wxcom.DigitalTwin == nil ||
+		wxcom.DigitalTwin.Mode != DigitalTwinModeAction ||
 		wxcom.DigitalTwin.UserMap["sender-1"] != "mapped-user" ||
 		len(wxcom.DigitalTwin.AllowedSenders) != 1 ||
 		len(got.Channels.ThreadBindings) != 1 ||

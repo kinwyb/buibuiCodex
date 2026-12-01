@@ -157,6 +157,15 @@ func TestValidateRuntimeReferences(t *testing.T) {
 			path: "channels.wxcom.accounts.work.default_agent",
 		},
 		{
+			name: "digital twin mode",
+			edit: func(cfg *RuntimeConfig) {
+				account := cfg.Channels.WxCom.Accounts["work"]
+				account.DigitalTwin = &DigitalTwinConfig{Enabled: true, Mode: "admin"}
+				cfg.Channels.WxCom.Accounts["work"] = account
+			},
+			path: "channels.wxcom.accounts.work.digital_twin.mode",
+		},
+		{
 			name: "thread target channel",
 			edit: func(cfg *RuntimeConfig) {
 				cfg.Channels.ThreadBindings[0].TargetChannel = "missing"

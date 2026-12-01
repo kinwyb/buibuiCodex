@@ -202,13 +202,19 @@ type MCPSnapshot struct {
 	PendingRestart    bool
 }
 
-// DigitalTwin 是企业微信账号的数字分身分流配置。
+// DigitalTwin 是渠道账号的数字分身分流配置。
 type DigitalTwin struct {
 	Enabled         bool              `json:"enabled"`
+	Mode            string            `json:"mode,omitempty"`
 	PrivateChatOnly *bool             `json:"private_chat_only,omitempty"`
 	AllowedSenders  []string          `json:"allowed_senders,omitempty"`
 	UserMap         map[string]string `json:"user_map,omitempty"`
 }
+
+const (
+	DigitalTwinModeRead   = "read"
+	DigitalTwinModeAction = "action"
+)
 
 // WxComAccount 是企业微信账号配置。
 type WxComAccount struct {

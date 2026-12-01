@@ -461,8 +461,8 @@ Delegation  = 企业微信来源、targetID、mode
 | 模块 | 改动 |
 | --- | --- |
 | 数字分身状态 | 顶部或侧栏展示“分身在线/已接管/执行中” |
-| 页面桥动作模型 | 为 action 增加 `effect: "read" | "state" | "write"`；缺省按 `write` 保守处理 |
-| UI action 过滤 | `mode=read` 时，快照只发布 `read/state` 动作，`write` 动作标记禁用并说明原因 |
+| 页面桥动作模型 | 为 action 增加 `effect: "read" | "state" | "action"`；缺省按 `action` 保守处理 |
+| UI action 过滤 | `mode=read` 时，快照只发布 `read/state` 动作，`action` 动作标记禁用并说明原因 |
 | UI handler | `ui_act` 再次校验动作 effect，阻止模型绕过快照直接调用写命令 |
 | 页面桥检查 | 使用 `ui-bridge-generation` 的页面桥审计脚本和 TypeScript/oxlint 检查 |
 
@@ -490,7 +490,7 @@ Delegation  = 企业微信来源、targetID、mode
 
 需要补充：
 
-- 页面动作 `effect=write` 的完整标注和逐页验证。
+- 页面动作 `effect=action` 的完整标注和逐页验证。
 - 写前确认：企业微信二次确认、Web 页面确认或业务系统自身确认。
 - 幂等键：同一条企业微信消息重试不能重复创建单据。
 - 写后校验：提交后重新观察页面，确认状态落定。

@@ -32,8 +32,8 @@ func (s *Server) handleExecutorReady(_ context.Context, c *conn.Client, env *pro
 	if mode == "" {
 		mode = types.DelegationModeRead
 	}
-	if mode != types.DelegationModeRead {
-		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "当前阶段只支持只读执行器"})
+	if !mode.Valid() {
+		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "不支持的执行器模式"})
 		return
 	}
 	if !data.UIReady || data.BridgeVersion != executorBridgeVersion {

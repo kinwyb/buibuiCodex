@@ -9,6 +9,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/channel"
 	"github.com/kinwyb/buibuiCodex/core/adminapi"
 	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws"
 	"github.com/kinwyb/buibuiCodex/mcp"
 )
@@ -137,6 +138,7 @@ func digitalTwinPolicy(account config.WxComAccountConfig) channel.DigitalTwinPol
 		return policy
 	}
 	policy.Enabled = account.DigitalTwin.Enabled
+	policy.Mode = types.DelegationMode(account.DigitalTwin.ModeOrDefault())
 	policy.PrivateChatOnly = account.DigitalTwin.PrivateChatOnlyEnabled()
 	policy.AllowedSenders = append([]string(nil), account.DigitalTwin.AllowedSenders...)
 	if account.DigitalTwin.UserMap != nil {

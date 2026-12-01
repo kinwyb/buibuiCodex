@@ -60,7 +60,7 @@ func NewWxComChannelWithAccount(
 	defaultAgent string,
 	canceler channel.Canceller,
 	delegator channel.Delegator,
-	digitalTwin *config.WxComDigitalTwinConfig,
+	digitalTwin *config.DigitalTwinConfig,
 ) (*Channel, error) {
 	// 设置默认值
 	cfg.SetDefaults()
@@ -106,6 +106,7 @@ func NewWxComChannelWithAccount(
 	policy := channel.DigitalTwinPolicy{}
 	if digitalTwin != nil {
 		policy.Enabled = digitalTwin.Enabled
+		policy.Mode = types.DelegationMode(digitalTwin.ModeOrDefault())
 		policy.PrivateChatOnly = digitalTwin.PrivateChatOnlyEnabled()
 		policy.AllowedSenders = digitalTwin.AllowedSenders
 		policy.UserMap = digitalTwin.UserMap

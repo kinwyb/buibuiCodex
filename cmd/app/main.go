@@ -1043,6 +1043,10 @@ func channelsValue(page state.ChannelPage) (api.ChannelsValue, map[string]string
 	accountDraft := page.Draft.Account
 	if accountDraft.New || accountDraft.OriginalID != "" {
 		original := accounts[accountDraft.OriginalID]
+		mode := accountDraft.Mode
+		if mode == "" {
+			mode = api.DigitalTwinModeRead
+		}
 		account := api.WxComAccount{
 			Enabled:           accountDraft.Enabled,
 			BotID:             accountDraft.BotID,
@@ -1059,6 +1063,7 @@ func channelsValue(page state.ChannelPage) (api.ChannelsValue, map[string]string
 			privateOnly := accountDraft.PrivateChatOnly
 			account.DigitalTwin = &api.DigitalTwin{
 				Enabled:         accountDraft.DigitalTwin,
+				Mode:            mode,
 				PrivateChatOnly: &privateOnly,
 				AllowedSenders:  splitArgs(accountDraft.AllowedSenders),
 				UserMap:         accountDraft.UserMap,

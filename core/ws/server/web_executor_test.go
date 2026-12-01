@@ -69,6 +69,68 @@ func TestWebExecutorDelegatesToActiveExecutor(t *testing.T) {
 	}
 }
 
+func TestWebExecutorDelegatesActionMode(t *testing.T) {
+	s := executorTestServer(t)
+	conn := dial(t, s, "?token=tk&viewerID=viewer-a")
+	_ = readHello(t, conn)
+	_ = sendExecutorReady(t, conn, protocol.ExecutorReadyData{
+		TargetID:      "viewer-a",
+		Mode:          "action",
+		UIReady:       true,
+		BridgeVersion: 1,
+	})
+	sub, err := s.opts.Bus.SubscribeInput()
+	if err != nil {
+		t.Fatalf("订阅入站消息失败: %v", err)
+	}
+	defer sub.Close()
+
+	result, err := s.Delegate(context.Background(), types.DelegationRequest{
+		UserID:   "u1",
+		Executor: types.ExecutorWeb,
+		Mode:     types.DelegationModeAction,
+		Content:  "提交订单",
+		Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+	})
+	if err != nil {
+		t.Fatalf("委派 action 任务失败: %v", err)
+	}
+	msg, ok := sub.Consume(context.Background())
+	if !ok || msg == nil {
+		t.Fatal("应发布 action 委派消息")
+	}
+	if msg.ID != result.TaskID || msg.Delegation == nil ||
+		msg.Delegation.Mode != types.DelegationModeAction {
+		t.Fatalf("委派上下文应保留 action 模式: %+v", msg.Delegation)
+	}
+}
+
+func TestWebExecutorRejectsActionModeForReadExecutor(t *testing.T) {
+	s := executorTestServer(t)
+	conn := dial(t, s, "?token=tk&viewerID=viewer-a")
+	_ = readHello(t, conn)
+	_ = sendExecutorReady(t, conn, protocol.ExecutorReadyData{
+		TargetID:      "viewer-a",
+		Mode:          "read",
+		UIReady:       true,
+		BridgeVersion: 1,
+	})
+
+	_, err := s.Delegate(context.Background(), types.DelegationRequest{
+		UserID:   "u1",
+		Executor: types.ExecutorWeb,
+		Mode:     types.DelegationModeAction,
+		Content:  "提交订单",
+		Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+	})
+	if !errors.Is(err, delegation.ErrExecutorModeUnsupported) {
+		t.Fatalf("只读执行器应拒绝 action 任务，实际 %v", err)
+	}
+	if got := s.opts.Bus.InboundCount(); got != 0 {
+		t.Fatalf("拒绝后不应发布任务，实际队列长度 %d", got)
+	}
+}
+
 func TestWebExecutorRejectsMissingTarget(t *testing.T) {
 	s := executorTestServer(t)
 	req := types.DelegationRequest{

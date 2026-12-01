@@ -316,6 +316,7 @@ Channel 通用表：
 - 通道账号：`config_channel_accounts`，使用 `channel + account_id` 标识。
 - 允许 ID：保存在通道或账号父表的 `allowed_ids` 字段中，逗号分隔。
 - 数字分身：`config_channel_digital_twins`。
+- 数字分身模式：`mode` 字段，支持 `read`、`action`，空值按 `read`。
 - 数字分身允许发送者：保存在 `allowed_senders` 字段中，逗号分隔。
 - 不再为 wxcom 等单一渠道创建专属主体、账号或数字分身表。
 

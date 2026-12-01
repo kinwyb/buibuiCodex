@@ -280,6 +280,20 @@ func wxComInspector(
 					ui.Switch(c, &account.DigitalTwin).OnChange(updateAccount)
 				})
 				if account.DigitalTwin {
+					ui.Field(c, "分身模式", func() {
+						mode := 0
+						if account.Mode == api.DigitalTwinModeAction {
+							mode = 1
+						}
+						ui.Segmented(c, &mode, "只读", "可操作").OnChange(func() {
+							if mode == 1 {
+								account.Mode = api.DigitalTwinModeAction
+							} else {
+								account.Mode = api.DigitalTwinModeRead
+							}
+							updateAccount()
+						})
+					})
 					ui.Field(c, "仅私聊", func() {
 						ui.Checkbox(c, &account.PrivateChatOnly, "只允许私聊触发").OnChange(updateAccount)
 					})

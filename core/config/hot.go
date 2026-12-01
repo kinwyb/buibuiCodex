@@ -85,10 +85,10 @@ func restartOnlyChannels(channels *ChannelsConfig) *ChannelsConfig {
 }
 
 type hotOnlyRuntime struct {
-	Delegation       *DelegationConfig                  `json:"delegation"`
-	ThreadBindings   []ThreadBindingConfig              `json:"thread_bindings"`
-	WxComDigitalTwin map[string]*WxComDigitalTwinConfig `json:"wxcom_digital_twin"`
-	MCPUserMap       map[string]string                  `json:"mcp_user_map"`
+	Delegation       *DelegationConfig             `json:"delegation"`
+	ThreadBindings   []ThreadBindingConfig         `json:"thread_bindings"`
+	WxComDigitalTwin map[string]*DigitalTwinConfig `json:"wxcom_digital_twin"`
+	MCPUserMap       map[string]string             `json:"mcp_user_map"`
 }
 
 func hotOnlyView(cfg *RuntimeConfig) hotOnlyRuntime {
@@ -100,7 +100,7 @@ func hotOnlyView(cfg *RuntimeConfig) hotOnlyRuntime {
 	if cfg.Channels != nil {
 		view.ThreadBindings = cfg.Channels.ThreadBindings
 		if cfg.Channels.WxCom != nil {
-			view.WxComDigitalTwin = make(map[string]*WxComDigitalTwinConfig, len(cfg.Channels.WxCom.Accounts))
+			view.WxComDigitalTwin = make(map[string]*DigitalTwinConfig, len(cfg.Channels.WxCom.Accounts))
 			for id, account := range cfg.Channels.WxCom.Accounts {
 				view.WxComDigitalTwin[id] = account.DigitalTwin
 			}

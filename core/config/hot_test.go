@@ -16,8 +16,9 @@ func TestRestartOnlyDigestIgnoresHotFields(t *testing.T) {
 	next.Delegation.Enabled = false
 	next.Channels.ThreadBindings[0].Priority = 9
 	account := next.Channels.WxCom.Accounts["work"]
-	account.DigitalTwin = &WxComDigitalTwinConfig{
+	account.DigitalTwin = &DigitalTwinConfig{
 		Enabled: true,
+		Mode:    DigitalTwinModeAction,
 		UserMap: map[string]string{"wx-1": "Emp002"},
 	}
 	next.Channels.WxCom.Accounts["work"] = account
@@ -115,8 +116,9 @@ func TestServiceRestartOnlyDigestUsesStorageNormalizedConfig(t *testing.T) {
 
 	next := cloneRuntimeConfig(t, base)
 	account := next.Channels.WxCom.Accounts["work"]
-	account.DigitalTwin = &WxComDigitalTwinConfig{
+	account.DigitalTwin = &DigitalTwinConfig{
 		Enabled: true,
+		Mode:    DigitalTwinModeAction,
 		UserMap: map[string]string{"wx-1": "Emp002"},
 	}
 	next.Channels.WxCom.Accounts["work"] = account

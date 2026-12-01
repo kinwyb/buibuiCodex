@@ -29,19 +29,39 @@ type WxComAccountConfig struct {
 	AllowedIDs        []string `json:"allowed_ids"`
 	DefaultAgent      string   `json:"default_agent"` // 可选，默认处理的 agent 名称
 	// DigitalTwin 企业微信分身分流配置。默认关闭。
-	DigitalTwin *WxComDigitalTwinConfig `json:"digital_twin,omitempty"`
+	DigitalTwin *DigitalTwinConfig `json:"digital_twin,omitempty"`
 }
 
-// WxComDigitalTwinConfig 企业微信账号的数字分身分流配置。
-type WxComDigitalTwinConfig struct {
+const (
+	DigitalTwinModeRead   = "read"
+	DigitalTwinModeAction = "action"
+)
+
+// DigitalTwinConfig 是各渠道账号共用的数字分身分流配置。
+type DigitalTwinConfig struct {
 	Enabled         bool              `json:"enabled"`
+	Mode            string            `json:"mode,omitempty"`
 	PrivateChatOnly *bool             `json:"private_chat_only,omitempty"`
 	AllowedSenders  []string          `json:"allowed_senders,omitempty"`
 	UserMap         map[string]string `json:"user_map,omitempty"`
 }
 
-// PrivateChatOnlyEnabled 是否只允许企业微信私聊触发分身，默认 true。
-func (c *WxComDigitalTwinConfig) PrivateChatOnlyEnabled() bool {
+// ModeOrDefault 返回配置的分身模式，未配置时默认只读。
+func (c *DigitalTwinConfig) ModeOrDefault() string {
+	if c == nil || c.Mode == "" {
+		return DigitalTwinModeRead
+	}
+	return c.Mode
+}
+
+// ValidMode 判断配置的分身模式是否合法。
+func (c *DigitalTwinConfig) ValidMode() bool {
+	mode := c.ModeOrDefault()
+	return mode == DigitalTwinModeRead || mode == DigitalTwinModeAction
+}
+
+// PrivateChatOnlyEnabled 是否只允许私聊触发分身，默认 true。
+func (c *DigitalTwinConfig) PrivateChatOnlyEnabled() bool {
 	if c == nil {
 		return true
 	}

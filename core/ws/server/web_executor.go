@@ -27,6 +27,16 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 	if !ok {
 		return nil, delegation.ErrTargetUnavailable
 	}
+	mode := req.Mode
+	if mode == "" {
+		mode = types.DelegationModeRead
+	}
+	if !mode.Valid() {
+		return nil, delegation.ErrExecutorModeUnsupported
+	}
+	if mode == types.DelegationModeAction && types.DelegationMode(executor.Mode) != types.DelegationModeAction {
+		return nil, delegation.ErrExecutorModeUnsupported
+	}
 	if s.opts.Bus == nil {
 		return nil, errors.New("delegation message bus is unavailable")
 	}
@@ -46,7 +56,7 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 			TaskID:   taskID,
 			Executor: types.ExecutorWeb,
 			TargetID: executor.TargetID,
-			Mode:     types.DelegationModeRead,
+			Mode:     mode,
 			Origin:   req.Origin,
 		},
 	}
