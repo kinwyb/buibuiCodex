@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-var tokenCache *TokenCache
+var (
+	tokenCacheMu sync.RWMutex
+	tokenCache   *TokenCache
+)
 
 // TokenCacheEntry 缓存中的单个 token 条目。
 type TokenCacheEntry struct {
@@ -56,7 +59,9 @@ func NewTokenCache(cachePath string, userMap map[string]string) (*TokenCache, er
 			// 文件损坏视为空缓存，不影响后续登录
 		}
 	}
+	tokenCacheMu.Lock()
 	tokenCache = tc
+	tokenCacheMu.Unlock()
 	return tc, nil
 }
 
@@ -159,6 +164,21 @@ func (tc *TokenCache) InvalidateAll() {
 	_ = tc.saveToFile()
 }
 
+// SetUserMap 运行时替换用户映射。
+func (tc *TokenCache) SetUserMap(userMap map[string]string) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if userMap == nil {
+		tc.userMap = nil
+		return
+	}
+	cloned := make(map[string]string, len(userMap))
+	for source, target := range userMap {
+		cloned[source] = target
+	}
+	tc.userMap = cloned
+}
+
 // loadFromFile 从 JSON 文件加载缓存到内存。
 func (tc *TokenCache) loadFromFile() error {
 	tc.mu.Lock()
@@ -209,6 +229,8 @@ func (tc *TokenCache) saveToFile() error {
 
 // 用户转换
 func (tc *TokenCache) userConvert(userID string) string {
+	tc.mu.RLock()
+	defer tc.mu.RUnlock()
 	if tc.userMap == nil {
 		return userID
 	}
@@ -220,15 +242,28 @@ func (tc *TokenCache) userConvert(userID string) string {
 
 // GetToken 获取token
 func GetToken(userID string) (string, error) {
-	if tokenCache == nil {
-		cache, err := NewTokenCache("", nil)
+	tokenCacheMu.RLock()
+	cache := tokenCache
+	tokenCacheMu.RUnlock()
+	if cache == nil {
+		var err error
+		cache, err = NewTokenCache("", nil)
 		if err != nil {
 			return "", err
 		}
-		tokenCache = cache
 	}
-	userID = tokenCache.userConvert(userID)
-	return tokenCache.GetToken(userID)
+	userID = cache.userConvert(userID)
+	return cache.GetToken(userID)
+}
+
+// SetUserMap 运行时替换全局 token 缓存的用户映射。
+func SetUserMap(userMap map[string]string) {
+	tokenCacheMu.RLock()
+	cache := tokenCache
+	tokenCacheMu.RUnlock()
+	if cache != nil {
+		cache.SetUserMap(userMap)
+	}
 }
 
 // secret 登陆加密

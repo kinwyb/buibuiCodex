@@ -13,7 +13,7 @@ import (
 
 // Delegate 将一个通用委派任务投递给在线 Web 执行器并进入 Manager 输入流程。
 func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*types.DelegationResult, error) {
-	if !s.opts.Delegation.IsEnabled() {
+	if !s.delegationEnabled.Load() {
 		return nil, delegation.ErrDelegationDisabled
 	}
 	if strings.TrimSpace(req.UserID) == "" {

@@ -1,10 +1,6 @@
 package state
 
-import (
-	"strconv"
-
-	"github.com/kinwyb/buibuiCodex/cmd/app/internal/api"
-)
+import "github.com/kinwyb/buibuiCodex/cmd/app/internal/api"
 
 // HistoryPage 是发布历史列表、回滚确认和版本状态。
 type HistoryPage struct {
@@ -120,12 +116,7 @@ func (s *Store) FinishHistoryActivate(result api.ActivationResult) {
 		s.history.Items[i].Active = s.history.Items[i].Revision == result.ActiveRevision
 		s.history.Items[i].Running = s.history.Items[i].Revision == result.RunningRevision
 	}
-	if result.PendingRestart {
-		s.history.Notice = "v" + strconv.FormatUint(result.ActiveRevision, 10) +
-			" 已激活，等待业务服务重启"
-	} else {
-		s.history.Notice = "v" + strconv.FormatUint(result.ActiveRevision, 10) + " 已激活"
-	}
+	s.history.Notice = revisionActivationNotice(result)
 	s.invalidateModuleViewsLocked(result.ActiveRevision, result.RunningRevision, result.PendingRestart)
 }
 

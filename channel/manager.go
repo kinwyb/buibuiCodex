@@ -280,6 +280,20 @@ func (m *Manager) SetDigitalTwinEnabled(channelName string, enabled bool) error 
 	return nil
 }
 
+// ApplyDigitalTwinPolicy 运行时替换指定通道的完整数字分身策略。
+func (m *Manager) ApplyDigitalTwinPolicy(channelName string, policy DigitalTwinPolicy) error {
+	ch, ok := m.Get(channelName)
+	if !ok {
+		return fmt.Errorf("channel %s not found", channelName)
+	}
+	switchable, ok := ch.(DigitalTwinPolicySwitch)
+	if !ok {
+		return fmt.Errorf("channel %s does not support digital twin policy", channelName)
+	}
+	switchable.SetDigitalTwinPolicy(policy)
+	return nil
+}
+
 // InitializeFromConfig 从配置自动初始化所有 Channel
 // 每个工厂从 ChannelsConfig 中提取自己需要的配置字段
 func (m *Manager) InitializeFromConfig(ctx context.Context, cfg *config.ChannelsConfig) error {
@@ -310,14 +324,26 @@ func (m *Manager) InitializeFromConfig(ctx context.Context, cfg *config.Channels
 		}
 	}
 
-	// 处理 ThreadBindings
-	for _, binding := range cfg.ThreadBindings {
-		if binding.TargetAgent != "" {
-			m.BindSession(binding.SessionKey, binding.TargetChannel, WithAgent(binding.TargetAgent), WithPriority(binding.Priority))
-		} else {
-			m.BindSession(binding.SessionKey, binding.TargetChannel, WithPriority(binding.Priority))
-		}
-	}
+	m.applyThreadBindings(cfg.ThreadBindings)
 
 	return nil
+}
+
+// ReplaceThreadBindings 用最新配置整体替换会话绑定，不重启业务服务。
+func (m *Manager) ReplaceThreadBindings(bindings []config.ThreadBindingConfig) {
+	m.applyThreadBindings(bindings)
+}
+
+func (m *Manager) applyThreadBindings(bindings []config.ThreadBindingConfig) {
+	replaced := make(map[string]*ThreadBinding, len(bindings))
+	for _, binding := range bindings {
+		replaced[binding.SessionKey] = &ThreadBinding{
+			SessionKey: binding.SessionKey,
+			TargetChan: binding.TargetChannel,
+			AgentName:  binding.TargetAgent,
+			Priority:   binding.Priority,
+			Metadata:   make(map[string]any),
+		}
+	}
+	m.bindings.Replace(replaced)
 }

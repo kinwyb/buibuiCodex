@@ -27,6 +27,11 @@ type DigitalTwinSwitch interface {
 	SetDigitalTwinEnabled(enabled bool)
 }
 
+// DigitalTwinPolicySwitch 支持运行时替换完整数字分身策略的通道。
+type DigitalTwinPolicySwitch interface {
+	SetDigitalTwinPolicy(policy DigitalTwinPolicy)
+}
+
 // DigitalTwinPolicy 是各接入点共享的数字分流入站策略。
 //
 // 接入点只负责把渠道协议归一化成 InputMessage，并提供身份映射配置；

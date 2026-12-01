@@ -12,13 +12,13 @@ Status: Under review
 
 ## Abstract / 摘要
 
-我们决定把 Agent、Provider、MCP、Channel、WebSocket 业务参数等运行配置迁入数据库，并通过独立 REST 管理面读写。数据库保存不可变完整配置快照，使用“版本 + 激活指针”发布；业务服务重启后加载 active revision。
+我们决定把 Agent、Provider、MCP、Channel、WebSocket 业务参数等运行配置迁入数据库，并通过独立 REST 管理面读写。数据库保存不可变完整配置快照，使用“版本 + 激活指针”发布；业务服务重启后完整加载 active revision，少量热更新字段在激活时即时下发。
 
 管理端是独立的 MyGo 原生 Go 应用，使用 `package ui` 在 GPU 上绘制，不包含 HTML、JavaScript、WebView、React、Ant Design 或浏览器构建链。原生应用通过标准 `net/http` 调用 `/admin/v1/*`。
 
 管理端不建立账号、密码、登录页、Session 或 Cookie。客户端使用由现有配置加密根密钥派生的认证子密钥，为每个请求生成 AES-GCM 认证信封。服务端解密并校验时间戳、Nonce、方法、路径和请求体哈希，验证请求确实由持有派生密钥的客户端发出。
 
-本方案最重要的承诺是：配置发布后不热更新。管理操作只生成或激活配置版本，业务服务只有在重启后才加载新配置。
+管理操作只生成或激活配置版本。绝大多数配置仍只在业务服务重启后生效；只有显式列入热更新边界的字段会在激活时立即下发。
 
 ## Background / 背景与动机
 
@@ -54,12 +54,12 @@ Status: Under review
 - 不建立账号、密码、Session、Cookie 或登录页。
 - 使用现有加密体系派生认证子密钥，并生成请求认证信封。
 - Secret 不以明文落库，也不通过查询接口返回明文。
-- 配置通过重启生效，不实现热更新。
+- 默认通过重启生效；仅数字分身开关、会话绑定和用户映射支持热更新。
 - 迁移期支持文件配置回退。
 
 ## Non-Goals / 非目标
 
-- 第一阶段不做运行中热更新。
+- 除数字分身开关、会话绑定和用户映射外，其他运行配置不做热更新。
 - 不实现账号体系、角色权限矩阵或用户管理。
 - 不实现浏览器管理前端。
 - 不把管理 API 注册到普通用户 WebSocket 协议。
@@ -299,6 +299,25 @@ running revision 从 42 变成 43
 
 保存不会自动激活。模块保存使用 work revision 做 `If-Match`，同一个工作版本只能串行产生一个候选；激活和回滚使用 active revision 做 `If-Match`。激活或回滚在一个事务中把目标 revision 的完整配置写回全部模块字段表，再切换 `config_active`。
 
+### 热更新边界
+
+激活时先比较“除热更新字段外的配置指纹”。指纹一致时，本次只有热更新字段发生变化，业务服务不需要重启；指纹不一致时，热更新字段仍立即下发，但其他字段继续等待重启。
+
+热更新字段：
+
+- `delegation.enabled`
+- `channels.thread_bindings`
+- `channels.wxcom.accounts.*.digital_twin`
+- `user_mappings` 派生出的企业微信分身用户映射和 MCP 用户映射
+
+其他字段，包括 Agent、Provider、MCP 客户端、Channel 凭证与账号开关、WebSocket 监听参数、MCP Server 监听参数和 bootstrap，仍属于重启域。
+
+激活响应通过 `applyMode` 区分：
+
+- `hot`：只有热更新字段变化，已立即生效。
+- `hot_restart`：热更新字段已下发，但还有其他字段需要重启。
+- `restart`：没有可热更新变化，或未注入热应用入口，等待重启。
+
 ### 配置 payload 继续使用 AES-256-GCM 加密
 
 配置中包含 Provider API Key、企业微信 Secret、飞书 Secret、MCP Header、Page Router API Key 和 MCP Server Client Secret。
@@ -523,12 +542,15 @@ If-Match: "<active revision>"
 {
   "data": {
     "activeRevision": 43,
-    "runningRevision": 42,
-    "pendingRestart": true,
-    "applyMode": "restart"
+    "runningRevision": 43,
+    "pendingRestart": false,
+    "hotApplied": true,
+    "applyMode": "hot"
   }
 }
 ```
+
+如果同一版本还包含重启域字段，`pendingRestart` 为 `true`，`applyMode` 为 `hot_restart`，`runningRevision` 保持上一次完整生效的版本。
 
 ### MyGo 原生管理端按配置域拆分页面
 

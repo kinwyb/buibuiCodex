@@ -299,11 +299,7 @@ func (s *Store) FinishAgentActivate(result api.ActivationResult) {
 	s.agents.Busy = false
 	s.agents.Err = ""
 	s.agents.FieldErrors = nil
-	if result.PendingRestart {
-		s.agents.Notice = "配置已激活，等待业务服务重启"
-	} else {
-		s.agents.Notice = "配置已激活"
-	}
+	s.agents.Notice = activationNotice(result)
 }
 
 // FailAgentAction 记录保存或激活失败，并保留结构化字段错误。

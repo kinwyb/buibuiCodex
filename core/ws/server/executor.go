@@ -15,7 +15,7 @@ var defaultExecutorCapabilities = []string{"ui.observe", "ui.navigate", "ui.act"
 
 // handleExecutorReady 将当前浏览器标签页注册为用户的 Web 数字分身执行器。
 func (s *Server) handleExecutorReady(_ context.Context, c *conn.Client, env *protocol.Envelope) {
-	if !s.opts.Delegation.IsEnabled() {
+	if !s.delegationEnabled.Load() {
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeDigitalTwinDisabled, Message: "数字分身未启用"})
 		return
 	}

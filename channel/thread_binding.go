@@ -157,6 +157,13 @@ func (s *ThreadBindingService) Clear() {
 	s.bindings = make(map[string]*ThreadBinding)
 }
 
+// Replace 原子替换全部会话绑定。
+func (s *ThreadBindingService) Replace(bindings map[string]*ThreadBinding) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bindings = bindings
+}
+
 // BindingCount 获取绑定数量
 func (s *ThreadBindingService) BindingCount() int {
 	s.mu.RLock()

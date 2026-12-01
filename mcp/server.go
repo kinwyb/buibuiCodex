@@ -92,6 +92,11 @@ func NewMcp(cfg *Config, sess db.ISession) *Mcp {
 	}
 }
 
+// SetUserMap 运行时更新 EDP token 缓存的用户映射。
+func (m *Mcp) SetUserMap(userMap map[string]string) {
+	edp.SetUserMap(userMap)
+}
+
 func (m *Mcp) Start(ctx context.Context) error {
 	// 初始化edp
 	m.tmpPath = filepath.Join(m.cfg.WorkSpace, "tmp")

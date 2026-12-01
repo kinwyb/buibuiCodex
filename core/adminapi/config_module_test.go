@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,12 +16,28 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/db"
 )
 
+type fakeHotApplier struct {
+	gotRevision uint64
+	result      HotApplyResult
+}
+
+func (f *fakeHotApplier) ApplyActivation(
+	_ context.Context,
+	revisionID uint64,
+	_ *config.RuntimeConfig,
+) HotApplyResult {
+	f.gotRevision = revisionID
+	return f.result
+}
+
 type moduleAdminFixture struct {
 	handler        http.Handler
+	admin          *Server
 	service        *config.Service
 	store          db.IConfig
 	authKey        []byte
 	activeRevision uint64
+	workspace      string
 }
 
 func TestAdminAPIConfigModuleReplacesCandidateAndActivates(t *testing.T) {
@@ -554,6 +571,64 @@ func TestAdminAPIConfigModulesRoundTripAllModules(t *testing.T) {
 	}
 }
 
+func TestAdminAPIActivationAppliesHotConfigAndAdvancesRunningRevision(t *testing.T) {
+	fixture := newModuleAdminFixture(t, 1)
+	runtime := moduleAdminRuntime(fixture.workspace)
+	value, err := json.Marshal(config.ChannelsModule{Channels: runtime.Channels})
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, _, err := fixture.service.UpdateModule(
+		t.Context(),
+		config.ModuleChannels,
+		fixture.activeRevision,
+		config.ModuleUpdate{Value: value, Note: "hot change"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applier := &fakeHotApplier{result: HotApplyResult{
+		Applied:         true,
+		RunningRevision: candidate,
+		PendingRestart:  false,
+	}}
+	fixture.admin.SetHotApplier(applier)
+
+	activateResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPost,
+		fmt.Sprintf("/admin/v1/config/revisions/%d/activate", candidate),
+		map[string]any{"note": "activate hot change"},
+		fixture.authKey,
+		fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision)),
+	)
+	if activateResp.StatusCode != http.StatusOK {
+		t.Fatalf("activate status = %d", activateResp.StatusCode)
+	}
+	var activateResult struct {
+		Data struct {
+			ActiveRevision  uint64 `json:"activeRevision"`
+			RunningRevision uint64 `json:"runningRevision"`
+			PendingRestart  bool   `json:"pendingRestart"`
+			HotApplied      bool   `json:"hotApplied"`
+			ApplyMode       string `json:"applyMode"`
+		} `json:"data"`
+	}
+	decodeResponse(t, activateResp, &activateResult)
+	if applier.gotRevision != candidate ||
+		activateResult.Data.ActiveRevision != candidate ||
+		activateResult.Data.RunningRevision != candidate ||
+		activateResult.Data.PendingRestart ||
+		!activateResult.Data.HotApplied ||
+		activateResult.Data.ApplyMode != "hot" {
+		t.Fatalf("activate data = %#v, applier revision = %d", activateResult.Data, applier.gotRevision)
+	}
+	if got := fixture.admin.RunningRevision(); got != candidate {
+		t.Fatalf("admin RunningRevision() = %d, want %d", got, candidate)
+	}
+}
+
 func newModuleAdminFixture(t *testing.T, runningRevision uint64) moduleAdminFixture {
 	t.Helper()
 	workspace := t.TempDir()
@@ -589,10 +664,12 @@ func newModuleAdminFixture(t *testing.T, runningRevision uint64) moduleAdminFixt
 	}
 	return moduleAdminFixture{
 		handler:        admin.Handler(),
+		admin:          admin,
 		service:        service,
 		store:          data.Config(),
 		authKey:        authKey,
 		activeRevision: revisionID,
+		workspace:      workspace,
 	}
 }
 

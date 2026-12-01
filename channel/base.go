@@ -68,6 +68,7 @@ type BaseChannel struct {
 	delegator    Delegator
 	canceler     Canceller
 	textSender   TextSender
+	delegationMu sync.RWMutex
 	delegation   DigitalTwinPolicy
 	twinEnabled  atomic.Bool
 }
@@ -186,13 +187,26 @@ func (c *BaseChannel) ConfigureDigitalTwin(delegator Delegator, canceler Cancell
 	c.delegator = delegator
 	c.canceler = canceler
 	c.textSender = sender
-	c.delegation = policy
-	c.twinEnabled.Store(policy.Enabled)
+	c.SetDigitalTwinPolicy(policy)
 }
 
 // SetDigitalTwinEnabled 运行时启停当前接入点的数字分身分流。
 func (c *BaseChannel) SetDigitalTwinEnabled(enabled bool) {
 	c.twinEnabled.Store(enabled)
+}
+
+// SetDigitalTwinPolicy 运行时替换数字分身分流策略。
+func (c *BaseChannel) SetDigitalTwinPolicy(policy DigitalTwinPolicy) {
+	c.delegationMu.Lock()
+	c.delegation = policy
+	c.delegationMu.Unlock()
+	c.twinEnabled.Store(policy.Enabled)
+}
+
+func (c *BaseChannel) digitalTwinPolicy() DigitalTwinPolicy {
+	c.delegationMu.RLock()
+	defer c.delegationMu.RUnlock()
+	return c.delegation
 }
 
 func (c *BaseChannel) tryCancelDigitalTwin(ctx context.Context, msg *types.InputMessage) bool {
@@ -220,24 +234,25 @@ func (c *BaseChannel) tryDelegate(ctx context.Context, msg *types.InputMessage) 
 	if !c.twinEnabled.Load() {
 		return false
 	}
+	policy := c.digitalTwinPolicy()
 	if c.delegator == nil {
 		c.replyDigitalTwin(ctx, msg.ChatID, "数字分身服务当前不可用")
 		return true
 	}
-	if c.delegation.PrivateChatOnly && msg.ChatType != types.ChatTypeDirect {
+	if policy.PrivateChatOnly && msg.ChatType != types.ChatTypeDirect {
 		c.replyDigitalTwin(ctx, msg.ChatID, "数字分身当前仅支持私聊")
 		return true
 	}
 	if strings.TrimSpace(msg.Content) == "" {
 		return false
 	}
-	if !senderAllowed(c.delegation.AllowedSenders, msg.SenderID) {
+	if !senderAllowed(policy.AllowedSenders, msg.SenderID) {
 		c.replyDigitalTwin(ctx, msg.ChatID, "你当前没有数字分身使用权限")
 		return true
 	}
 
 	webUserID := strings.TrimSpace(msg.SenderID)
-	if mapped, ok := c.delegation.UserMap[msg.SenderID]; ok {
+	if mapped, ok := policy.UserMap[msg.SenderID]; ok {
 		webUserID = strings.TrimSpace(mapped)
 	}
 	if webUserID == "" {

@@ -63,6 +63,20 @@ func main() {
 	dataStorage := loaded.Data
 	msgBus := bus.NewMessageBus(100)
 
+	var hotRestartDigest, hotConfigDigest []byte
+	if adminServer != nil && loaded.Source == config.RuntimeConfigSourceDB {
+		hotRestartDigest, err = config.RestartOnlyDigest(runtimeCfg)
+		if err != nil {
+			slog.Error("build restart config digest failed", "error", err)
+			return
+		}
+		hotConfigDigest, err = config.HotOnlyDigest(runtimeCfg)
+		if err != nil {
+			slog.Error("build hot config digest failed", "error", err)
+			return
+		}
+	}
+
 	manager := core.NewManager(msgBus, dataStorage)
 	defer manager.Stop()
 	// 界面工具（ui_observe / ui_act）：必须在 InitFromConfig 之前注册，
@@ -130,6 +144,16 @@ func main() {
 		return
 	}
 	defer channelManager.StopAll()
+	if adminServer != nil && hotRestartDigest != nil {
+		adminServer.SetHotApplier(newRuntimeHotApplier(
+			loaded.RunningRevision,
+			hotRestartDigest,
+			hotConfigDigest,
+			wsServer,
+			channelManager,
+			ms,
+		))
+	}
 
 	if isDev {
 		go devLog(ctx, msgBus)

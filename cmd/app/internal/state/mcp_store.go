@@ -245,11 +245,7 @@ func (s *Store) FinishMCPActivate(result api.ActivationResult) {
 	s.mcp.Busy = false
 	s.mcp.Err = ""
 	s.mcp.FieldErrors = nil
-	if result.PendingRestart {
-		s.mcp.Notice = "配置已激活，等待业务服务重启"
-	} else {
-		s.mcp.Notice = "配置已激活"
-	}
+	s.mcp.Notice = activationNotice(result)
 }
 
 func (s *Store) FailMCPAction(err error) {

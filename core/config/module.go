@@ -310,14 +310,14 @@ func (s *Service) ActivateIfMatch(
 	revisionID uint64,
 	expectedRevision uint64,
 	note string,
-) (previousRevisionID uint64, err error) {
-	runtime, err := s.Load(ctx, revisionID)
+) (previousRevisionID uint64, runtime *RuntimeConfig, err error) {
+	runtime, err = s.Load(ctx, revisionID)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	tables, err := runtimeToTables(runtime, s.key)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	previousRevisionID, err = s.tables.ActivateIfActiveWithTables(
 		ctx,
@@ -328,7 +328,7 @@ func (s *Service) ActivateIfMatch(
 		tables,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("activate config revision %d: %w", revisionID, err)
+		return 0, nil, fmt.Errorf("activate config revision %d: %w", revisionID, err)
 	}
-	return previousRevisionID, nil
+	return previousRevisionID, runtime, nil
 }

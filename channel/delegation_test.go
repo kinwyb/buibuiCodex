@@ -119,6 +119,41 @@ func TestManagerSwitchesDigitalTwinAtRuntime(t *testing.T) {
 	}
 }
 
+func TestManagerAppliesDigitalTwinPolicyAtRuntime(t *testing.T) {
+	msgBus := bus.NewMessageBus(4)
+	defer msgBus.Close()
+	manager := NewManager(msgBus)
+	delegator := &fakeDelegator{}
+	target := &textSenderChannel{
+		BaseChannel: NewChannelBase("wxcom:work", "bot", BaseChannelConfig{Enabled: true}, msgBus, ""),
+	}
+	target.ConfigureDigitalTwin(delegator, nil, target, DigitalTwinPolicy{})
+	if err := manager.Register(target); err != nil {
+		t.Fatalf("注册通道失败: %v", err)
+	}
+	if err := manager.ApplyDigitalTwinPolicy("wxcom:work", DigitalTwinPolicy{
+		Enabled:         true,
+		PrivateChatOnly: true,
+		UserMap:         map[string]string{"wx-u1": "Emp002"},
+	}); err != nil {
+		t.Fatalf("应用分身策略失败: %v", err)
+	}
+	if err := target.PublishInbound(context.Background(), &types.InputMessage{
+		SenderID: "wx-u1",
+		ChatID:   "wx-u1",
+		ChatType: types.ChatTypeDirect,
+		Content:  "查询订单",
+	}); err != nil {
+		t.Fatalf("发布入站消息失败: %v", err)
+	}
+	if delegator.calls != 1 {
+		t.Fatalf("应委派一次，实际 %d", delegator.calls)
+	}
+	if delegator.req.UserID != "Emp002" {
+		t.Fatalf("委派用户映射 = %q, want Emp002", delegator.req.UserID)
+	}
+}
+
 func TestBaseChannelDelegatesNormalizedMessageWithMedia(t *testing.T) {
 	msgBus := bus.NewMessageBus(4)
 	defer msgBus.Close()

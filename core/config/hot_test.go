@@ -1,0 +1,122 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+)
+
+func TestRestartOnlyDigestIgnoresHotFields(t *testing.T) {
+	base := validRuntimeConfig("/tmp/workspace")
+	base.McpServer = &MCPServerConfig{
+		Name:    "buibui",
+		UserMap: map[string]string{"wx-1": "Emp001"},
+	}
+	next := cloneRuntimeConfig(t, base)
+	next.Delegation.Enabled = false
+	next.Channels.ThreadBindings[0].Priority = 9
+	account := next.Channels.WxCom.Accounts["work"]
+	account.DigitalTwin = &WxComDigitalTwinConfig{
+		Enabled: true,
+		UserMap: map[string]string{"wx-1": "Emp002"},
+	}
+	next.Channels.WxCom.Accounts["work"] = account
+	next.McpServer.UserMap = map[string]string{"wx-1": "Emp002"}
+	next.UserMappings = []UserMappingConfig{{
+		Type:   UserMappingTypeMCP,
+		Scope:  UserMappingScopeMCPServer,
+		Source: "wx-1",
+		Target: "Emp002",
+	}}
+
+	before, err := RestartOnlyDigest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := RestartOnlyDigest(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("hot-only changes affected restart digest\nbefore=%s\nafter=%s", before, after)
+	}
+}
+
+func TestRestartOnlyDigestDetectsRestartFields(t *testing.T) {
+	base := validRuntimeConfig("/tmp/workspace")
+	cases := map[string]func(*RuntimeConfig){
+		"agent model": func(cfg *RuntimeConfig) {
+			cfg.Agents[0].Model = "gpt-5-mini"
+		},
+		"provider secret": func(cfg *RuntimeConfig) {
+			cfg.Providers["openai"].APIKey = "sk-new"
+		},
+		"channel secret": func(cfg *RuntimeConfig) {
+			account := cfg.Channels.WxCom.Accounts["work"]
+			account.Secret = "wx-new"
+			cfg.Channels.WxCom.Accounts["work"] = account
+		},
+		"websocket port": func(cfg *RuntimeConfig) {
+			cfg.WebSocket.Port = 9000
+		},
+	}
+	baseDigest, err := RestartOnlyDigest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			next := cloneRuntimeConfig(t, base)
+			mutate(next)
+			nextDigest, err := RestartOnlyDigest(next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Equal(baseDigest, nextDigest) {
+				t.Fatal("restart-only change was ignored")
+			}
+		})
+	}
+}
+
+func TestHotOnlyDigestDetectsHotFields(t *testing.T) {
+	base := validRuntimeConfig("/tmp/workspace")
+	baseDigest, err := HotOnlyDigest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := cloneRuntimeConfig(t, base)
+	next.Delegation.Enabled = false
+	next.Channels.ThreadBindings[0].TargetAgent = "review"
+	nextDigest, err := HotOnlyDigest(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(baseDigest, nextDigest) {
+		t.Fatal("hot change was ignored")
+	}
+
+	restartChange := cloneRuntimeConfig(t, base)
+	restartChange.Agents[0].Model = "gpt-5-mini"
+	restartDigest, err := HotOnlyDigest(restartChange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(baseDigest, restartDigest) {
+		t.Fatal("restart-only change affected hot digest")
+	}
+}
+
+func cloneRuntimeConfig(t *testing.T, cfg *RuntimeConfig) *RuntimeConfig {
+	t.Helper()
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cloned RuntimeConfig
+	if err := json.Unmarshal(data, &cloned); err != nil {
+		t.Fatal(err)
+	}
+	cloned.Workspace = cfg.Workspace
+	return &cloned
+}

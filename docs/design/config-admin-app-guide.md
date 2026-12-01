@@ -347,7 +347,7 @@ Channel 通用表：
 - `websocket.page_router.api_key` 和 `mcp_server.clientSecret` 是只写 Secret。
 - `normalizeRuntimeValue()` 会补齐空结构，避免 view 里反复判空。
 - `sanitizeRuntimeValue()` 会清空 Secret 展示值，只保留已配置状态。
-- 运行参数变更同样需要激活 revision 并重启业务服务。
+- 运行参数中的 WebSocket、Page Router 和 MCP Server 变更需要重启；`delegation.enabled` 激活后立即生效。
 
 ### 6.8 发布历史
 
@@ -552,12 +552,12 @@ Agent 是唯一没有独立 view 文件的模块。改 Agent UI 时不要只找 
 
 ### 12.3 保存不等于生效
 
-保存只生成候选 revision。必须再激活，并重启业务服务。
+保存只生成候选 revision。必须再激活；只有数字分身开关、会话绑定和用户映射会立即生效，其余配置仍需重启业务服务。
 
 ### 12.4 active 与 running 不是一回事
 
 - active：数据库当前指向的 revision。
-- running：业务服务启动时加载的 revision。
+- running：上一次完整生效的 revision。热更新只更新其中的热字段，不改变重启域配置。
 
 两者不一致时显示“待重启”。
 

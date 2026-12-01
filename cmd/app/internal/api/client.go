@@ -106,6 +106,7 @@ type ActivationResult struct {
 	ActiveRevision  uint64 `json:"activeRevision"`
 	RunningRevision uint64 `json:"runningRevision"`
 	PendingRestart  bool   `json:"pendingRestart"`
+	HotApplied      bool   `json:"hotApplied"`
 	ApplyMode       string `json:"applyMode"`
 }
 

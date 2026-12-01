@@ -166,11 +166,7 @@ func (s *Store) FinishRuntimeActivate(result api.ActivationResult) {
 	s.runtime.Busy = false
 	s.runtime.Err = ""
 	s.runtime.FieldErrors = nil
-	if result.PendingRestart {
-		s.runtime.Notice = "配置已激活，等待业务服务重启"
-	} else {
-		s.runtime.Notice = "配置已激活"
-	}
+	s.runtime.Notice = activationNotice(result)
 }
 
 func (s *Store) FailRuntimeAction(err error) {

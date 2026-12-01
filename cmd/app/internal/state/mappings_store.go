@@ -214,11 +214,7 @@ func (s *Store) FinishMappingActivate(result api.ActivationResult) {
 	s.mappings.Busy = false
 	s.mappings.Err = ""
 	s.mappings.FieldErrors = nil
-	if result.PendingRestart {
-		s.mappings.Notice = "配置已激活，等待业务服务重启"
-	} else {
-		s.mappings.Notice = "配置已激活"
-	}
+	s.mappings.Notice = activationNotice(result)
 }
 
 func (s *Store) FailMappingAction(err error) {

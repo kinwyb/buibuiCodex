@@ -21,8 +21,8 @@ MyGo app          通过 REST 发布、激活和回滚配置
 1. 服务端读取 bootstrap，连接数据库。
 2. 服务端使用 `BUIBUI_CONFIG_KEY` 解密 active revision。
 3. 管理端保存只生成候选 revision，不自动激活。
-4. 激活只切换 active revision，不热更新业务对象。
-5. 业务服务重启后才加载新的 running revision。
+4. 激活切换 active revision；数字分身开关、会话绑定和用户映射立即下发。
+5. 其他业务对象只在业务服务重启后加载，running revision 完整追上 active revision。
 
 ## 2. 组件与迁移边界
 
@@ -359,7 +359,7 @@ chmod 600 "$HOME/Library/Application Support/Buibui Config Admin/admin-client.js
   -> 观察日志和业务指标
 ```
 
-紧急回滚优先使用“发布历史”切回旧 active revision，然后重启业务服务。不要把回滚理解成热更新。
+紧急回滚优先使用“发布历史”切回旧 active revision。数字分身开关、会话绑定和用户映射按热更新规则处理，其余配置仍需重启业务服务；不要把回滚理解成完整热更新。
 
 ## 10. 失败回滚
 

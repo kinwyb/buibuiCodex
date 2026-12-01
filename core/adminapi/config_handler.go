@@ -37,6 +37,7 @@ func (s *Server) handleConfigRevisions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items := make([]revisionSummary, 0, len(revisions))
+	runningRevision := s.RunningRevision()
 	for _, revision := range revisions {
 		items = append(items, revisionSummary{
 			Revision:  revision.ID,
@@ -44,14 +45,14 @@ func (s *Server) handleConfigRevisions(w http.ResponseWriter, r *http.Request) {
 			Note:      revision.Note,
 			CreatedBy: revision.CreatedBy,
 			Active:    revision.ID == activeRevision,
-			Running:   revision.ID == s.opts.RunningRevision,
+			Running:   revision.ID == runningRevision,
 		})
 	}
 	writeJSON(w, http.StatusOK, dataResponse{Data: map[string]any{
 		"revisions":       items,
 		"activeRevision":  activeRevision,
-		"runningRevision": s.opts.RunningRevision,
-		"pendingRestart":  activeRevision != s.opts.RunningRevision,
+		"runningRevision": runningRevision,
+		"pendingRestart":  activeRevision != runningRevision,
 	}})
 }
 
@@ -73,6 +74,7 @@ func (s *Server) handleConfigModule(w http.ResponseWriter, r *http.Request) {
 	if workRevision != activeRevision {
 		candidateRevision = workRevision
 	}
+	runningRevision := s.RunningRevision()
 	writeJSON(w, http.StatusOK, dataResponse{Data: map[string]any{
 		"module":            snapshot.Module,
 		"value":             snapshot.Value,
@@ -80,8 +82,8 @@ func (s *Server) handleConfigModule(w http.ResponseWriter, r *http.Request) {
 		"revision":          workRevision,
 		"activeRevision":    activeRevision,
 		"candidateRevision": candidateRevision,
-		"runningRevision":   s.opts.RunningRevision,
-		"pendingRestart":    activeRevision != s.opts.RunningRevision,
+		"runningRevision":   runningRevision,
+		"pendingRestart":    activeRevision != runningRevision,
 		"etag":              etag,
 	}})
 }
@@ -112,11 +114,12 @@ func (s *Server) handleConfigModuleUpdate(w http.ResponseWriter, r *http.Request
 		writeConfigServiceError(w, err)
 		return
 	}
+	runningRevision := s.RunningRevision()
 	writeJSON(w, http.StatusOK, dataResponse{Data: map[string]any{
 		"revision":        candidateRevision,
 		"activeRevision":  activeRevision,
-		"runningRevision": s.opts.RunningRevision,
-		"pendingRestart":  activeRevision != s.opts.RunningRevision,
+		"runningRevision": runningRevision,
+		"pendingRestart":  activeRevision != runningRevision,
 	}})
 }
 
@@ -138,20 +141,39 @@ func (s *Server) handleActivateRevision(w http.ResponseWriter, r *http.Request) 
 		writeFieldError(w, http.StatusUnprocessableEntity, "config_invalid", "请求校验失败", "body", err.Error())
 		return
 	}
-	if _, err := s.opts.Config.ActivateIfMatch(
+	_, runtime, err := s.opts.Config.ActivateIfMatch(
 		r.Context(),
 		revisionID,
 		expectedRevision,
 		body.Note,
-	); err != nil {
+	)
+	if err != nil {
 		writeConfigServiceError(w, err)
 		return
 	}
+	result := HotApplyResult{
+		RunningRevision: s.RunningRevision(),
+		PendingRestart:  revisionID != s.RunningRevision(),
+	}
+	applyMode := "restart"
+	if applier := s.hot(); applier != nil {
+		result = applier.ApplyActivation(r.Context(), revisionID, runtime)
+		s.running.Store(result.RunningRevision)
+		switch {
+		case result.PendingRestart && result.Applied:
+			applyMode = "hot_restart"
+		case result.PendingRestart:
+			applyMode = "restart"
+		default:
+			applyMode = "hot"
+		}
+	}
 	writeJSON(w, http.StatusOK, dataResponse{Data: map[string]any{
 		"activeRevision":  revisionID,
-		"runningRevision": s.opts.RunningRevision,
-		"pendingRestart":  revisionID != s.opts.RunningRevision,
-		"applyMode":       "restart",
+		"runningRevision": result.RunningRevision,
+		"pendingRestart":  result.PendingRestart,
+		"hotApplied":      result.Applied,
+		"applyMode":       applyMode,
 	}})
 }
 

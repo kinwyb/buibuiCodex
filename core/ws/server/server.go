@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -118,6 +119,8 @@ type Server struct {
 	uiPending map[string]*uiPending
 	uiTimeout time.Duration
 
+	delegationEnabled atomic.Bool
+
 	// 数字分身任务：reqID -> 来源与最后完整回答。
 	delegationMu   sync.Mutex
 	delegatedTasks map[string]*delegatedTask
@@ -129,6 +132,11 @@ type Server struct {
 	// syncHandlerRegistered 记录本通道是否已接管 bus 的同步请求，
 	// 重复 Start / Stop 时避免反复订阅与误删别人的 handler
 	syncHandlerRegistered bool
+}
+
+// SetDelegationEnabled 运行时切换数字分身总开关。
+func (s *Server) SetDelegationEnabled(enabled bool) {
+	s.delegationEnabled.Store(enabled)
 }
 
 // New 创建 WebSocket 服务
@@ -183,6 +191,7 @@ func New(opts Options) *Server {
 			SendBuffer: opts.Config.SendBuffer,
 		},
 	}
+	s.delegationEnabled.Store(opts.Delegation.IsEnabled())
 	s.commands = command.NewRegistry(command.Deps{
 		Bus:          opts.Bus,
 		Hub:          s.hub,
@@ -431,7 +440,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	s.hub.Add(c)
 	chatID = c.ChatID()
 	digitalTwin := &protocol.DigitalTwinState{
-		Enabled: s.opts.Delegation.IsEnabled(),
+		Enabled: s.delegationEnabled.Load(),
 		Mode:    string(types.DelegationModeRead),
 	}
 	if binding, ok := s.hub.ActiveExecutor(userID); ok {

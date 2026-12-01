@@ -311,7 +311,7 @@ func TestServiceRollbackRestoresFieldTables(t *testing.T) {
 		t.Fatalf("working table model = %q, want candidate model", agent.Model)
 	}
 
-	if _, err := backend.service.ActivateIfMatch(
+	if _, _, err := backend.service.ActivateIfMatch(
 		t.Context(),
 		initialRevision,
 		initialRevision,

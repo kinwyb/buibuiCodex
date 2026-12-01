@@ -315,11 +315,7 @@ func (s *Store) FinishChannelsActivate(result api.ActivationResult) {
 	s.channels.Busy = false
 	s.channels.Err = ""
 	s.channels.FieldErrors = nil
-	if result.PendingRestart {
-		s.channels.Notice = "配置已激活，等待业务服务重启"
-	} else {
-		s.channels.Notice = "配置已激活"
-	}
+	s.channels.Notice = activationNotice(result)
 }
 
 func (s *Store) FailChannelAction(err error) {

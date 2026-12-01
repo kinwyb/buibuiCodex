@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/config"
@@ -21,11 +23,27 @@ type Options struct {
 	Logger          *slog.Logger
 }
 
+// HotApplyResult 是激活后热应用的结果。
+type HotApplyResult struct {
+	Applied         bool
+	RunningRevision uint64
+	PendingRestart  bool
+}
+
+// HotApplier 把激活后的配置热应用到已运行的业务对象。
+type HotApplier interface {
+	ApplyActivation(ctx context.Context, revisionID uint64, cfg *config.RuntimeConfig) HotApplyResult
+}
+
 type Server struct {
 	opts       Options
 	auth       *Authenticator
 	httpServer *http.Server
 	listener   net.Listener
+	running    atomic.Uint64
+
+	hotMu      sync.RWMutex
+	hotApplier HotApplier
 }
 
 func New(opts Options) (*Server, error) {
@@ -39,10 +57,30 @@ func New(opts Options) (*Server, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Server{
+	server := &Server{
 		opts: opts,
 		auth: auth,
-	}, nil
+	}
+	server.running.Store(opts.RunningRevision)
+	return server, nil
+}
+
+// SetHotApplier 在业务对象装配完成后注入热应用入口。
+func (s *Server) SetHotApplier(applier HotApplier) {
+	s.hotMu.Lock()
+	s.hotApplier = applier
+	s.hotMu.Unlock()
+}
+
+func (s *Server) hot() HotApplier {
+	s.hotMu.RLock()
+	defer s.hotMu.RUnlock()
+	return s.hotApplier
+}
+
+// RunningRevision 返回当前已完整生效的版本。
+func (s *Server) RunningRevision() uint64 {
+	return s.running.Load()
 }
 
 func (s *Server) Handler() http.Handler {
@@ -130,9 +168,10 @@ func (s *Server) handleRuntimeConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "读取运行状态失败")
 		return
 	}
+	runningRevision := s.RunningRevision()
 	writeJSON(w, http.StatusOK, dataResponse{Data: map[string]any{
 		"activeRevision":  activeRevision,
-		"runningRevision": s.opts.RunningRevision,
-		"pendingRestart":  activeRevision != s.opts.RunningRevision,
+		"runningRevision": runningRevision,
+		"pendingRestart":  activeRevision != runningRevision,
 	}})
 }

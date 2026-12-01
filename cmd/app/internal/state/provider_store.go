@@ -227,11 +227,7 @@ func (s *Store) FinishProviderActivate(result api.ActivationResult) {
 	s.providers.Busy = false
 	s.providers.Err = ""
 	s.providers.FieldErrors = nil
-	if result.PendingRestart {
-		s.providers.Notice = "配置已激活，等待业务服务重启"
-	} else {
-		s.providers.Notice = "配置已激活"
-	}
+	s.providers.Notice = activationNotice(result)
 }
 
 func (s *Store) FailProviderAction(err error) {
