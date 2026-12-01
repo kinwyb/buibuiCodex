@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,11 +24,6 @@ const (
 	defaultAdminBaseURL = "http://127.0.0.1:9091"
 )
 
-type clientConfig struct {
-	BaseURL      string `json:"base_url"`
-	AdminAuthKey string `json:"admin_auth_key"`
-}
-
 type app struct {
 	store         *state.Store
 	load          func(context.Context) (api.Overview, error)
@@ -48,13 +42,16 @@ type app struct {
 	historyList   ui.ListState
 	win           *mygo.Window
 
-	clientPath      func() (string, error)
-	settingsOpen    bool
-	settingsBaseURL string
-	settingsAuthKey string
-	settingsHasKey  bool
-	settingsErr     string
-	settingsPath    string
+	clientPath       func() (string, error)
+	settingsOpen     bool
+	settingsProfile  string
+	settingsProfiles []string
+	settingsBaseURL  string
+	settingsKeyFile  string
+	settingsAuthKey  string
+	settingsHasKey   bool
+	settingsErr      string
+	settingsPath     string
 }
 
 func newApp() *app {
@@ -77,80 +74,84 @@ func (a *app) view(c *ui.Context) {
 		SetPage: a.setPage,
 		Reload:  a.reload,
 		Connection: views.ConnectionSettings{
-			Open:    &a.settingsOpen,
-			BaseURL: &a.settingsBaseURL,
-			AuthKey: &a.settingsAuthKey,
-			HasKey:  &a.settingsHasKey,
-			Error:   &a.settingsErr,
-			Path:    &a.settingsPath,
+			Open:     &a.settingsOpen,
+			Profile:  &a.settingsProfile,
+			Profiles: a.settingsProfiles,
+			BaseURL:  &a.settingsBaseURL,
+			KeyFile:  &a.settingsKeyFile,
+			AuthKey:  &a.settingsAuthKey,
+			HasKey:   &a.settingsHasKey,
+			Error:    &a.settingsErr,
+			Path:     &a.settingsPath,
 		},
-		OpenSettings:        a.openConnectionSettings,
-		CloseSettings:       a.closeConnectionSettings,
-		SaveSettings:        a.saveConnectionSettings,
-		ReloadAgents:        a.reloadAgents,
-		SelectAgent:         a.store.SelectAgent,
-		DiscardAgent:        a.store.DiscardAgentDraft,
-		NewAgent:            a.store.NewAgent,
-		UpdateAgentDraft:    a.store.UpdateAgentDraft,
-		SaveAgent:           a.saveAgent,
-		ActivateAgent:       a.activateAgent,
-		AgentSplit:          &a.agentSplit,
-		AgentList:           &a.agentList,
-		ReloadProviders:     a.reloadProviders,
-		SelectProvider:      a.store.SelectProvider,
-		DiscardProvider:     a.store.DiscardProviderDraft,
-		NewProvider:         a.store.NewProvider,
-		UpdateProviderDraft: a.store.UpdateProviderDraft,
-		SaveProvider:        a.saveProvider,
-		ActivateProvider:    a.activateProvider,
-		ProviderSplit:       &a.providerSplit,
-		ProviderList:        &a.providerList,
-		ReloadMCP:           a.reloadMCP,
-		SelectMCP:           a.store.SelectMCP,
-		DiscardMCP:          a.store.DiscardMCPDraft,
-		NewMCP:              a.store.NewMCP,
-		UpdateMCPDraft:      a.store.UpdateMCPDraft,
-		SaveMCP:             a.saveMCP,
-		DeleteMCP:           a.deleteMCP,
-		ActivateMCP:         a.activateMCP,
-		MCPSplit:            &a.mcpSplit,
-		MCPList:             &a.mcpList,
-		ReloadMappings:      a.reloadMappings,
-		SelectMapping:       a.store.SelectMapping,
-		DiscardMapping:      a.store.DiscardMappingDraft,
-		NewMapping:          a.store.NewMapping,
-		UpdateMappingDraft:  a.store.UpdateMappingDraft,
-		SaveMapping:         a.saveMapping,
-		DeleteMapping:       a.deleteMapping,
-		ActivateMapping:     a.activateMapping,
-		MappingSplit:        &a.mappingSplit,
-		MappingList:         &a.mappingList,
-		ReloadChannels:      a.reloadChannels,
-		SetChannelTab:       a.store.SetChannelTab,
-		SelectWxComAccount:  a.store.SelectWxComAccount,
-		NewWxComAccount:     a.store.NewWxComAccount,
-		DeleteWxComAccount:  a.store.DeleteWxComAccount,
-		SelectBinding:       a.store.SelectBinding,
-		NewBinding:          a.store.NewBinding,
-		DeleteBinding:       a.store.DeleteBinding,
-		UpdateChannelsDraft: a.store.UpdateChannelsDraft,
-		DiscardChannels:     a.store.DiscardChannelsDraft,
-		SaveChannels:        a.saveChannels,
-		ActivateChannels:    a.activateChannels,
-		ChannelSplit:        &a.channelSplit,
-		WxComList:           &a.wxComList,
-		BindingList:         &a.bindingList,
-		ReloadRuntime:       a.reloadRuntime,
-		UpdateRuntimeDraft:  a.store.UpdateRuntimeDraft,
-		DiscardRuntime:      a.store.DiscardRuntimeDraft,
-		SaveRuntime:         a.saveRuntime,
-		ActivateRuntime:     a.activateRuntime,
-		ReloadHistory:       a.reloadHistory,
-		SelectHistory:       a.store.SelectHistoryRevision,
-		RequestHistory:      a.store.RequestHistoryActivate,
-		CancelHistory:       a.store.CancelHistoryActivate,
-		ActivateHistory:     a.activateHistory,
-		HistoryList:         &a.historyList,
+		OpenSettings:          a.openConnectionSettings,
+		CloseSettings:         a.closeConnectionSettings,
+		SelectSettingsProfile: a.selectConnectionProfile,
+		SaveSettings:          a.saveConnectionSettings,
+		ReloadAgents:          a.reloadAgents,
+		SelectAgent:           a.store.SelectAgent,
+		DiscardAgent:          a.store.DiscardAgentDraft,
+		NewAgent:              a.store.NewAgent,
+		UpdateAgentDraft:      a.store.UpdateAgentDraft,
+		SaveAgent:             a.saveAgent,
+		ActivateAgent:         a.activateAgent,
+		AgentSplit:            &a.agentSplit,
+		AgentList:             &a.agentList,
+		ReloadProviders:       a.reloadProviders,
+		SelectProvider:        a.store.SelectProvider,
+		DiscardProvider:       a.store.DiscardProviderDraft,
+		NewProvider:           a.store.NewProvider,
+		UpdateProviderDraft:   a.store.UpdateProviderDraft,
+		SaveProvider:          a.saveProvider,
+		ActivateProvider:      a.activateProvider,
+		ProviderSplit:         &a.providerSplit,
+		ProviderList:          &a.providerList,
+		ReloadMCP:             a.reloadMCP,
+		SelectMCP:             a.store.SelectMCP,
+		DiscardMCP:            a.store.DiscardMCPDraft,
+		NewMCP:                a.store.NewMCP,
+		UpdateMCPDraft:        a.store.UpdateMCPDraft,
+		SaveMCP:               a.saveMCP,
+		DeleteMCP:             a.deleteMCP,
+		ActivateMCP:           a.activateMCP,
+		MCPSplit:              &a.mcpSplit,
+		MCPList:               &a.mcpList,
+		ReloadMappings:        a.reloadMappings,
+		SelectMapping:         a.store.SelectMapping,
+		DiscardMapping:        a.store.DiscardMappingDraft,
+		NewMapping:            a.store.NewMapping,
+		UpdateMappingDraft:    a.store.UpdateMappingDraft,
+		SaveMapping:           a.saveMapping,
+		DeleteMapping:         a.deleteMapping,
+		ActivateMapping:       a.activateMapping,
+		MappingSplit:          &a.mappingSplit,
+		MappingList:           &a.mappingList,
+		ReloadChannels:        a.reloadChannels,
+		SetChannelTab:         a.store.SetChannelTab,
+		SelectWxComAccount:    a.store.SelectWxComAccount,
+		NewWxComAccount:       a.store.NewWxComAccount,
+		DeleteWxComAccount:    a.store.DeleteWxComAccount,
+		SelectBinding:         a.store.SelectBinding,
+		NewBinding:            a.store.NewBinding,
+		DeleteBinding:         a.store.DeleteBinding,
+		UpdateChannelsDraft:   a.store.UpdateChannelsDraft,
+		DiscardChannels:       a.store.DiscardChannelsDraft,
+		SaveChannels:          a.saveChannels,
+		ActivateChannels:      a.activateChannels,
+		ChannelSplit:          &a.channelSplit,
+		WxComList:             &a.wxComList,
+		BindingList:           &a.bindingList,
+		ReloadRuntime:         a.reloadRuntime,
+		UpdateRuntimeDraft:    a.store.UpdateRuntimeDraft,
+		DiscardRuntime:        a.store.DiscardRuntimeDraft,
+		SaveRuntime:           a.saveRuntime,
+		ActivateRuntime:       a.activateRuntime,
+		ReloadHistory:         a.reloadHistory,
+		SelectHistory:         a.store.SelectHistoryRevision,
+		RequestHistory:        a.store.RequestHistoryActivate,
+		CancelHistory:         a.store.CancelHistoryActivate,
+		ActivateHistory:       a.activateHistory,
+		HistoryList:           &a.historyList,
 	})
 }
 
@@ -1214,7 +1215,10 @@ func (a *app) resolveClientPath() (string, error) {
 
 func (a *app) openConnectionSettings() {
 	a.settingsOpen = true
+	a.settingsProfile = ""
+	a.settingsProfiles = nil
 	a.settingsBaseURL = defaultAdminBaseURL
+	a.settingsKeyFile = ""
 	a.settingsAuthKey = ""
 	a.settingsHasKey = false
 	a.settingsErr = ""
@@ -1226,7 +1230,7 @@ func (a *app) openConnectionSettings() {
 		return
 	}
 	a.settingsPath = path
-	cfg, err := readClientConfig(path)
+	cfg, err := readClientConfigForEdit(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
@@ -1234,8 +1238,46 @@ func (a *app) openConnectionSettings() {
 		a.settingsErr = err.Error()
 		return
 	}
-	a.settingsBaseURL = cfg.BaseURL
-	a.settingsHasKey = strings.TrimSpace(cfg.AdminAuthKey) != ""
+	profile, err := cfg.profile(cfg.Active)
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	a.settingsProfiles = cfg.profileNames()
+	a.settingsProfile = profile.Name
+	a.applyConnectionProfile(profile)
+}
+
+func (a *app) applyConnectionProfile(profile clientProfile) {
+	a.settingsBaseURL = profile.BaseURL
+	a.settingsKeyFile = profile.ConfigKeyFile
+	a.settingsAuthKey = ""
+	a.settingsHasKey = strings.TrimSpace(profile.AdminAuthKey) != "" ||
+		strings.TrimSpace(profile.ConfigKeyFile) != ""
+}
+
+func (a *app) selectConnectionProfile(name string) {
+	path, err := a.resolveClientPath()
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	cfg, err := readClientConfigForEdit(path)
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	profile, err := cfg.profile(name)
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
+	a.settingsProfile = profile.Name
+	a.applyConnectionProfile(profile)
+	a.settingsErr = ""
+	if a.win != nil {
+		a.win.Invalidate()
+	}
 }
 
 func (a *app) closeConnectionSettings() {
@@ -1251,31 +1293,55 @@ func (a *app) saveConnectionSettings() {
 		return
 	}
 
-	keyValue := strings.TrimSpace(a.settingsAuthKey)
-	if keyValue == "" && a.settingsHasKey {
-		cfg, readErr := readClientConfig(path)
-		if readErr != nil {
-			a.settingsErr = readErr.Error()
-			return
-		}
-		keyValue = strings.TrimSpace(cfg.AdminAuthKey)
-	}
-	if keyValue == "" {
-		a.settingsErr = "请输入认证密钥"
+	cfg, err := readClientConfigForEdit(path)
+	if errors.Is(err, os.ErrNotExist) {
+		cfg = clientConfig{}
+	} else if err != nil {
+		a.settingsErr = err.Error()
 		return
 	}
-	key, err := decodeAdminKey(keyValue)
+	profileName := cfg.Active
+	if a.settingsProfile != "" {
+		profileName = a.settingsProfile
+	}
+	profile, err := cfg.profile(profileName)
 	if err != nil {
 		a.settingsErr = err.Error()
 		return
 	}
+
+	keyValue := strings.TrimSpace(a.settingsAuthKey)
 	baseURL := strings.TrimSpace(a.settingsBaseURL)
+	keyFile := strings.TrimSpace(a.settingsKeyFile)
+	profile.BaseURL = baseURL
+	profile.ConfigKeyFile = keyFile
+	if keyValue != "" {
+		profile.AdminAuthKey = keyValue
+	} else if keyFile != "" {
+		profile.AdminAuthKey = ""
+	}
+	key, err := profile.authKey()
+	if err != nil {
+		a.settingsErr = err.Error()
+		return
+	}
 	if _, err := api.New(baseURL, key); err != nil {
 		a.settingsErr = err.Error()
 		return
 	}
 
-	cfg := clientConfig{BaseURL: baseURL, AdminAuthKey: keyValue}
+	if len(cfg.Profiles) > 0 {
+		for i := range cfg.Profiles {
+			if cfg.Profiles[i].Name == profile.Name {
+				cfg.Profiles[i] = profile
+			}
+		}
+		cfg.Active = profile.Name
+	} else {
+		cfg.BaseURL = profile.BaseURL
+		cfg.AdminAuthKey = profile.AdminAuthKey
+		cfg.ConfigKeyFile = profile.ConfigKeyFile
+	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		a.settingsErr = fmt.Sprintf("生成连接配置: %v", err)
@@ -1296,50 +1362,15 @@ func (a *app) saveConnectionSettings() {
 
 	a.settingsOpen = false
 	a.settingsBaseURL = baseURL
+	a.settingsKeyFile = keyFile
 	a.settingsAuthKey = ""
-	a.settingsHasKey = true
+	a.settingsHasKey = strings.TrimSpace(profile.AdminAuthKey) != "" || keyFile != ""
 	a.settingsErr = ""
 	a.settingsPath = path
 	a.reload()
 	if a.win != nil {
 		a.win.Invalidate()
 	}
-}
-
-func readClient(path string) (*api.Client, error) {
-	cfg, err := readClientConfig(path)
-	if err != nil {
-		return nil, err
-	}
-	key, err := decodeAdminKey(cfg.AdminAuthKey)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	client, err := api.New(cfg.BaseURL, key)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return client, nil
-}
-
-func readClientConfig(path string) (clientConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return clientConfig{}, fmt.Errorf("读取 %s: %w", path, err)
-	}
-	var cfg clientConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return clientConfig{}, fmt.Errorf("解析 %s: %w", path, err)
-	}
-	return cfg, nil
-}
-
-func decodeAdminKey(value string) ([]byte, error) {
-	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(value))
-	if err != nil {
-		return nil, fmt.Errorf("admin_auth_key 不是有效 base64: %w", err)
-	}
-	return key, nil
 }
 
 func main() {

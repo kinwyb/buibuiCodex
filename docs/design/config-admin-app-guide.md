@@ -97,13 +97,36 @@ Store.Snapshot()
 }
 ```
 
+同一台机器运行开发和生产环境时，可以用 `profiles` 保存多套连接，并通过 `active` 选择当前环境。`config_key_file` 指向服务端使用的 `BUIBUI_CONFIG_KEY` 文件，app 连接时会本地派生认证密钥，不需要手工维护 `admin_auth_key`：
+
+```json
+{
+  "active": "dev",
+  "profiles": [
+    {
+      "name": "dev",
+      "base_url": "http://127.0.0.1:9091",
+      "config_key_file": "~/.config/buibui/config.key"
+    },
+    {
+      "name": "prod",
+      "base_url": "http://127.0.0.1:9092",
+      "config_key_file": "~/.config/buibui/prod.key"
+    }
+  ]
+}
+```
+
+连接设置中可以切换 `active` 环境，并修改当前环境的地址、根密钥文件或认证密钥。旧的单环境配置仍然兼容。
+
 读取链路：
 
 ```text
 clientFromUserData()
   -> resolveClientPath()
   -> readClientConfig()
-  -> decodeAdminKey()
+  -> clientConfig.profile()
+  -> clientProfile.authKey()（直接密钥或从根密钥文件派生）
   -> api.New()
 ```
 
