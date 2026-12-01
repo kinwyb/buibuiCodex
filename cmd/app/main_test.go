@@ -1294,6 +1294,7 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 				BaseURL:      "http://localhost",
 				Issuer:       "https://localhost",
 				Audience:     "http://127.0.0.1:9090",
+				ClientID:     "mcp-client",
 				ClientSecret: "[REDACTED]",
 			},
 			DockerImage: "codex:latest",
@@ -1306,8 +1307,8 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 	a.store.SetPage(state.PageRuntime)
 	tt := ui.NewTester(a.view, 1120, 1400)
 	for _, text := range []string{
-		"运行参数", "WebSocket", "Agent 运行环境", "Docker 镜像", "Page Router", "Delegation", "MCP Server",
-		"单文件上限（MB）", "最大连接数", "最大动作数", "Client Secret", "已配置", "待重启",
+		"运行参数", "WebSocket", "基础配置", "Docker 镜像", "数字分身", "页面路由", "MCP Server",
+		"单文件上限（MB）", "最大连接数", "最大动作数", "SSO客户端ID", "SSO客户端密钥", "已配置", "待重启",
 	} {
 		if !tt.HasText(text) {
 			t.Errorf("view has no %q; texts: %q", text, tt.Texts())

@@ -13,7 +13,7 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, "运行参数").FontSize(26).Bold()
-			ui.Text(c, "维护 WebSocket、Page Router、Delegation、Docker 和 MCP Server").TextColor(t.TextMuted)
+			ui.Text(c, "维护 WebSocket、页面路由、数字分身、Docker 和 MCP Server").TextColor(t.TextMuted)
 		})
 		ui.Spacer(c)
 		if page.Dirty {
@@ -76,18 +76,33 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 	server := draft.Value.MCPServer
 
 	ui.Column(c).FillWidth().Disabled(page.Busy).Children(func() {
+		runtimeSection(c, "基础配置", func() {
+			ui.Form(c, func() {
+				ui.Field(c, "Docker 镜像", func() {
+					ui.TextInput(c, &draft.Value.DockerImage).
+						Placeholder("留空使用 Agent 默认镜像").
+						OnChange(update)
+				})
+			})
+			ui.Form(c, func() {
+				ui.Field(c, "数字分身", func() {
+					ui.Switch(c, &delegation.Enabled).OnChange(update)
+				})
+			})
+		})
+
 		runtimeSection(c, "WebSocket", func() {
 			ui.Form(c, func() {
 				ui.Field(c, "启用", func() {
 					ui.Switch(c, &ws.Enabled).OnChange(update)
 				})
-				ui.Field(c, "Host", func() {
+				ui.Field(c, "监听地址", func() {
 					ui.TextInput(c, &ws.Host).OnChange(update)
 				})
-				ui.Field(c, "Port", func() {
+				ui.Field(c, "端口号", func() {
 					intNumber(c, &ws.Port, 1, 65535, 1, update)
 				})
-				ui.Field(c, "Path", func() {
+				ui.Field(c, "路径", func() {
 					ui.TextInput(c, &ws.Path).OnChange(update)
 				})
 				ui.Field(c, "读超时（秒）", func() {
@@ -116,17 +131,35 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 			})
 		})
 
-		runtimeSection(c, "Agent 运行环境", func() {
+		runtimeSection(c, "MCP Server", func() {
 			ui.Form(c, func() {
-				ui.Field(c, "Docker 镜像", func() {
-					ui.TextInput(c, &draft.Value.DockerImage).
-						Placeholder("留空使用 Agent 默认镜像").
-						OnChange(update)
+				ui.Field(c, "名称", func() {
+					ui.TextInput(c, &server.Name).OnChange(update)
+				})
+				ui.Field(c, "端口", func() {
+					intNumber(c, &server.Port, 1, 65535, 1, update)
+				})
+				ui.Field(c, "API地址", func() {
+					ui.TextInput(c, &server.BaseURL).OnChange(update)
+				})
+				ui.Field(c, "SSO地址", func() {
+					ui.TextInput(c, &server.Audience).OnChange(update)
+				})
+				ui.Field(c, "SSO回调地址", func() {
+					ui.TextInput(c, &server.Issuer).OnChange(update)
+				})
+				ui.Field(c, "SSO客户端ID", func() {
+					ui.TextInput(c, &server.ClientID).OnChange(update)
+				})
+				ui.Field(c, "SSO客户端密钥", func() {
+					secretEditor(c, &server.ClientSecret,
+						page.ConfiguredSecrets["mcp_server.clientSecret"], draft.ClearSecrets,
+						"mcp_server.clientSecret", "输入新 Client Secret，留空表示不修改", update)
 				})
 			})
 		})
 
-		runtimeSection(c, "Page Router", func() {
+		runtimeSection(c, "页面路由", func() {
 			ui.Form(c, func() {
 				ui.Field(c, "启用", func() {
 					ui.Switch(c, &router.Enabled).OnChange(update)
@@ -144,39 +177,6 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 					secretEditor(c, &router.APIKey,
 						page.ConfiguredSecrets["websocket.page_router.api_key"], draft.ClearSecrets,
 						"websocket.page_router.api_key", "输入新 API Key，留空表示不修改", update)
-				})
-			})
-		})
-
-		runtimeSection(c, "Delegation", func() {
-			ui.Form(c, func() {
-				ui.Field(c, "启用", func() {
-					ui.Switch(c, &delegation.Enabled).OnChange(update)
-				})
-			})
-		})
-
-		runtimeSection(c, "MCP Server", func() {
-			ui.Form(c, func() {
-				ui.Field(c, "名称", func() {
-					ui.TextInput(c, &server.Name).OnChange(update)
-				})
-				ui.Field(c, "端口", func() {
-					intNumber(c, &server.Port, 1, 65535, 1, update)
-				})
-				ui.Field(c, "Base URL", func() {
-					ui.TextInput(c, &server.BaseURL).OnChange(update)
-				})
-				ui.Field(c, "Issuer", func() {
-					ui.TextInput(c, &server.Issuer).OnChange(update)
-				})
-				ui.Field(c, "Audience", func() {
-					ui.TextInput(c, &server.Audience).OnChange(update)
-				})
-				ui.Field(c, "Client Secret", func() {
-					secretEditor(c, &server.ClientSecret,
-						page.ConfiguredSecrets["mcp_server.clientSecret"], draft.ClearSecrets,
-						"mcp_server.clientSecret", "输入新 Client Secret，留空表示不修改", update)
 				})
 			})
 		})
