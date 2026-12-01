@@ -30,23 +30,28 @@ type clientConfig struct {
 }
 
 func readClient(path string) (*api.Client, error) {
+	client, _, err := readClientProfile(path)
+	return client, err
+}
+
+func readClientProfile(path string) (*api.Client, clientProfile, error) {
 	cfg, err := readClientConfig(path)
 	if err != nil {
-		return nil, err
+		return nil, clientProfile{}, err
 	}
 	profile, err := cfg.profile(cfg.Active)
 	if err != nil {
-		return nil, err
+		return nil, clientProfile{}, err
 	}
 	key, err := profile.authKey()
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, clientProfile{}, fmt.Errorf("%s: %w", path, err)
 	}
 	client, err := api.New(profile.BaseURL, key)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, clientProfile{}, fmt.Errorf("%s: %w", path, err)
 	}
-	return client, nil
+	return client, profile, nil
 }
 
 func readClientConfig(path string) (clientConfig, error) {

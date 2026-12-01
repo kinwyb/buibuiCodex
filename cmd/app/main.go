@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -41,6 +42,8 @@ type app struct {
 	historyList   ui.ListState
 	win           *mygo.Window
 
+	profileMu          sync.RWMutex
+	activeProfile      string
 	clientPath         func() (string, error)
 	settingsOpen       bool
 	settingsProfile    string
@@ -63,6 +66,7 @@ func newApp() *app {
 		mappingSplit:  520,
 		channelSplit:  500,
 		clientPath:    userDataClientPath,
+		activeProfile: "默认",
 	}
 	a.load = a.loadFromUserData
 	a.newClient = a.clientFromUserData
@@ -71,8 +75,9 @@ func newApp() *app {
 
 func (a *app) view(c *ui.Context) {
 	views.Shell(c, a.store.Snapshot(), views.Actions{
-		SetPage: a.setPage,
-		Reload:  a.reload,
+		SetPage:     a.setPage,
+		Reload:      a.reload,
+		Environment: a.currentProfile(),
 		Connection: views.ConnectionSettings{
 			Open:       &a.settingsOpen,
 			Profile:    &a.settingsProfile,
@@ -1198,7 +1203,27 @@ func (a *app) clientFromUserData(ctx context.Context) (*api.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return readClient(path)
+	client, profile, err := readClientProfile(path)
+	if err != nil {
+		return nil, err
+	}
+	a.setActiveProfile(profile.Name)
+	return client, nil
+}
+
+func (a *app) setActiveProfile(name string) {
+	if strings.TrimSpace(name) == "" {
+		name = "默认"
+	}
+	a.profileMu.Lock()
+	a.activeProfile = name
+	a.profileMu.Unlock()
+}
+
+func (a *app) currentProfile() string {
+	a.profileMu.RLock()
+	defer a.profileMu.RUnlock()
+	return a.activeProfile
 }
 
 func userDataClientPath() (string, error) {
@@ -1302,6 +1327,7 @@ func (a *app) selectConnectionProfile(name string) {
 	a.settingsProfile = profile.Name
 	a.applyConnectionProfile(profile)
 	a.settingsErr = ""
+	a.setActiveProfile(profile.Name)
 	a.reload()
 	if a.win != nil {
 		a.win.Invalidate()
@@ -1375,6 +1401,7 @@ func (a *app) addConnectionProfile() {
 	a.settingsNewProfile = ""
 	a.applyConnectionProfile(profile)
 	a.settingsErr = ""
+	a.setActiveProfile(name)
 	a.reload()
 	if a.win != nil {
 		a.win.Invalidate()
@@ -1420,6 +1447,7 @@ func (a *app) deleteConnectionProfile() {
 	a.settingsProfile = profile.Name
 	a.applyConnectionProfile(profile)
 	a.settingsErr = ""
+	a.setActiveProfile(profile.Name)
 	a.reload()
 	if a.win != nil {
 		a.win.Invalidate()
@@ -1500,6 +1528,7 @@ func (a *app) saveConnectionSettings() {
 	a.settingsHasKey = strings.TrimSpace(profile.AdminAuthKey) != "" || keyFile != ""
 	a.settingsErr = ""
 	a.settingsPath = path
+	a.setActiveProfile(profile.Name)
 	a.reload()
 	if a.win != nil {
 		a.win.Invalidate()

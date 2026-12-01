@@ -14,6 +14,7 @@ import (
 type Actions struct {
 	SetPage               func(state.Page)
 	Reload                func()
+	Environment           string
 	Connection            ConnectionSettings
 	OpenSettings          func()
 	CloseSettings         func()
@@ -95,7 +96,7 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 		if page == "" {
 			page = state.PageOverview
 		}
-		sidebar(c, &page, actions)
+		sidebar(c, &page, actions.Environment, actions)
 		s.Page = page
 		if page != previous && actions.SetPage != nil {
 			actions.SetPage(page)
@@ -142,12 +143,19 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 	connectionDialog(c, actions.Connection, actions)
 }
 
-func sidebar(c *ui.Context, page *state.Page, actions Actions) {
+func sidebar(c *ui.Context, page *state.Page, environment string, actions Actions) {
 	t := c.Theme()
 	ui.Column(c).Width(222).FillHeight().Background(t.Surface).Children(func() {
 		ui.Row(c).Padding(14, 18).Gap(9).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconOverview).Size(18, 18).TextColor(t.Accent)
 			ui.Text(c, "Buibui Config").Bold()
+			ui.Spacer(c)
+			if environment != "" {
+				ui.Row(c).Padding(3, 8).Radius(6).Background(t.Accent.Alpha(0.12)).Children(func() {
+					ui.Text(c, environment).FontSize(11).TextColor(t.Accent).
+						SingleLine().Ellipsis("…").MaxWidth(72).Tooltip(environment)
+				})
+			}
 		})
 		ui.Divider(c).Margin(4, 12)
 		selected := string(*page)

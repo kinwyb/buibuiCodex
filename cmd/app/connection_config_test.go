@@ -163,6 +163,28 @@ func TestConnectionSettingsBlocksSwitchWithUnsavedEdits(t *testing.T) {
 	}
 }
 
+func TestSidebarShowsActiveEnvironment(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	a.setActiveProfile("生产")
+	tt := ui.NewTester(a.view, 1120, 760)
+	if !tt.HasText("生产") {
+		t.Fatalf("sidebar has no active environment: %q", tt.Texts())
+	}
+	title, titleOK := tt.Find("Buibui Config")
+	env, envOK := tt.Find("生产")
+	if !titleOK || !envOK {
+		t.Fatalf("sidebar labels missing: title=%v env=%v", titleOK, envOK)
+	}
+	if env.X < title.X+title.W || env.X+env.W > 222 {
+		t.Fatalf("environment badge overlaps title or sidebar: title=%+v env=%+v", title, env)
+	}
+	a.setActiveProfile("开发")
+	tt.Frame()
+	if tt.HasText("生产") || !tt.HasText("开发") {
+		t.Fatalf("sidebar did not update environment: %q", tt.Texts())
+	}
+}
+
 func TestConnectionSettingsShowsProfilesAndKeyFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), adminClientFile)
 	cfg := clientConfig{
