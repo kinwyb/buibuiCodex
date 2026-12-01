@@ -331,9 +331,15 @@ type WsMessage struct {
 	ChatID   string
 	UserID   string
 	Content  string
-	MediaURL string
-	MediaKey string
+	Media    []WsMedia
 	MsgTime  time.Time
+}
+
+// WsMedia 入站消息中的媒体项。
+type WsMedia struct {
+	Type   string
+	URL    string
+	AesKey string
 }
 
 // WsEvent WebSocket事件 (入站事件回调)

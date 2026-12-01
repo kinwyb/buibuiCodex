@@ -119,3 +119,47 @@ func TestWxComMergedMediaIsDelegatedAsOneInput(t *testing.T) {
 		t.Fatalf("文件和文本应整体委派: %+v", delegator.req)
 	}
 }
+
+func TestWxComMixedImageIsDelegatedWithText(t *testing.T) {
+	delegator := &fakeWxDelegator{}
+	sender := &fakeWxTextSender{}
+	c := newWxInboundTestChannel(t, delegator, sender)
+	frame := &WsFrame{
+		Headers: map[string]string{"req_id": "msg-3"},
+		Body: map[string]any{
+			"msgtype":  MsgTypeMixed,
+			"chattype": "single",
+			"from":     map[string]any{"userid": "wx-u1"},
+			MsgTypeMixed: map[string]any{
+				"msg_item": []any{
+					map[string]any{
+						"msgtype":   MsgTypeText,
+						MsgTypeText: map[string]any{"content": "分析这张图"},
+					},
+					map[string]any{
+						"msgtype":    MsgTypeImage,
+						MsgTypeImage: map[string]any{"url": "https://example.com/chart.png", "aeskey": "key"},
+					},
+				},
+			},
+		},
+	}
+
+	msg, err := c.handler.ParseInboundMessage(frame)
+	if err != nil {
+		t.Fatalf("解析图文混排失败: %v", err)
+	}
+	inbound := c.handler.ConvertToInbound(msg, c.Name(), c.config.BotID)
+	if inbound == nil {
+		t.Fatal("图文混排应生成入站消息")
+	}
+	if err := c.PublishInbound(context.Background(), inbound); err != nil {
+		t.Fatalf("发布归一化消息失败: %v", err)
+	}
+
+	if delegator.req.Content != "分析这张图" || len(delegator.req.Media) != 1 ||
+		delegator.req.Media[0].Type != types.MediaTypeImage ||
+		delegator.req.Media[0].URL != "https://example.com/chart.png" {
+		t.Fatalf("图文混排应带图片整体委派: %+v", delegator.req)
+	}
+}

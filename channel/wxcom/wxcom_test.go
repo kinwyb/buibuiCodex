@@ -193,12 +193,53 @@ func TestMessageHandlerParseImageMessage(t *testing.T) {
 		t.Errorf("Expected MsgType %s, got %s", MsgTypeImage, msg.MsgType)
 	}
 
-	if msg.MediaURL != "https://example.com/image.jpg" {
-		t.Errorf("Expected MediaURL 'https://example.com/image.jpg', got '%s'", msg.MediaURL)
+	if len(msg.Media) != 1 || msg.Media[0].URL != "https://example.com/image.jpg" ||
+		msg.Media[0].AesKey != "test_aes_key" {
+		t.Errorf("图片媒体解析不正确: %+v", msg.Media)
+	}
+}
+
+func TestMessageHandlerParseMixedMessageKeepsImage(t *testing.T) {
+	handler := NewMessageHandler(nil)
+
+	frame := &WsFrame{
+		Cmd:     WsCmdCallback,
+		Headers: map[string]string{"req_id": "test_req_id"},
+		Body: map[string]any{
+			"msgtype":  MsgTypeMixed,
+			"chattype": "single",
+			"from":     map[string]any{"userid": "zhangsan"},
+			MsgTypeMixed: map[string]any{
+				"msg_item": []any{
+					map[string]any{
+						"msgtype": MsgTypeText,
+						MsgTypeText: map[string]any{
+							"content": "分析这张图",
+						},
+					},
+					map[string]any{
+						"msgtype": MsgTypeImage,
+						MsgTypeImage: map[string]any{
+							"url":    "https://example.com/chart.png",
+							"aeskey": "mixed_aes_key",
+						},
+					},
+				},
+			},
+		},
 	}
 
-	if msg.MediaKey != "test_aes_key" {
-		t.Errorf("Expected MediaKey 'test_aes_key', got '%s'", msg.MediaKey)
+	msg, err := handler.ParseInboundMessage(frame)
+	if err != nil {
+		t.Fatalf("Failed to parse message: %v", err)
+	}
+	if msg.Content != "分析这张图" {
+		t.Fatalf("图文混排文字解析不正确: %q", msg.Content)
+	}
+	if len(msg.Media) != 1 || msg.Media[0].Type != MsgTypeImage ||
+		msg.Media[0].URL != "https://example.com/chart.png" ||
+		msg.Media[0].AesKey != "mixed_aes_key" {
+		t.Fatalf("图文混排图片解析不正确: %+v", msg.Media)
 	}
 }
 

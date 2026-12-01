@@ -73,21 +73,33 @@ func (h *MessageHandler) ParseInboundMessage(frame *WsFrame) (*WsMessage, error)
 
 	case MsgTypeImage:
 		if image, ok := body[MsgTypeImage].(map[string]any); ok {
-			msg.MediaURL = getString(image, "url")
-			msg.MediaKey = getString(image, "aeskey")
+			msg.Media = []WsMedia{{
+				Type:   MsgTypeImage,
+				URL:    getString(image, "url"),
+				AesKey: getString(image, "aeskey"),
+			}}
 		}
 
 	case MsgTypeMixed:
 		if mixed, ok := body[MsgTypeMixed].(map[string]any); ok {
 			items, _ := mixed["msg_item"].([]any)
-			// 解析第一个文本项作为内容
 			for _, item := range items {
-				if itemMap, ok := item.(map[string]any); ok {
-					if getString(itemMap, "msgtype") == MsgTypeText {
-						if text, ok := itemMap[MsgTypeText].(map[string]any); ok {
-							msg.Content = getString(text, "content")
-							break
-						}
+				itemMap, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				switch getString(itemMap, "msgtype") {
+				case MsgTypeText:
+					if text, ok := itemMap[MsgTypeText].(map[string]any); ok {
+						msg.Content = getString(text, "content")
+					}
+				case MsgTypeImage:
+					if image, ok := itemMap[MsgTypeImage].(map[string]any); ok {
+						msg.Media = append(msg.Media, WsMedia{
+							Type:   MsgTypeImage,
+							URL:    getString(image, "url"),
+							AesKey: getString(image, "aeskey"),
+						})
 					}
 				}
 			}
@@ -100,8 +112,11 @@ func (h *MessageHandler) ParseInboundMessage(frame *WsFrame) (*WsMessage, error)
 
 	case MsgTypeFile:
 		if file, ok := body[MsgTypeFile].(map[string]any); ok {
-			msg.MediaURL = getString(file, "url")
-			msg.MediaKey = getString(file, "aeskey")
+			msg.Media = []WsMedia{{
+				Type:   MsgTypeFile,
+				URL:    getString(file, "url"),
+				AesKey: getString(file, "aeskey"),
+			}}
 		}
 	}
 
@@ -161,23 +176,23 @@ func (h *MessageHandler) ConvertToInbound(msg *WsMessage, channelName, accountID
 	inbound.Metadata["wx_msgtype"] = msg.MsgType
 
 	// 处理媒体
-	if msg.MediaURL != "" {
+	for _, item := range msg.Media {
 		media := types.Media{
-			URL:      msg.MediaURL,
+			URL:      item.URL,
 			Metadata: make(map[string]any),
 		}
-		if msg.MediaKey != "" {
-			media.Metadata["aeskey"] = msg.MediaKey
+		if item.AesKey != "" {
+			media.Metadata["aeskey"] = item.AesKey
 		}
-
-		switch msg.MsgType {
+		switch item.Type {
 		case MsgTypeImage:
 			media.Type = types.MediaTypeImage
 		case MsgTypeFile:
 			media.Type = types.MediaTypeFile
+		default:
+			continue
 		}
-
-		inbound.Media = []types.Media{media}
+		inbound.Media = append(inbound.Media, media)
 	}
 
 	// 保存原始req_id
