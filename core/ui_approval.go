@@ -1,0 +1,185 @@
+// 本文件实现数字分身界面动作的审批门。
+//
+// 与 codex 自带的 exec/patch 审批不同：这里的审批对象是「页面桥返回的待执行命令」。
+// ui_act 收到 pendingApproval 后不直接失败，而是通过本门发布一条 approval 事件并阻塞；
+// 用户在 Web 端点「允许」后，chat.approval 经 Resolve 唤醒等待，ui_act 再带令牌重发命令。
+
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/kinwyb/buibuiCodex/core/bus"
+	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+)
+
+const defaultUIActionApprovalTTL = 5 * time.Minute
+
+// UIActionApprover 界面动作审批能力；由 UIActionApprovalGate 实现，测试可注入假实现。
+type UIActionApprover interface {
+	// Wait 发布审批事件并阻塞等待用户决定，返回 accept / decline。
+	Wait(ctx context.Context, channel, sessionID string, pending *protocol.UIPendingApproval) (string, error)
+}
+
+type uiApprovalWaiter struct {
+	sessionID string
+	ch        chan string
+}
+
+// UIActionApprovalGate 管理「界面动作审批」的等待与回传。
+//
+// 审批 ID 由本门生成（不占用上游 JSON-RPC 的请求号），因此 chat.approval 需要在
+// 转发给 agent 之前先查这里；查到就消费，查不到再走原有的 Approver。
+type UIActionApprovalGate struct {
+	bus     *bus.MessageBus
+	mu      sync.Mutex
+	pending map[string]*uiApprovalWaiter
+	seq     atomic.Int64
+}
+
+// NewUIActionApprovalGate 创建审批门；bus 用于把 approval 事件推给浏览器。
+func NewUIActionApprovalGate(messageBus *bus.MessageBus) *UIActionApprovalGate {
+	return &UIActionApprovalGate{
+		bus:     messageBus,
+		pending: make(map[string]*uiApprovalWaiter),
+	}
+}
+
+// Wait 发布一条 approval 事件并等待用户表态。
+func (g *UIActionApprovalGate) Wait(
+	ctx context.Context,
+	channel string,
+	sessionID string,
+	pending *protocol.UIPendingApproval,
+) (string, error) {
+	if g == nil || g.bus == nil {
+		return "", errors.New("界面审批能力未启用")
+	}
+	if pending == nil {
+		return "", errors.New("缺少待审批的动作描述")
+	}
+	if sessionID == "" {
+		return "", errors.New("界面审批缺少会话上下文")
+	}
+
+	id := fmt.Sprintf("ui-%d-%d", time.Now().UnixNano(), g.seq.Add(1))
+	waiter := &uiApprovalWaiter{sessionID: sessionID, ch: make(chan string, 1)}
+	g.mu.Lock()
+	g.pending[id] = waiter
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		delete(g.pending, id)
+		g.mu.Unlock()
+	}()
+
+	var target any
+	if len(pending.Target) > 0 {
+		_ = json.Unmarshal(pending.Target, &target)
+	}
+	event := &types.Event{
+		EventID:   id,
+		SessionID: sessionID,
+		Type:      types.EventApproval,
+		Channel:   channel,
+		Message: &types.Message{
+			Role:       types.RoleSystem,
+			Content:    pending.Title,
+			ApprovalID: id,
+			Extra: map[string]any{
+				"method": "uiActApproval",
+				"reason": pending.Summary,
+				"uiAction": map[string]any{
+					"actionId": pending.ActionID,
+					"view":     pending.View,
+					"title":    pending.Title,
+					"summary":  pending.Summary,
+					"danger":   pending.Danger,
+					"target":   target,
+				},
+			},
+		},
+		Timestamp: time.Now(),
+	}
+	if err := g.bus.PublishEvent(ctx, event); err != nil {
+		return "", fmt.Errorf("发送审批请求失败: %w", err)
+	}
+
+	ttl := defaultUIActionApprovalTTL
+	if pending.ExpiresAt > 0 {
+		ttl = time.Until(time.UnixMilli(pending.ExpiresAt))
+		if ttl <= 0 {
+			return "", errors.New("审批已过期，操作未执行")
+		}
+	}
+	timer := time.NewTimer(ttl)
+	defer timer.Stop()
+
+	select {
+	case decision := <-waiter.ch:
+		return decision, nil
+	case <-timer.C:
+		g.publishResolved(sessionID, channel, id)
+		return "", errors.New("审批超时，操作未执行")
+	case <-ctx.Done():
+		g.publishResolved(sessionID, channel, id)
+		return "", ctx.Err()
+	}
+}
+
+// publishResolved 在审批超时 / 本轮中断时通知前端把卡片收起。
+// 用独立 context：调用方的 ctx 此时可能已经取消，不能拿它继续发布事件。
+func (g *UIActionApprovalGate) publishResolved(sessionID, channel, id string) {
+	if g == nil || g.bus == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = g.bus.PublishEvent(ctx, &types.Event{
+		EventID:   id,
+		SessionID: sessionID,
+		Type:      types.EventRequestResolved,
+		Channel:   channel,
+		Timestamp: time.Now(),
+	})
+}
+
+// Resolve 把 chat.approval 的决定交给等待中的界面动作。
+//
+// handled=false 表示这条审批不属于界面动作，调用方应继续交给原有 Approver。
+// 会话不一致时 handled=true 并返回错误，避免把 A 会话的审批误送到 B 会话。
+func (g *UIActionApprovalGate) Resolve(
+	sessionID string,
+	approvalID any,
+	decision string,
+) (bool, error) {
+	if g == nil {
+		return false, nil
+	}
+	id := fmt.Sprint(approvalID)
+	g.mu.Lock()
+	waiter := g.pending[id]
+	g.mu.Unlock()
+	if waiter == nil {
+		return false, nil
+	}
+	if waiter.sessionID != sessionID {
+		return true, errors.New("审批与当前会话不一致")
+	}
+	if decision != "accept" && decision != "decline" {
+		return true, fmt.Errorf("非法审批决定: %s", decision)
+	}
+	select {
+	case waiter.ch <- decision:
+	default:
+		// 已有决定在缓冲里，重复回传直接忽略
+	}
+	return true, nil
+}

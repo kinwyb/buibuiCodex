@@ -1,0 +1,83 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/kinwyb/buibuiCodex/core/bus"
+	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+)
+
+func TestUIActionApprovalGateResolve(t *testing.T) {
+	messageBus := bus.NewMessageBus(16)
+	gate := NewUIActionApprovalGate(messageBus)
+	sub, err := messageBus.SubscribeEvent()
+	if err != nil {
+		t.Fatalf("订阅事件失败: %v", err)
+	}
+	defer sub.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	type outcome struct {
+		decision string
+		err      error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		decision, waitErr := gate.Wait(ctx, "ws", "ws_u1_twin_v1", &protocol.UIPendingApproval{
+			View:     "V0386_V0387_V0388",
+			ActionID: "delete",
+			Title:    "删除打样单",
+			Summary:  "删除打样单「A001」",
+			Danger:   true,
+			Token:    "token-1",
+		})
+		done <- outcome{decision: decision, err: waitErr}
+	}()
+
+	var event *types.Event
+	select {
+	case event = <-sub.Channel:
+	case <-time.After(time.Second):
+		t.Fatal("等待审批事件超时")
+	}
+	if event == nil || event.Type != types.EventApproval || event.Message == nil {
+		t.Fatalf("应发布 approval 事件，实际 %+v", event)
+	}
+	id := fmt.Sprint(event.Message.ApprovalID)
+	if id == "" {
+		t.Fatal("审批事件缺少 approval.id")
+	}
+	if event.SessionID != "ws_u1_twin_v1" {
+		t.Fatalf("审批事件会话错误: %s", event.SessionID)
+	}
+
+	// 跨会话的审批必须被拒绝，不能把决定送到别的会话
+	if handled, resolveErr := gate.Resolve("ws_u1_twin_other", id, "accept"); !handled || resolveErr == nil {
+		t.Fatalf("跨会话审批应 handled=true 且报错，实际 handled=%v err=%v", handled, resolveErr)
+	}
+	// 未知审批交给原有 Approver
+	if handled, resolveErr := gate.Resolve("ws_u1_twin_v1", "unknown", "accept"); handled || resolveErr != nil {
+		t.Fatalf("未知审批应 handled=false，实际 handled=%v err=%v", handled, resolveErr)
+	}
+	if handled, resolveErr := gate.Resolve("ws_u1_twin_v1", id, "accept"); !handled || resolveErr != nil {
+		t.Fatalf("本会话审批应成功，实际 handled=%v err=%v", handled, resolveErr)
+	}
+
+	select {
+	case result := <-done:
+		if result.err != nil {
+			t.Fatalf("等待审批应成功，实际 %v", result.err)
+		}
+		if result.decision != "accept" {
+			t.Fatalf("审批决定应为 accept，实际 %s", result.decision)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("审批等待未被唤醒")
+	}
+}

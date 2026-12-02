@@ -22,6 +22,19 @@ import (
 	"github.com/kinwyb/buibuiCodex/mcp"
 )
 
+// uiAwareApprover 先认领界面动作审批，未命中再交给 Manager（codex 自带审批）。
+type uiAwareApprover struct {
+	*core.Manager
+	gate *core.UIActionApprovalGate
+}
+
+func (a *uiAwareApprover) Approve(sessionID string, approvalID any, decision string) error {
+	if handled, err := a.gate.Resolve(sessionID, approvalID, decision); handled {
+		return err
+	}
+	return a.Manager.Approve(sessionID, approvalID, decision)
+}
+
 func main() {
 	cfgPath := "/Users/wangyingbin/Developer/go/src/bgAgent/buibuiCodex/buibui.json"
 	_, err := os.Stat(cfgPath)
@@ -83,6 +96,8 @@ func main() {
 	// 工具组是 agent 创建时统一挂载的。传输层要等 ws 起来后再注入。
 	uiBridge := core.NewUIBridge()
 	uiBridge.SetAgentTmpDir(manager.AgentTmpDir)
+	uiApprovalGate := core.NewUIActionApprovalGate(msgBus)
+	uiBridge.SetActionApprover(uiApprovalGate)
 	core.RegisterUITools(uiBridge)
 	err = manager.InitFromConfig(ctx, &runtimeCfg.ManagerConfig)
 	if err != nil {
@@ -121,7 +136,7 @@ func main() {
 			Delegation:        runtimeCfg.Delegation,
 			Bus:               msgBus,
 			Canceller:         manager,
-			Approver:          manager,
+			Approver:          &uiAwareApprover{Manager: manager, gate: uiApprovalGate},
 			Agents:            manager,
 			Turns:             dataStorage.Session(),
 			DelegationReplies: channelManager,

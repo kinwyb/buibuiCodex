@@ -261,3 +261,135 @@ func TestUIResponseForwardsPatchToModel(t *testing.T) {
 		t.Fatalf("前端没回快照时不该凭空造一个，实际 %s", msg.Content)
 	}
 }
+
+// sequentialUITransport 按调用顺序返回预置回执，用于验证「审批后重发」。
+type sequentialUITransport struct {
+	requests  []*protocol.UIRequestData
+	responses []*protocol.UIResponseData
+}
+
+func (f *sequentialUITransport) RequestChannel() string { return "" }
+
+func (f *sequentialUITransport) Request(_ context.Context, _ string, req *protocol.UIRequestData) (*protocol.UIResponseData, error) {
+	return f.next(req)
+}
+
+func (f *sequentialUITransport) RequestTarget(_ context.Context, _, _ string, req *protocol.UIRequestData) (*protocol.UIResponseData, error) {
+	return f.next(req)
+}
+
+func (f *sequentialUITransport) next(req *protocol.UIRequestData) (*protocol.UIResponseData, error) {
+	f.requests = append(f.requests, req)
+	index := len(f.requests) - 1
+	if index >= len(f.responses) {
+		return &protocol.UIResponseData{OK: true}, nil
+	}
+	return f.responses[index], nil
+}
+
+// fakeActionApprover 记录审批请求并返回预设决定。
+type fakeActionApprover struct {
+	decision string
+	calls    int
+	pending  *protocol.UIPendingApproval
+}
+
+func (f *fakeActionApprover) Wait(
+	_ context.Context,
+	_ string,
+	_ string,
+	pending *protocol.UIPendingApproval,
+) (string, error) {
+	f.calls++
+	f.pending = pending
+	return f.decision, nil
+}
+
+func approvalTestState() *types.State {
+	state := testState("ws_u1_twin_tab-a")
+	state.Input = &types.InputMessage{
+		Channel: "ws",
+		Delegation: &types.DelegationContext{
+			TargetID: "tab-a",
+			Mode:     types.DelegationModeAction,
+		},
+	}
+	return state
+}
+
+func TestUIActApprovalAcceptResendsWithToken(t *testing.T) {
+	transport := &sequentialUITransport{responses: []*protocol.UIResponseData{
+		{
+			OK:  true,
+			Rev: 4,
+			PendingApproval: &protocol.UIPendingApproval{
+				ActionID: "delete",
+				Title:    "删除打样单",
+				Summary:  "删除打样单「A001」",
+				Token:    "token-1",
+			},
+		},
+		{
+			OK:     true,
+			Rev:    5,
+			Result: json.RawMessage(`"已删除"`),
+		},
+	}}
+	bridge := testUIBridge(transport)
+	approver := &fakeActionApprover{decision: "accept"}
+	bridge.SetActionApprover(approver)
+	tool := &UIActTool{bridge: bridge}
+
+	msg, err := tool.Execute(context.Background(), approvalTestState(), map[string]any{
+		"cmd": "delete",
+		"rev": float64(4),
+	})
+	if err != nil {
+		t.Fatalf("审批通过后执行应成功，实际失败: %v", err)
+	}
+	if approver.calls != 1 || approver.pending == nil || approver.pending.Token != "token-1" {
+		t.Fatalf("应发起一次审批并拿到令牌，实际 %+v", approver)
+	}
+	if len(transport.requests) != 2 {
+		t.Fatalf("审批通过后应重发一次，实际请求 %d 次", len(transport.requests))
+	}
+	if !transport.requests[0].SupportsApproval || !transport.requests[1].SupportsApproval {
+		t.Fatalf("ui_act 应声明支持审批流程，实际 %+v", transport.requests)
+	}
+	if transport.requests[1].ConfirmToken != "token-1" {
+		t.Fatalf("重发应带审批令牌，实际 %+v", transport.requests[1])
+	}
+	if !strings.Contains(msg.Content, "已删除") {
+		t.Fatalf("应返回重发后的执行结果，实际 %s", msg.Content)
+	}
+}
+
+func TestUIActApprovalDeclineDoesNotExecute(t *testing.T) {
+	transport := &sequentialUITransport{responses: []*protocol.UIResponseData{
+		{
+			OK:  true,
+			Rev: 4,
+			PendingApproval: &protocol.UIPendingApproval{
+				ActionID: "delete",
+				Title:    "删除打样单",
+				Summary:  "删除打样单「A001」",
+				Token:    "token-2",
+			},
+		},
+	}}
+	bridge := testUIBridge(transport)
+	approver := &fakeActionApprover{decision: "decline"}
+	bridge.SetActionApprover(approver)
+	tool := &UIActTool{bridge: bridge}
+
+	msg, err := tool.Execute(context.Background(), approvalTestState(), map[string]any{"cmd": "delete"})
+	if err != nil {
+		t.Fatalf("拒绝不应让工具失败，实际 %v", err)
+	}
+	if len(transport.requests) != 1 {
+		t.Fatalf("用户拒绝后不应重发命令，实际请求 %d 次", len(transport.requests))
+	}
+	if !strings.Contains(msg.Content, "用户拒绝") || !strings.Contains(msg.Content, "未做任何修改") {
+		t.Fatalf("应明确告诉模型用户拒绝且未修改，实际 %s", msg.Content)
+	}
+}

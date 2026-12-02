@@ -67,7 +67,7 @@ description: >
 3. `ui_act {cmd:"reports.find", params:{keyword:"<报表名>"}}` 查找报表，核对 `reportId`、报表名称、目录路径和 `args`（查询条件）
 4. 报表名称相近的很多，**必须使用模块文档「数据来源」中给出的报表编号与名称精确匹配**；仍有多个候选时，把候选报表及目录路径列给用户确认
 5. 查询条件按 `reports.find` 返回的 `args[].field` 传，**不要猜条件字段名**。模块文档中的 `orderCode` / `org` / `startDate` / `endDate` / `deptNo` / `employeeNo` 等是 MCP 参数，映射到界面条件时要按 `args[].name` 的业务含义对应；没有对应条件时先向用户确认
-6. `ui_act {cmd:"report.query", params:{reportId, values}, rev}`：该命令只会弹出查询确认框，不会立即查库。提交前先告诉用户「将查询哪张报表、使用哪些条件」，等用户在界面上点「执行查询」；终态以 `action.outcome` 事件为准，确认前不要取数
+6. `ui_act {cmd:"report.query", params:{reportId, values}, rev}`：该命令是只读查询，保留页面确认框（不走分身审批），不会立即查库。提交前先告诉用户「将查询哪张报表、使用哪些条件」，等用户在界面上点「执行查询」；终态以 `action.outcome` 事件为准，确认前不要取数
 7. 用户确认后按上面的等待规则等表加载完成（`rd-` 消失；等满约 1 分钟仍在加载就转 MCP），再用 `data.page` 取数：分析取数默认传 `fields:"*"`（或明确列出所需列），按返回的行数继续翻页（`offset` / `limit`）直到取完，不要只拿首屏
 8. 同一份数据只获取一次；需要落盘时，保存为 `{"columns": [...], "data": [...]}` 或 JSON 数组均可（图表脚本两种都支持）
 

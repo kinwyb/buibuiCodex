@@ -69,6 +69,7 @@ type UIBridge struct {
 	mu          sync.RWMutex
 	transport   UITransport
 	agentTmpDir func(agentName string) (string, bool)
+	approver    UIActionApprover
 }
 
 // NewUIBridge 创建界面工具桥
@@ -89,6 +90,19 @@ func (b *UIBridge) SetAgentTmpDir(resolve func(agentName string) (string, bool))
 	b.mu.Lock()
 	b.agentTmpDir = resolve
 	b.mu.Unlock()
+}
+
+// SetActionApprover 注入界面动作审批门。为空时 ui_act 遇到 pendingApproval 会直接报错。
+func (b *UIBridge) SetActionApprover(approver UIActionApprover) {
+	b.mu.Lock()
+	b.approver = approver
+	b.mu.Unlock()
+}
+
+func (b *UIBridge) actionApprover() UIActionApprover {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.approver
 }
 
 // request 发起一次界面请求，统一处理「通道未就绪」与「无会话上下文」
@@ -180,6 +194,8 @@ func (t *UIActTool) Description() string {
 		"*.page 取数超过 5KB 时只回前 5 行和 meta（total/shown/file/fileHint），完整 rows 以 JSON 数组存入 agent 的 /tmp/ui_data 下：" +
 		"用脚本或代码筛选、聚合，不要整份读进上下文。" +
 		"回执里的状态是尽力而为的最新视图（命令可能还在异步落定）；需要权威状态时再 ui_observe 一次。 " +
+		"数字分身模式下，需要用户确认的写操作会在工具内部等待审批：用户允许后同一命令自动重发并返回真实执行结果，" +
+		"拒绝则返回「用户拒绝，未做任何修改」；不要因为等待审批而重复调用。 " +
 		"失败（rev 已过期、命令不再可用、参数不合法）会返回具体原因与此刻的增量变化：按原因修正后再来，" +
 		"只有 rev 过期才需要重新 ui_observe。" +
 		"不要凭猜测构造命令 id 或参数名：快照里没有的就一定不存在。" +
@@ -212,7 +228,12 @@ func (t *UIActTool) Execute(ctx context.Context, state *types.State, params map[
 	if cmd == "" {
 		return nil, errors.New("cmd 参数缺失：命令 ID 必须来自最近一次 ui_observe 的 actions[].id")
 	}
-	req := &protocol.UIRequestData{Op: uiOpAct, Mode: string(modeOf(state)), Cmd: cmd}
+	req := &protocol.UIRequestData{
+		Op:               uiOpAct,
+		Mode:             string(modeOf(state)),
+		Cmd:              cmd,
+		SupportsApproval: true,
+	}
 	if raw, ok := params["params"]; ok && raw != nil {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
@@ -227,6 +248,37 @@ func (t *UIActTool) Execute(ctx context.Context, state *types.State, params map[
 	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), req)
 	if err != nil {
 		return nil, err
+	}
+	/*
+	 * 分身模式的确认动作：页面桥返回 pendingApproval，说明命令尚未执行。
+	 * 这里发 approval 并阻塞本轮；用户允许后带一次性令牌重发，拒绝则把结果原样告诉模型。
+	 */
+	if resp != nil && resp.PendingApproval != nil {
+		approver := t.bridge.actionApprover()
+		if approver == nil {
+			return nil, errors.New("界面审批能力未启用：无法执行需要确认的界面动作")
+		}
+		decision, waitErr := approver.Wait(ctx, channelOf(state), sessionIDOf(state), resp.PendingApproval)
+		if waitErr != nil {
+			return nil, waitErr
+		}
+		if decision != "accept" {
+			title := resp.PendingApproval.Title
+			if title == "" {
+				title = resp.PendingApproval.ActionID
+			}
+			return &types.InputMessage{
+				Content: fmt.Sprintf("用户拒绝执行「%s」，操作未执行，页面未做任何修改。", title),
+			}, nil
+		}
+		req.ConfirmToken = resp.PendingApproval.Token
+		resp, err = t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), req)
+		if err != nil {
+			return nil, err
+		}
+		if resp != nil && resp.PendingApproval != nil {
+			return nil, errors.New("审批令牌未被页面接受，请重新 ui_observe 后再操作")
+		}
 	}
 	if resp != nil && resp.OK && strings.HasSuffix(cmd, ".page") {
 		if trimmed, ok := t.bridge.spillPageRows(state, cmd, resp.Result); ok {

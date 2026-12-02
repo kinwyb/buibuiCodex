@@ -474,6 +474,37 @@ type UIRequestData struct {
 	// Rev 期望的页面版本，来自最近一次快照；不匹配由前端拒绝并要求重新观察
 	// （navigate 不使用：跨页面的版本没有意义）
 	Rev int64 `json:"rev,omitempty"`
+	// ConfirmToken 分身动作审批通过后重发 act 时携带的一次性令牌。
+	// 由前端页面桥生成并登记，后端只透传。
+	ConfirmToken string `json:"confirmToken,omitempty"`
+	// SupportsApproval 后端是否支持 pendingApproval 审批流程。
+	//
+	// 前端只在它为 true 时才把确认动作改成审批回执；旧后端没这个字段，
+	// 前端继续走原来的页面确认框，避免把 pendingApproval 当成「已执行」。
+	SupportsApproval bool `json:"supportsApproval,omitempty"`
+}
+
+// UIPendingApproval 页面桥返回的待审批动作描述。
+//
+// 分身模式下，已迁移的确认动作不再弹页面确认框：桥回 pendingApproval，
+// 后端据此发 approval 并阻塞本轮；用户允许后带 token 重发同一条 ui_act。
+type UIPendingApproval struct {
+	// View 当前页面标识
+	View string `json:"view,omitempty"`
+	// ActionID 待执行的命令 ID
+	ActionID string `json:"actionId"`
+	// Title 审批标题
+	Title string `json:"title"`
+	// Summary 人类可读摘要（目标单号、影响范围、不可逆提示）
+	Summary string `json:"summary"`
+	// Danger 是否为高风险/不可逆动作
+	Danger bool `json:"danger,omitempty"`
+	// Target 结构化目标，由页面从真实选中行/表单合成
+	Target json.RawMessage `json:"target,omitempty"`
+	// Token 一次性审批令牌，批准后原样带回
+	Token string `json:"token"`
+	// ExpiresAt 过期时间戳（ms）
+	ExpiresAt int64 `json:"expiresAt"`
 }
 
 // UIResponseData 浏览器回传的操作结果（上行 kind=client / type=ui.response）
@@ -490,4 +521,7 @@ type UIResponseData struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	// Patch 快照补丁：act 的默认回执（写命令只回变化的那几段，模型自己合进上一份快照）
 	Patch json.RawMessage `json:"patch,omitempty"`
+	// PendingApproval act 需要用户审批：本轮尚未执行，后端应发 approval 并阻塞，
+	// 批准后带 confirmToken 重发同一条请求。
+	PendingApproval *UIPendingApproval `json:"pendingApproval,omitempty"`
 }
