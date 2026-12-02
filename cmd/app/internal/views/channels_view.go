@@ -134,8 +134,7 @@ func wxComTab(
 		save(draft)
 	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "企业微信").FontSize(14).Bold()
-		ui.Text(c, "启用").FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, "启用").FontSize(14).Bold()
 		ui.Switch(c, &draft.Value.Channels.WxCom.Enabled).OnChange(update)
 		ui.Spacer(c)
 		if ui.Button(c, "新增账号").Disabled(page.Dirty || page.Busy).Clicked() && actions.NewWxComAccount != nil {
@@ -159,7 +158,7 @@ func wxComList(c *ui.Context, page state.ChannelPage, actions Actions) {
 	sort.Strings(names)
 	ui.Column(c).FillHeight().Gap(10).Padding(0, 18, 0, 0).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "企业微信账号").FontSize(14).Bold()
+			ui.Text(c, "账号列表").FontSize(14).TextColor(c.Theme().TextMuted)
 			ui.Spacer(c)
 			ui.Textf(c, "%d 个", len(names)).FontSize(12).TextColor(t.TextMuted)
 		})

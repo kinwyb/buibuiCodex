@@ -76,23 +76,21 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 	server := draft.Value.MCPServer
 
 	ui.Column(c).FillWidth().Disabled(page.Busy).Children(func() {
-		runtimeSection(c, "基础配置", func() {
-			ui.Form(c, func() {
+		runtimeSection(c, "基础配置", func() ui.Element {
+			return ui.Form(c, func() {
 				ui.Field(c, "Docker 镜像", func() {
 					ui.TextInput(c, &draft.Value.DockerImage).
 						Placeholder("留空使用 Agent 默认镜像").
 						OnChange(update)
 				})
-			})
-			ui.Form(c, func() {
 				ui.Field(c, "数字分身", func() {
 					ui.Switch(c, &delegation.Enabled).OnChange(update)
 				})
 			})
 		})
 
-		runtimeSection(c, "WebSocket", func() {
-			ui.Form(c, func() {
+		runtimeSection(c, "WebSocket", func() ui.Element {
+			return ui.Form(c, func() {
 				ui.Field(c, "启用", func() {
 					ui.Switch(c, &ws.Enabled).OnChange(update)
 				})
@@ -131,8 +129,8 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 			})
 		})
 
-		runtimeSection(c, "MCP Server", func() {
-			ui.Form(c, func() {
+		runtimeSection(c, "MCP Server", func() ui.Element {
+			return ui.Form(c, func() {
 				ui.Field(c, "名称", func() {
 					ui.TextInput(c, &server.Name).OnChange(update)
 				})
@@ -159,8 +157,8 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 			})
 		})
 
-		runtimeSection(c, "页面路由", func() {
-			ui.Form(c, func() {
+		runtimeSection(c, "页面路由", func() ui.Element {
+			return ui.Form(c, func() {
 				ui.Field(c, "启用", func() {
 					ui.Switch(c, &router.Enabled).OnChange(update)
 				})
@@ -181,9 +179,11 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 			})
 		})
 
-		ui.Field(c, "发布备注", func() {
+		ui.Column(c).FillWidth().Gap(12).Children(func() {
+			ui.Text(c, "发布备注").FontSize(14).Bold()
 			ui.TextInput(c, &draft.Note).Placeholder("说明本次修改").OnChange(update)
 		})
+
 		if page.CandidateRevision != 0 {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(10, 12).Radius(8).
 				Background(t.Warning.Alpha(0.1)).Border(1, t.Warning.Alpha(0.25)).Children(func() {
@@ -196,10 +196,10 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 	})
 }
 
-func runtimeSection(c *ui.Context, title string, body func()) {
+func runtimeSection(c *ui.Context, title string, body func() ui.Element) {
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
 		ui.Text(c, title).FontSize(14).Bold()
-		body()
+		body().PaddingX(20)
 	})
-	ui.Divider(c).Margin(6, 12)
+	ui.Divider(c).MarginY(10)
 }
