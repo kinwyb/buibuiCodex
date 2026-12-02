@@ -375,6 +375,48 @@ func TestUIActApprovalAcceptResendsWithToken(t *testing.T) {
 	}
 }
 
+func TestUIActApprovalResendsSameParams(t *testing.T) {
+	transport := &sequentialUITransport{responses: []*protocol.UIResponseData{
+		{
+			OK: true,
+			PendingApproval: &protocol.UIPendingApproval{
+				ActionID: "cancel",
+				Title:    "确认删除",
+				Summary:  "取消订单，删除原因：款式停售",
+				Token:    "token-params",
+			},
+		},
+		{
+			OK:     true,
+			Result: json.RawMessage(`"已删除"`),
+		},
+	}}
+	bridge := testUIBridge(transport)
+	bridge.SetActionApprover(&fakeActionApprover{decision: "accept"})
+	tool := &UIActTool{bridge: bridge}
+
+	_, err := tool.Execute(context.Background(), approvalTestState(), map[string]any{
+		"cmd":    "cancel",
+		"params": map[string]any{"reason": "款式停售"},
+	})
+	if err != nil {
+		t.Fatalf("审批通过后执行应成功，实际失败: %v", err)
+	}
+	if len(transport.requests) != 2 {
+		t.Fatalf("审批通过后应重发一次，实际请求 %d 次", len(transport.requests))
+	}
+	if string(transport.requests[0].Params) != string(transport.requests[1].Params) {
+		t.Fatalf("审批重发必须带同一份 params，首次 %s，重发 %s",
+			transport.requests[0].Params, transport.requests[1].Params)
+	}
+	if !strings.Contains(string(transport.requests[1].Params), "款式停售") {
+		t.Fatalf("审批重发丢了删除原因，实际 %s", transport.requests[1].Params)
+	}
+	if transport.requests[1].ConfirmToken != "token-params" {
+		t.Fatalf("重发应带审批令牌，实际 %+v", transport.requests[1])
+	}
+}
+
 func TestUIActApprovalDeclineDoesNotExecute(t *testing.T) {
 	transport := &sequentialUITransport{responses: []*protocol.UIResponseData{
 		{
