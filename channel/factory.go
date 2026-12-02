@@ -22,9 +22,10 @@ type Factory interface {
 
 // CommonParams 创建 Channel 的公共参数
 type CommonParams struct {
-	Bus       *bus.MessageBus
-	Canceller Canceller
-	Delegator Delegator
+	Bus              *bus.MessageBus
+	Canceller        Canceller
+	Delegator        Delegator
+	ApprovalResolver ApprovalResolver
 }
 
 // Canceller 用于外部调用 agent session 取消

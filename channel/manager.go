@@ -18,6 +18,7 @@ type Manager struct {
 	bus       *bus.MessageBus
 	canceler  Canceller // session 取消器
 	delegator Delegator // Web 数字分身委派能力
+	approvals ApprovalResolver
 	// 订阅事件信息
 	outSub *bus.EventSubscription
 
@@ -253,6 +254,11 @@ func (m *Manager) SetDelegator(d Delegator) {
 	m.delegator = d
 }
 
+// SetApprovalResolver 注入来源渠道审批回执的处理能力。
+func (m *Manager) SetApprovalResolver(r ApprovalResolver) {
+	m.approvals = r
+}
+
 // SendDelegatedText 把数字分身最终结果发回指定来源通道。
 func (m *Manager) SendDelegatedText(ctx context.Context, channelName, chatID, text string) error {
 	ch, ok := m.Get(channelName)
@@ -301,7 +307,12 @@ func (m *Manager) InitializeFromConfig(ctx context.Context, cfg *config.Channels
 		return nil
 	}
 
-	common := &CommonParams{Bus: m.bus, Canceller: m.canceler, Delegator: m.delegator}
+	common := &CommonParams{
+		Bus:              m.bus,
+		Canceller:        m.canceler,
+		Delegator:        m.delegator,
+		ApprovalResolver: m.approvals,
+	}
 
 	// 遍历所有已注册的工厂
 	for _, typeKey := range ListFactories() {

@@ -291,6 +291,7 @@ func (f *sequentialUITransport) next(req *protocol.UIRequestData) (*protocol.UIR
 type fakeActionApprover struct {
 	decision string
 	calls    int
+	origin   *types.DelegationOrigin
 	pending  *protocol.UIPendingApproval
 }
 
@@ -298,9 +299,11 @@ func (f *fakeActionApprover) Wait(
 	_ context.Context,
 	_ string,
 	_ string,
+	origin *types.DelegationOrigin,
 	pending *protocol.UIPendingApproval,
 ) (string, error) {
 	f.calls++
+	f.origin = origin
 	f.pending = pending
 	return f.decision, nil
 }
@@ -312,6 +315,11 @@ func approvalTestState() *types.State {
 		Delegation: &types.DelegationContext{
 			TargetID: "tab-a",
 			Mode:     types.DelegationModeAction,
+			Origin: types.DelegationOrigin{
+				Channel:  "wxcom:work",
+				ChatID:   "wx-u1",
+				SenderID: "wx-u1",
+			},
 		},
 	}
 	return state
@@ -349,6 +357,9 @@ func TestUIActApprovalAcceptResendsWithToken(t *testing.T) {
 	}
 	if approver.calls != 1 || approver.pending == nil || approver.pending.Token != "token-1" {
 		t.Fatalf("应发起一次审批并拿到令牌，实际 %+v", approver)
+	}
+	if approver.origin == nil || approver.origin.Channel != "wxcom:work" || approver.origin.ChatID != "wx-u1" {
+		t.Fatalf("审批等待应携带来源渠道: %+v", approver.origin)
 	}
 	if len(transport.requests) != 2 {
 		t.Fatalf("审批通过后应重发一次，实际请求 %d 次", len(transport.requests))

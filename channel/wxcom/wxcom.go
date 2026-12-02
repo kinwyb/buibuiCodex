@@ -248,6 +248,33 @@ func (c *Channel) handleEvent(frame *WsFrame) {
 
 	// 处理模板卡片事件
 	if event.EventType == EventTypeTemplateCardEvent {
+		chatID := event.ChatID
+		if chatID == "" {
+			chatID = event.UserID
+		}
+		decision := strings.ToLower(strings.TrimSpace(event.EventKey))
+		if handled, resolveErr := c.ResolveUIApproval(chatID, event.UserID, event.TaskID, decision); handled {
+			title, desc := "审批已处理", "数字分身正在执行"
+			if resolveErr != nil {
+				title, desc = "审批处理失败", resolveErr.Error()
+			} else if decision == "decline" {
+				desc = "已拒绝，操作未执行"
+			}
+			card := NewTextNoticeCard(title, desc)
+			card.TaskID = event.TaskID
+			if err := c.UpdateTemplateCard(context.Background(), frame.Headers["req_id"], card, nil); err != nil {
+				c.logger.Error("Failed to update approval card", "task_id", event.TaskID, "error", err)
+			}
+			return
+		}
+		if strings.HasPrefix(event.TaskID, "ui-") {
+			card := NewTextNoticeCard("审批已失效", "该审批已处理或过期，操作未执行")
+			card.TaskID = event.TaskID
+			if err := c.UpdateTemplateCard(context.Background(), frame.Headers["req_id"], card, nil); err != nil {
+				c.logger.Error("Failed to expire approval card", "task_id", event.TaskID, "error", err)
+			}
+			return
+		}
 		inbound := &types.InputMessage{
 			ID:        frame.Headers["req_id"],
 			Channel:   c.Name(),
@@ -484,11 +511,56 @@ func (c *Channel) HandleEvent(ctx context.Context, event *types.Event) error {
 			c.logger.Info("Tool completed", "tool_id", tool.ID, "tool_name", tool.Name, "chat_id", event.ChatID)
 		}
 
+	case types.EventApproval:
+		if isUIActionApproval(event) {
+			return c.sendUIActionApproval(ctx, event)
+		}
+
+	case types.EventRequestResolved:
+		if event.ChatID != "" {
+			return c.SendText(ctx, event.ChatID, "审批已失效，操作未执行")
+		}
+
 	case types.EventError: // 错误
 		c.logger.Error("Chat error", "error", event.Message.Content, "chat_id", event.ChatID)
 		_ = c.sendStream(ctx, event)
 	}
 	return nil
+}
+
+func isUIActionApproval(event *types.Event) bool {
+	if event == nil || event.Message == nil {
+		return false
+	}
+	method, _ := event.Message.Extra["method"].(string)
+	return method == "uiActApproval"
+}
+
+func (c *Channel) sendUIActionApproval(ctx context.Context, event *types.Event) error {
+	if event.ChatID == "" {
+		return errors.New("审批事件缺少来源会话")
+	}
+	return c.SendTemplateCard(ctx, event.ChatID, uiActionApprovalCard(event))
+}
+
+func uiActionApprovalCard(event *types.Event) *TemplateCard {
+	title := event.Message.Content
+	if title == "" {
+		title = "需要确认"
+	}
+	summary, _ := event.Message.Extra["reason"].(string)
+	if summary == "" {
+		summary = "数字分身准备执行一项需要确认的操作"
+	}
+	card := NewButtonInteractionCard("数字分身需要确认", summary, []CardButtonOption{
+		{ID: "accept", Text: "允许"},
+		{ID: "decline", Text: "拒绝"},
+	}, event.EventID)
+	card.MainTitle.Title = title
+	card.Source = &CardSource{Desc: "数字分身"}
+	card.ButtonSelection.QuestionKey = "approval"
+	card.ButtonSelection.Title = "请选择"
+	return card
 }
 
 func (c *Channel) cleanupStreamID(reqID string) {

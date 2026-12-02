@@ -454,6 +454,78 @@ func TestNewButtonInteractionCard(t *testing.T) {
 	}
 }
 
+type fakeWxApprovalResolver struct {
+	channel    string
+	chatID     string
+	senderID   string
+	approvalID any
+	decision   string
+}
+
+func (f *fakeWxApprovalResolver) ResolveUIApproval(channel, chatID, senderID string, approvalID any, decision string) (bool, error) {
+	f.channel = channel
+	f.chatID = chatID
+	f.senderID = senderID
+	f.approvalID = approvalID
+	f.decision = decision
+	return true, nil
+}
+
+func TestWxComApprovalCardCarriesSourceAction(t *testing.T) {
+	event := &types.Event{
+		EventID: "ui-1",
+		Message: &types.Message{
+			Content: "删除打样单",
+			Extra: map[string]any{
+				"method": "uiActApproval",
+				"reason": "删除打样单「A001」",
+			},
+		},
+	}
+	if !isUIActionApproval(event) {
+		t.Fatal("应识别界面动作审批事件")
+	}
+	card := uiActionApprovalCard(event)
+	if card.TaskID != "ui-1" || card.MainTitle == nil || card.MainTitle.Title != "删除打样单" {
+		t.Fatalf("审批卡片标题或任务标识不正确: %+v", card)
+	}
+	if card.ButtonSelection == nil || len(card.ButtonSelection.OptionList) != 2 {
+		t.Fatalf("审批卡片按钮不正确: %+v", card.ButtonSelection)
+	}
+	if card.ButtonSelection.OptionList[0].ID != "accept" || card.ButtonSelection.OptionList[1].ID != "decline" {
+		t.Fatalf("审批按钮决定值不正确: %+v", card.ButtonSelection.OptionList)
+	}
+}
+
+func TestWxComResolvesApprovalCardCallback(t *testing.T) {
+	resolver := &fakeWxApprovalResolver{}
+	c := newWxInboundTestChannel(t, &fakeWxDelegator{}, &fakeWxTextSender{})
+	c.SetApprovalResolver(resolver)
+	frame := &WsFrame{
+		Headers: map[string]string{"req_id": "event-1"},
+		Body: map[string]any{
+			"msgtype": "event",
+			"from":    map[string]any{"userid": "wx-u1"},
+			"chatid":  "wx-u1",
+			"event": map[string]any{
+				"eventtype": EventTypeTemplateCardEvent,
+				"template_card_event": map[string]any{
+					"card_type": "button_interaction",
+					"event_key": "accept",
+					"task_id":   "ui-1",
+				},
+			},
+		},
+	}
+
+	c.handleEvent(frame)
+
+	if resolver.channel != "wxcom:work" || resolver.chatID != "wx-u1" ||
+		resolver.senderID != "wx-u1" || resolver.approvalID != "ui-1" || resolver.decision != "accept" {
+		t.Fatalf("审批卡片回执参数不正确: %+v", resolver)
+	}
+}
+
 func TestNewVoteInteractionCard(t *testing.T) {
 	options := []CardSelectOption{
 		{ID: "opt1", Text: "选项1"},

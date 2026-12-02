@@ -56,13 +56,32 @@ func (c *textSenderChannel) SendText(_ context.Context, chatID, content string) 
 }
 
 type delegatorProbeFactory struct {
-	got Delegator
+	got         Delegator
+	gotApproval ApprovalResolver
 }
 
 func (f *delegatorProbeFactory) Type() string { return "delegator-probe" }
 func (f *delegatorProbeFactory) CreateFromConfig(_ context.Context, _ *config.ChannelsConfig, common *CommonParams) ([]Channel, error) {
 	f.got = common.Delegator
+	f.gotApproval = common.ApprovalResolver
 	return []Channel{&MockChannel{name: "delegator-probe", accountID: "default"}}, nil
+}
+
+type fakeApprovalResolver struct {
+	channel    string
+	chatID     string
+	senderID   string
+	approvalID any
+	decision   string
+}
+
+func (f *fakeApprovalResolver) ResolveUIApproval(channel, chatID, senderID string, approvalID any, decision string) (bool, error) {
+	f.channel = channel
+	f.chatID = chatID
+	f.senderID = senderID
+	f.approvalID = approvalID
+	f.decision = decision
+	return true, nil
 }
 
 func TestManagerInjectsDelegatorIntoChannelFactories(t *testing.T) {
@@ -72,13 +91,37 @@ func TestManagerInjectsDelegatorIntoChannelFactories(t *testing.T) {
 	RegisterFactory(factory)
 	manager := NewManager(msgBus)
 	delegator := &fakeDelegator{}
+	approvals := &fakeApprovalResolver{}
 	manager.SetDelegator(delegator)
+	manager.SetApprovalResolver(approvals)
 
 	if err := manager.InitializeFromConfig(context.Background(), &config.ChannelsConfig{}); err != nil {
 		t.Fatalf("初始化通道失败: %v", err)
 	}
 	if factory.got != delegator {
 		t.Fatal("工厂应收到 Manager 注入的 Delegator")
+	}
+	if factory.gotApproval != approvals {
+		t.Fatal("工厂应收到 Manager 注入的 ApprovalResolver")
+	}
+}
+
+func TestBaseChannelResolvesUIApprovalWithChannelName(t *testing.T) {
+	msgBus := bus.NewMessageBus(4)
+	defer msgBus.Close()
+	resolver := &fakeApprovalResolver{}
+	source := &textSenderChannel{
+		BaseChannel: NewChannelBase("wxcom:work", "bot-1", BaseChannelConfig{Enabled: true}, msgBus, ""),
+	}
+	source.SetApprovalResolver(resolver)
+
+	handled, err := source.ResolveUIApproval("wx-u1", "wx-u1", "ui-1", "accept")
+	if err != nil || !handled {
+		t.Fatalf("审批回执应被处理: handled=%v err=%v", handled, err)
+	}
+	if resolver.channel != "wxcom:work" || resolver.chatID != "wx-u1" ||
+		resolver.senderID != "wx-u1" || resolver.approvalID != "ui-1" || resolver.decision != "accept" {
+		t.Fatalf("审批回执参数不正确: %+v", resolver)
 	}
 }
 

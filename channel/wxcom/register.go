@@ -58,6 +58,7 @@ func (f *Factory) CreateFromConfig(ctx context.Context, cfg *config.ChannelsConf
 		if err != nil {
 			return nil, fmt.Errorf("account '%s': %w", accountID, err)
 		}
+		ch.SetApprovalResolver(common.ApprovalResolver)
 		channels = append(channels, ch)
 	}
 

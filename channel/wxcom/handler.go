@@ -136,14 +136,36 @@ func (h *MessageHandler) ParseEvent(frame *WsFrame) (*WsEvent, error) {
 	}
 
 	eventType := getString(eventData, "eventtype")
+	eventKey := getString(eventData, "event_key")
+	taskID := getString(eventData, "task_id")
+	if cardEvent, ok := eventData["template_card_event"].(map[string]any); ok {
+		if eventKey == "" {
+			eventKey = getString(cardEvent, "event_key")
+		}
+		if taskID == "" {
+			taskID = getString(cardEvent, "task_id")
+		}
+	}
+
+	userID := getString(eventData, "userid")
+	if from, ok := body["from"].(map[string]any); ok {
+		userID = getString(from, "userid")
+	}
+	chatID := getString(body, "chatid")
+	if chatID == "" {
+		chatID = getString(eventData, "chatid")
+	}
+	if chatID == "" {
+		chatID = userID
+	}
 
 	event := &WsEvent{
 		Frame:     frame,
 		EventType: eventType,
-		UserID:    getString(eventData, "userid"),
-		ChatID:    getString(eventData, "chatid"),
-		EventKey:  getString(eventData, "event_key"),
-		TaskID:    getString(eventData, "task_id"),
+		UserID:    userID,
+		ChatID:    chatID,
+		EventKey:  eventKey,
+		TaskID:    taskID,
 		EventTime: time.Now(),
 	}
 

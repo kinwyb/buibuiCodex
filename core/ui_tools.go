@@ -251,14 +251,19 @@ func (t *UIActTool) Execute(ctx context.Context, state *types.State, params map[
 	}
 	/*
 	 * 分身模式的确认动作：页面桥返回 pendingApproval，说明命令尚未执行。
-	 * 这里发 approval 并阻塞本轮；用户允许后带一次性令牌重发，拒绝则把结果原样告诉模型。
+	 * 这里发 approval 并阻塞本轮；来源渠道允许后带一次性令牌重发，拒绝则把结果原样告诉模型。
 	 */
 	if resp != nil && resp.PendingApproval != nil {
 		approver := t.bridge.actionApprover()
 		if approver == nil {
 			return nil, errors.New("界面审批能力未启用：无法执行需要确认的界面动作")
 		}
-		decision, waitErr := approver.Wait(ctx, channelOf(state), sessionIDOf(state), resp.PendingApproval)
+		var origin *types.DelegationOrigin
+		if state != nil && state.Input != nil && state.Input.Delegation != nil {
+			o := state.Input.Delegation.Origin
+			origin = &o
+		}
+		decision, waitErr := approver.Wait(ctx, channelOf(state), sessionIDOf(state), origin, resp.PendingApproval)
 		if waitErr != nil {
 			return nil, waitErr
 		}

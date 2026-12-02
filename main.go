@@ -154,6 +154,7 @@ func main() {
 		}
 	}
 	channelManager.SetDelegator(delegationBus)
+	channelManager.SetApprovalResolver(uiApprovalGate)
 	if err = channelManager.InitializeFromConfig(ctx, runtimeCfg.Channels); err != nil {
 		slog.Error("init channel failed", "error", err)
 		return

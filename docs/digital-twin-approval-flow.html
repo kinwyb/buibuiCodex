@@ -1,0 +1,505 @@
+<!doctype html>
+<!--
+  数字分身界面动作审批流程说明。
+  维护重点：审批事件路由、企业微信卡片回执、审批门唤醒、WS ConfirmToken 重发。
+-->
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>buibuiCodex · 数字分身界面动作审批流程 — 设计文档</title>
+<style>
+  :root{
+    --old:#b45309; --old-bg:#fef3c7; --old-line:#f59e0b;   /* 复用/老服务 */
+    --new:#1d4ed8; --new-bg:#dbeafe; --new-line:#3b82f6;   /* 本次新增 */
+    --infra:#047857; --infra-bg:#d1fae5;                    /* 存储 */
+    --ext:#475569; --ext-bg:#e2e8f0;                        /* 外部依赖 */
+    --mq:#7c3aed; --mq-bg:#f3e8ff;                          /* 消息队列 */
+    --ink:#0f172a; --muted:#64748b; --border:#e2e8f0; --bg:#f8fafc; --accent:#4f46e5;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg);line-height:1.65;font-size:15px}
+  code{font-family:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;font-size:13px}
+  a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+  main{max-width:1040px;margin:0 auto;padding:36px 40px 120px}
+  header.top{border-bottom:2px solid var(--border);padding-bottom:16px;margin-bottom:8px}
+  header.top h1{font-size:25px;margin:0 0 6px}
+  header.top .sub{color:var(--muted);font-size:13.5px}
+  section{margin-bottom:48px;scroll-margin-top:20px}
+  h2{font-size:22px;margin:34px 0 6px;padding-bottom:9px;border-bottom:2px solid var(--border)}
+  h3{font-size:17px;margin:26px 0 8px}
+  .lead{color:var(--muted);font-size:14px;margin:0 0 16px;border-left:3px solid var(--accent);padding:6px 14px;background:#fff}
+  p{margin:10px 0}
+  nav.toc{background:#fff;border:1px solid var(--border);border-radius:10px;padding:12px 18px;margin:14px 0;font-size:13.5px;columns:2}
+  nav.toc a{display:block;padding:2px 0}
+  table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  th,td{border:1px solid var(--border);padding:7px 10px;text-align:left;vertical-align:top}
+  th{background:#f1f5f9;font-weight:600}
+  tr:nth-child(even) td{background:#fbfcfe}
+  td code,th code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:12.5px}
+  .note{background:#fff7ed;border:1px solid #fed7aa;border-left:4px solid var(--old);padding:10px 14px;border-radius:6px;margin:14px 0;font-size:13.5px}
+  .tip{background:#eff6ff;border:1px solid #bfdbfe;border-left:4px solid var(--new);padding:10px 14px;border-radius:6px;margin:14px 0;font-size:13.5px}
+  .warn{background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;padding:10px 14px;border-radius:6px;margin:14px 0;font-size:13.5px}
+  figure{margin:18px 0;background:#fff;border:1px solid var(--border);border-radius:10px;padding:16px}
+  figure svg{display:block;width:100%;height:auto}
+  figcaption{font-size:12.5px;color:var(--muted);margin-top:8px;text-align:center}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;margin:8px 0 0}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .legend i{width:13px;height:13px;border-radius:3px;display:inline-block;border:1px solid rgba(0,0,0,.15)}
+  .pill{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px}
+  .pill.old{background:var(--old-bg);color:var(--old)} .pill.new{background:var(--new-bg);color:var(--new)}
+  .pill.infra{background:var(--infra-bg);color:var(--infra)} .pill.mq{background:var(--mq-bg);color:var(--mq)}
+  .pill.todo{background:#fef2f2;color:#dc2626;border:1px solid #fecaca}
+  .pill.prod{background:#faf5ff;color:#7c3aed;border:1px solid #e9d5ff}
+  .pill.tech{background:#ecfeff;color:#0e7490;border:1px solid #a5f3fc}
+  .pill.done{background:#dcfce7;color:#15803d;border:1px solid #86efac}
+  /* 待确认清单容器（可选：橙色）*/
+  .todo-box{background:#fff7ed;border:2px solid #fdba74;border-radius:10px;padding:4px 18px 14px;margin:16px 0}
+  .todo-box h2{border:none;color:#c2410c}
+  tr.q-prod td:first-child{border-left:3px solid #7c3aed}
+  tr.q-tech td:first-child{border-left:3px solid #0e7490}
+  /* 已对齐结论容器（可选：绿色）*/
+  .done-box{background:#f0fdf4;border:2px solid #86efac;border-radius:10px;padding:4px 18px 14px;margin:16px 0}
+  .done-box h2{border:none;color:#15803d}
+  tr.a-prod td:first-child{border-left:3px solid #7c3aed}
+  tr.a-tech td:first-child{border-left:3px solid #0e7490}
+  svg text{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+  .svg-t{font-size:12.5px;fill:var(--ink)} .svg-s{font-size:11px;fill:var(--muted)}
+  .svg-title{font-size:13px;font-weight:700}
+  /* ↓↓↓ 可选：产品视觉稿 mock（如 UI 弹窗）。不需要就整段删除。 */
+</style>
+</head>
+<body>
+<main style="word-break:break-word">
+
+<header class="top">
+  <h1>buibuiCodex · 数字分身界面动作审批流程 — 设计文档</h1>
+  <div class="sub"><strong>记录企业微信发起分身任务后，界面动作审批如何回到来源渠道确认，再唤醒 WS 页面执行</strong> · 代码基线：2026-12-02 · 生成日期：2026-12-02</div>
+</header>
+
+<nav class="toc">
+  <a href="#aligned" style="color:#15803d;font-weight:700">✅ 已对齐结论</a>
+  <a href="#rules">1 · 业务规则速览</a>
+  <a href="#overview">2 · 组件与函数分工</a>
+  <a href="#flow">3 · 完整调用链路</a>
+  <a href="#event-model">4 · 审批事件模型</a>
+  <a href="#contract">5 · 卡片与回执契约</a>
+  <a href="#changes">6 · 改造清单</a>
+  <a href="#resilience">7 · 超时、重复与降级</a>
+  <a href="#testcases">8 · 测试用例</a>
+  <a href="#codeindex">9 · 相关代码索引</a>
+  <a href="#changelog">10 · 变更记录</a>
+</nav>
+
+<div class="legend">
+  <span><i style="background:var(--new-bg);border-color:var(--new)"></i> 审批链路</span>
+  <span><i style="background:var(--old-bg);border-color:var(--old)"></i> 既有能力</span>
+  <span><i style="background:var(--infra-bg);border-color:var(--infra)"></i> 页面执行</span>
+  <span><i style="background:var(--mq-bg);border-color:var(--mq)"></i> 消息总线</span>
+  <span><i style="background:var(--ext-bg);border-color:var(--ext)"></i> 外部渠道</span>
+</div>
+
+<section id="aligned" class="done-box">
+  <h2>✅ 已对齐结论</h2>
+  <p class="lead">企业微信发起的数字分身任务，界面动作审批必须回到企业微信确认；确认结果只负责唤醒审批门，真正的页面操作仍由原 <code>ui_act</code> 带一次性令牌回到 WS 执行。</p>
+  <table>
+    <tr><th>#</th><th>议题</th><th>结论</th><th>类别</th></tr>
+    <tr class="a-prod"><td>1</td><td>审批请求投递目标</td><td>分身任务存在 <code>Delegation.Origin</code> 时，<code>approval</code> 事件投给来源渠道和来源会话，不再投给 WS。</td><td><span class="pill prod">产品</span></td></tr>
+    <tr class="a-tech"><td>2</td><td>确认结果如何使用</td><td>来源渠道按钮回执调用 <code>UIActionApprovalGate.ResolveUIApproval</code>，唤醒正在阻塞的 <code>ui_act</code>；不重新创建任务。</td><td><span class="pill tech">技术</span></td></tr>
+    <tr class="a-prod"><td>3</td><td>允许后的执行位置</td><td>审批通过后，原 <code>ui_act</code> 带页面桥签发的 <code>confirmToken</code> 重新请求 WS，由页面执行动作。</td><td><span class="pill prod">产品</span></td></tr>
+    <tr class="a-tech"><td>4</td><td>来源校验</td><td>企业微信回执必须同时匹配 <code>Channel + ChatID + SenderID</code>，不匹配时不唤醒任务。</td><td><span class="pill tech">技术</span></td></tr>
+    <tr class="a-tech"><td>5</td><td>审批 ID</td><td>界面动作审批 ID 由审批门生成，格式为 <code>ui-&lt;nano&gt;-&lt;seq&gt;</code>；企业微信卡片用该 ID 作为 <code>task_id</code>。</td><td><span class="pill tech">技术</span></td></tr>
+    <tr class="a-prod"><td>6</td><td>最终结果</td><td>无论允许、拒绝还是超时，最终业务回复仍通过数字分身结果回传发回企业微信来源会话。</td><td><span class="pill prod">产品</span></td></tr>
+    <tr class="a-tech"><td>7</td><td>普通 Web 审批</td><td>无来源渠道的 Web 会话继续使用 <code>chat.approval</code> 调用 <code>UIActionApprovalGate.Resolve</code>，行为不变。</td><td><span class="pill tech">技术</span></td></tr>
+  </table>
+</section>
+
+<section id="rules">
+  <h2>1 · 业务规则速览</h2>
+  <p class="lead">本节锁定一次“分身任务进入审批”从触发到完成的业务边界，后续改代码时优先检查这些不变量。</p>
+  <table>
+    <tr><th>规则</th><th>当前实现</th></tr>
+    <tr><td>任务来源</td><td>企业微信消息经数字分身委派后，<code>InputMessage.Channel</code> 是 WS 渠道，<code>Delegation.Origin</code> 保存企业微信账号、会话和发送者。</td></tr>
+    <tr><td>触发条件</td><td>页面桥对 <code>ui_act</code> 返回 <code>pendingApproval</code>，表示命令尚未执行，且带有一次性 <code>token</code>。</td></tr>
+    <tr><td>审批事件</td><td><code>Type=approval</code>，<code>Message.ApprovalID</code> 为审批门 ID，<code>Message.Extra.method=uiActApproval</code>。</td></tr>
+    <tr><td>来源路由</td><td>审批门用来源渠道覆盖事件 <code>Channel</code>、<code>AccountID</code>、<code>ChatID</code>、<code>SenderID</code>。</td></tr>
+    <tr><td>企业微信展示</td><td><code>Channel.HandleEvent</code> 识别 <code>uiActApproval</code>，发送按钮交互卡片，按钮 ID 固定为 <code>accept</code> / <code>decline</code>。</td></tr>
+    <tr><td>点击回调</td><td>解析 <code>event.template_card_event.task_id</code> 与 <code>event_key</code>，调用审批门，不再把该点击发布为普通 agent 输入。</td></tr>
+    <tr><td>允许</td><td><code>ui_act</code> 醒来，将 <code>pendingApproval.token</code> 填入 <code>ConfirmToken</code>，重新向目标页面发同一条命令。</td></tr>
+    <tr><td>拒绝</td><td>不重发命令，返回“用户拒绝执行…操作未执行，页面未做任何修改”给模型。</td></tr>
+    <tr><td>超时/中断</td><td>审批门发布 <code>request_resolved</code> 到同一来源；企业微信发送“审批已失效，操作未执行”。</td></tr>
+  </table>
+  <div class="note"><strong>关键区别</strong>：界面动作审批事件故意不填 <code>ReqID</code>。因此 <code>handleDelegationResult</code> 不会把它当成 Codex 原生审批而取消任务；只有真正完成或失败才进入结果回传。</div>
+</section>
+
+<section id="overview">
+  <h2>2 · 组件与函数分工</h2>
+  <p class="lead">审批链路跨越 WS、总线、审批门和企业微信渠道。先看各组件职责，再看具体函数调用。</p>
+  <figure>
+    <svg viewBox="0 0 920 350" role="img" aria-label="数字分身审批组件与消息流向">
+      <defs>
+        <marker id="arrow-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+          <path d="M0,0 L8,4 L0,8 z" fill="var(--muted)"/>
+        </marker>
+      </defs>
+
+      <rect x="24" y="34" width="150" height="58" rx="8" fill="var(--ext-bg)" stroke="var(--ext)"/>
+      <text x="99" y="58" text-anchor="middle" class="svg-title">企业微信用户</text>
+      <text x="99" y="76" text-anchor="middle" class="svg-s">发起任务 / 点击审批</text>
+
+      <rect x="226" y="34" width="170" height="58" rx="8" fill="var(--old-bg)" stroke="var(--old)"/>
+      <text x="311" y="58" text-anchor="middle" class="svg-title">wxcom Channel</text>
+      <text x="311" y="76" text-anchor="middle" class="svg-s">卡片发送 / 回执解析</text>
+
+      <rect x="448" y="34" width="170" height="58" rx="8" fill="var(--mq-bg)" stroke="var(--mq)"/>
+      <text x="533" y="58" text-anchor="middle" class="svg-title">MessageBus</text>
+      <text x="533" y="76" text-anchor="middle" class="svg-s">chatEvents 扇出</text>
+
+      <rect x="670" y="34" width="226" height="58" rx="8" fill="var(--new-bg)" stroke="var(--new)"/>
+      <text x="783" y="58" text-anchor="middle" class="svg-title">UIActionApprovalGate</text>
+      <text x="783" y="76" text-anchor="middle" class="svg-s">wait / resolve / route</text>
+
+      <rect x="226" y="170" width="170" height="62" rx="8" fill="var(--infra-bg)" stroke="var(--infra)"/>
+      <text x="311" y="195" text-anchor="middle" class="svg-title">ChannelManager</text>
+      <text x="311" y="214" text-anchor="middle" class="svg-s">按事件 Channel/ChatID 路由</text>
+
+      <rect x="448" y="170" width="170" height="62" rx="8" fill="var(--new-bg)" stroke="var(--new)"/>
+      <text x="533" y="195" text-anchor="middle" class="svg-title">ui_act 工具</text>
+      <text x="533" y="214" text-anchor="middle" class="svg-s">阻塞等待 / 带 token 重发</text>
+
+      <rect x="670" y="170" width="226" height="62" rx="8" fill="var(--infra-bg)" stroke="var(--infra)"/>
+      <text x="783" y="195" text-anchor="middle" class="svg-title">WS Server + 页面桥</text>
+      <text x="783" y="214" text-anchor="middle" class="svg-s">request / ui.response</text>
+
+      <rect x="24" y="286" width="872" height="42" rx="8" fill="#fff" stroke="var(--border)"/>
+      <text x="460" y="312" text-anchor="middle" class="svg-t">企业微信来源：Delegation.Origin（channel / accountID / chatID / senderID）</text>
+
+      <line x1="174" y1="63" x2="226" y2="63" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow-a)"/>
+      <line x1="396" y1="63" x2="448" y2="63" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow-a)"/>
+      <line x1="618" y1="63" x2="670" y2="63" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow-a)"/>
+      <line x1="225" y1="92" x2="225" y2="170" stroke="var(--muted)" stroke-width="1.5"/>
+      <line x1="225" y1="201" x2="448" y2="201" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow-a)"/>
+      <line x1="618" y1="201" x2="670" y2="201" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow-a)"/>
+      <line x1="533" y1="92" x2="533" y2="170" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow-a)"/>
+      <line x1="783" y1="92" x2="783" y2="170" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow-a)"/>
+      <line x1="533" y1="232" x2="533" y2="286" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 4"/>
+      <line x1="311" y1="232" x2="311" y2="286" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 4"/>
+    </svg>
+    <figcaption>审批请求从 UI 工具进入审批门，经总线回到来源渠道；渠道回执再反向唤醒审批门。</figcaption>
+  </figure>
+  <table>
+    <tr><th>组件</th><th>核心职责</th><th>关键函数</th></tr>
+    <tr><td>WS 数字分身入口</td><td>把企业微信任务转成内部 <code>InputMessage</code>，写入来源上下文。</td><td><code>Server.Delegate</code></td></tr>
+    <tr><td>UI 工具</td><td>向目标页面发 <code>ui.request</code>；识别 <code>pendingApproval</code>；等待审批；批准后带 token 重发。</td><td><code>UIActTool.Execute</code></td></tr>
+    <tr><td>审批门</td><td>保存等待项、生成审批 ID、发布审批事件、校验来源会话、唤醒等待。</td><td><code>Wait</code> / <code>ResolveUIApproval</code></td></tr>
+    <tr><td>消息总线</td><td>把审批事件扇出给 WS 桥、渠道管理器和结果监听器。</td><td><code>MessageBus.PublishEvent</code></td></tr>
+    <tr><td>渠道管理器</td><td>按事件的 <code>Channel + ChatID</code> 找目标渠道，审批事件进入 <code>HandleEvent</code>。</td><td><code>Manager.dispatchOutbound</code></td></tr>
+    <tr><td>企业微信渠道</td><td>发送按钮卡片；解析点击回执；调用审批门并更新卡片状态。</td><td><code>handleEvent</code> / <code>HandleEvent</code></td></tr>
+    <tr><td>页面执行器</td><td>校验 <code>TargetID</code> 和 <code>ConfirmToken</code>，执行真正的页面动作。</td><td><code>Server.request</code></td></tr>
+  </table>
+</section>
+
+<section id="flow">
+  <h2>3 · 完整调用链路</h2>
+  <p class="lead">本节按时间顺序记录企业微信发起任务、Web 页面要求审批、企业微信确认、页面继续执行的完整路径。</p>
+  <figure>
+    <svg viewBox="0 0 960 520" role="img" aria-label="数字分身审批关键时序">
+      <defs>
+        <marker id="arrow-b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+          <path d="M0,0 L8,4 L0,8 z" fill="var(--accent)"/>
+        </marker>
+      </defs>
+
+      <rect x="20" y="18" width="128" height="48" rx="7" fill="var(--ext-bg)" stroke="var(--ext)"/>
+      <text x="84" y="40" text-anchor="middle" class="svg-title">企业微信</text>
+      <text x="84" y="56" text-anchor="middle" class="svg-s">用户</text>
+
+      <rect x="178" y="18" width="128" height="48" rx="7" fill="var(--old-bg)" stroke="var(--old)"/>
+      <text x="242" y="40" text-anchor="middle" class="svg-title">wxcom</text>
+      <text x="242" y="56" text-anchor="middle" class="svg-s">Channel</text>
+
+      <rect x="336" y="18" width="128" height="48" rx="7" fill="var(--mq-bg)" stroke="var(--mq)"/>
+      <text x="400" y="40" text-anchor="middle" class="svg-title">Bus</text>
+      <text x="400" y="56" text-anchor="middle" class="svg-s">+ Manager</text>
+
+      <rect x="494" y="18" width="128" height="48" rx="7" fill="var(--new-bg)" stroke="var(--new)"/>
+      <text x="558" y="40" text-anchor="middle" class="svg-title">ApprovalGate</text>
+      <text x="558" y="56" text-anchor="middle" class="svg-s">ui-*</text>
+
+      <rect x="652" y="18" width="128" height="48" rx="7" fill="var(--new-bg)" stroke="var(--new)"/>
+      <text x="716" y="40" text-anchor="middle" class="svg-title">ui_act</text>
+      <text x="716" y="56" text-anchor="middle" class="svg-s">agent tool</text>
+
+      <rect x="810" y="18" width="128" height="48" rx="7" fill="var(--infra-bg)" stroke="var(--infra)"/>
+      <text x="874" y="40" text-anchor="middle" class="svg-title">WS Server</text>
+      <text x="874" y="56" text-anchor="middle" class="svg-s">页面桥</text>
+
+      <line x1="84" y1="66" x2="84" y2="510" stroke="var(--border)" stroke-width="2" stroke-dasharray="5 5"/>
+      <line x1="242" y1="66" x2="242" y2="510" stroke="var(--border)" stroke-width="2" stroke-dasharray="5 5"/>
+      <line x1="400" y1="66" x2="400" y2="510" stroke="var(--border)" stroke-width="2" stroke-dasharray="5 5"/>
+      <line x1="558" y1="66" x2="558" y2="510" stroke="var(--border)" stroke-width="2" stroke-dasharray="5 5"/>
+      <line x1="716" y1="66" x2="716" y2="510" stroke="var(--border)" stroke-width="2" stroke-dasharray="5 5"/>
+      <line x1="874" y1="66" x2="874" y2="510" stroke="var(--border)" stroke-width="2" stroke-dasharray="5 5"/>
+
+      <text x="30" y="104" class="svg-t">1. 企业微信消息委派为分身任务，保存 Delegation.Origin</text>
+      <line x1="84" y1="112" x2="240" y2="112" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-b)"/>
+
+      <text x="286" y="146" class="svg-t">2. ui_act 向目标页面发 ui.request</text>
+      <line x1="716" y1="154" x2="874" y2="154" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-b)"/>
+
+      <text x="624" y="188" class="svg-t">3. 页面桥返回 pendingApproval + token</text>
+      <line x1="874" y1="196" x2="716" y2="196" stroke="var(--accent)" stroke-width="1.5"/>
+
+      <text x="508" y="230" class="svg-t">4. Wait(ctx, origin, pending)</text>
+      <line x1="716" y1="238" x2="558" y2="238" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-b)"/>
+
+      <text x="302" y="272" class="svg-t">5. PublishEvent(approval，Channel=来源渠道)</text>
+      <line x1="558" y1="280" x2="400" y2="280" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-b)"/>
+
+      <text x="262" y="314" class="svg-t">6. Manager 按来源路由并发送按钮卡片</text>
+      <line x1="400" y1="322" x2="242" y2="322" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-b)"/>
+      <line x1="242" y1="348" x2="84" y2="348" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-b)"/>
+
+      <text x="88" y="382" class="svg-t">7. 用户点击“允许 / 拒绝”</text>
+      <line x1="84" y1="390" x2="242" y2="390" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-b)"/>
+
+      <text x="256" y="422" class="svg-t">8. ParseEvent → ResolveUIApproval</text>
+      <line x1="242" y1="430" x2="558" y2="430" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-b)"/>
+
+      <text x="520" y="452" class="svg-t">9. 唤醒 ui_act</text>
+      <line x1="558" y1="460" x2="716" y2="460" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-b)"/>
+      <text x="686" y="490" class="svg-t">10. 允许后带 ConfirmToken 重发</text>
+      <line x1="716" y1="498" x2="874" y2="498" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-b)"/>
+    </svg>
+    <figcaption>审批请求与执行结果走不同方向：请求回到企业微信，确认后仍回到原 WS 页面执行。</figcaption>
+  </figure>
+
+  <h3>3.1 企业微信任务进入系统</h3>
+  <pre style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.6;white-space:pre">wxcom.handleMessage
+  -&gt; BaseChannel.PublishInbound
+  -&gt; BaseChannel.tryDelegate
+  -&gt; delegation.Bus.Delegate
+  -&gt; ws.Server.Delegate
+       InputMessage.Channel       = ws
+       InputMessage.Delegation    = { TargetID, Mode, Origin }
+  -&gt; MessageBus.PublishInput</pre>
+  <p><code>Delegation.Origin</code> 是后续审批回投的唯一可信来源，包含 <code>Channel</code>、<code>AccountID</code>、<code>ChatID</code>、<code>SenderID</code> 和原始消息 ID。</p>
+
+  <h3>3.2 页面要求审批</h3>
+  <pre style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.6;white-space:pre">UIActTool.Execute
+  -&gt; UIBridge.request
+  -&gt; ws.Server.request
+  -&gt; 页面桥执行命令
+  -&gt; UIResponseData.PendingApproval
+  -&gt; UIActionApprovalGate.Wait(ctx, channel, sessionID, origin, pending)</pre>
+  <div class="tip"><strong>页面未执行</strong>：<code>pendingApproval</code> 表示命令仍在等待授权；只有携带有效 <code>ConfirmToken</code> 的重发请求才会真正执行。</div>
+
+  <h3>3.3 审批请求回到企业微信</h3>
+  <pre style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.6;white-space:pre">UIActionApprovalGate.Wait
+  -&gt; route = Delegation.Origin
+  -&gt; MessageBus.PublishEvent({
+       Type: approval,
+       Channel: origin.Channel,
+       AccountID: origin.AccountID,
+       ChatID: origin.ChatID,
+       SenderID: origin.SenderID,
+       Message.ApprovalID: ui-*,
+       Message.Extra.method: uiActApproval
+     })
+  -&gt; MessageBus fanout
+  -&gt; ChannelManager.dispatchOutbound
+  -&gt; ThreadBindingService.ResolveChannel
+  -&gt; wxcom.Channel.HandleEvent
+  -&gt; sendUIActionApproval
+  -&gt; SendTemplateCard</pre>
+  <p>WS 桥只接受 <code>event.Channel == ws</code>，因此来源渠道审批不会串到 Web；渠道管理器则按事件自身渠道找到企业微信。</p>
+
+  <h3>3.4 用户点击审批卡片</h3>
+  <pre style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.6;white-space:pre">wxcom.Channel.handleEvent
+  -&gt; MessageHandler.ParseEvent
+       event.eventtype
+       event.template_card_event.task_id
+       event.template_card_event.event_key
+       body.from.userid
+       body.chatid
+  -&gt; BaseChannel.ResolveUIApproval
+  -&gt; UIActionApprovalGate.ResolveUIApproval
+       waiter.route.channel == channel
+       waiter.route.chatID  == chatID
+       waiter.route.senderID == senderID
+  -&gt; deliverDecision
+  -&gt; ui_act 的等待 channel 收到 accept / decline</pre>
+  <p>成功认领后，企业微信渠道在 5 秒回调窗口内调用 <code>UpdateTemplateCard</code>，把卡片替换为“审批已处理 / 已拒绝 / 处理失败”。</p>
+
+  <h3>3.5 允许后的页面执行</h3>
+  <pre style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.6;white-space:pre">UIActTool.Execute
+  -&gt; decision == accept
+  -&gt; req.ConfirmToken = pendingApproval.Token
+  -&gt; UIBridge.request
+  -&gt; ws.Server.RequestTarget
+  -&gt; 页面桥校验 token 并执行动作
+  -&gt; UIResponseData 返回真实结果
+  -&gt; agent 继续本轮</pre>
+  <p>拒绝时不会发出第二次页面请求，直接返回“用户拒绝执行…页面未做任何修改”；最终模型回复仍由分身结果链路发回企业微信。</p>
+</section>
+
+<section id="event-model">
+  <h2>4 · 审批事件模型</h2>
+  <p class="lead">审批事件是这条链路的核心数据。修改字段或路由时，先确认下表四个位置同步：事件、等待项、总线路由、渠道回调。</p>
+  <table>
+    <tr><th>位置</th><th>字段</th><th>含义</th><th>修改注意事项</th></tr>
+    <tr><td><code>types.Event</code></td><td><code>EventID</code></td><td><code>ui-*</code> 审批 ID，同时作为企业微信卡片 <code>task_id</code>。</td><td>不能与上游 JSON-RPC 请求 ID 混用。</td></tr>
+    <tr><td><code>types.Event</code></td><td><code>SessionID</code></td><td>WS 数字分身执行会话，用于页面执行与历史归属。</td><td>不是企业微信会话 ID。</td></tr>
+    <tr><td><code>types.Event</code></td><td><code>Channel</code></td><td>审批请求投递目标。分身任务填 <code>Origin.Channel</code>，普通 Web 任务填 <code>ws</code>。</td><td>该字段决定 WS 桥是否接收。</td></tr>
+    <tr><td><code>types.Event</code></td><td><code>AccountID/ChatID/SenderID</code></td><td>来源渠道路由与回执身份校验。</td><td>企业微信回执必须三项匹配。</td></tr>
+    <tr><td><code>types.Event</code></td><td><code>Message.ApprovalID</code></td><td>审批门等待项索引。</td><td>回调 <code>task_id</code> 必须原样带回。</td></tr>
+    <tr><td><code>types.Event</code></td><td><code>Message.Extra.method</code></td><td>固定为 <code>uiActApproval</code>。</td><td>企业微信用该值区分 Codex 原生审批。</td></tr>
+    <tr><td><code>uiApprovalWaiter</code></td><td><code>sessionID</code></td><td>处理 WS <code>chat.approval</code> 时校验会话。</td><td>普通 Web 路径使用。</td></tr>
+    <tr><td><code>uiApprovalWaiter</code></td><td><code>route</code></td><td>保存来源 <code>channel/accountID/chatID/senderID</code>。</td><td>企业微信路径使用；为空时不是来源审批。</td></tr>
+    <tr><td><code>uiApprovalWaiter</code></td><td><code>ch</code></td><td>容量为 1 的决定通道。</td><td>重复点击只保留第一个决定。</td></tr>
+  </table>
+  <div class="note"><strong>ReqID 为空是设计选择</strong>：<code>handleDelegationResult</code> 只处理带 <code>ReqID</code> 的事件，所以界面审批不会误触发“取消任务并提示去 Web 处理”的原生审批兜底。</div>
+</section>
+
+<section id="contract">
+  <h2>5 · 卡片与回执契约</h2>
+  <p class="lead">企业微信卡片字段与点击回执字段必须保持一致。修改卡片类型或按钮 ID 时，同步修改审批门回执映射。</p>
+  <table>
+    <tr><th>对象</th><th>字段</th><th>当前值 / 说明</th></tr>
+    <tr><td>TemplateCard</td><td><code>card_type</code></td><td><code>button_interaction</code></td></tr>
+    <tr><td>TemplateCard</td><td><code>task_id</code></td><td>审批事件 <code>EventID</code>，即 <code>ui-*</code></td></tr>
+    <tr><td>TemplateCard</td><td><code>main_title.title</code></td><td>待审批动作标题，来自 <code>pendingApproval.Title</code></td></tr>
+    <tr><td>TemplateCard</td><td><code>main_title.desc</code></td><td>待审批动作摘要，来自 <code>pendingApproval.Summary</code></td></tr>
+    <tr><td>ButtonSelection</td><td><code>question_key</code></td><td><code>approval</code></td></tr>
+    <tr><td>ButtonOption</td><td><code>accept</code></td><td>文案“允许”，唤醒后继续执行。</td></tr>
+    <tr><td>ButtonOption</td><td><code>decline</code></td><td>文案“拒绝”，唤醒后不执行。</td></tr>
+    <tr><td>Callback</td><td><code>event.template_card_event.task_id</code></td><td>审批 ID，映射到审批门等待项。</td></tr>
+    <tr><td>Callback</td><td><code>event.template_card_event.event_key</code></td><td><code>accept</code> / <code>decline</code></td></tr>
+    <tr><td>Callback</td><td><code>body.from.userid</code></td><td>点击用户，必须匹配来源 <code>SenderID</code>。</td></tr>
+    <tr><td>Callback</td><td><code>body.chatid</code></td><td>来源会话，必须匹配来源 <code>ChatID</code>。</td></tr>
+  </table>
+
+  <h3>5.1 官方嵌套回执示例</h3>
+  <pre style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.6;white-space:pre">{
+  "cmd": "aibot_event_callback",
+  "headers": { "req_id": "event-1" },
+  "body": {
+    "msgtype": "event",
+    "from": { "userid": "wx-u1" },
+    "chatid": "wx-u1",
+    "event": {
+      "eventtype": "template_card_event",
+      "template_card_event": {
+        "card_type": "button_interaction",
+        "event_key": "accept",
+        "task_id": "ui-1764640000000000000-1"
+      }
+    }
+  }
+}</pre>
+  <div class="warn"><strong>易错点</strong>：<code>task_id</code> 和 <code>event_key</code> 在官方回执中位于 <code>event.template_card_event</code> 下，不在 <code>event</code> 顶层。解析器同时兼容扁平格式，但新增字段优先按官方结构读取。</div>
+</section>
+
+<section id="changes">
+  <h2>6 · 改造清单</h2>
+  <p class="lead">本次改造只改变 UI 动作审批在分身任务中的投递与回执路径，不改变普通聊天和最终结果回传。</p>
+  <table>
+    <tr><th>项目</th><th>改动</th><th>类型</th></tr>
+    <tr><td><code>core/ui_approval.go</code></td><td><code>Wait</code> 增加来源参数与路由；新增 <code>ResolveUIApproval</code>；等待项保存来源用于校验。</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td><code>core/ui_tools.go</code></td><td><code>UIActTool.Execute</code> 从 <code>state.Input.Delegation.Origin</code> 取来源并传给审批门。</td><td><span class="pill old">改造</span></td></tr>
+    <tr><td><code>channel/delegation.go</code></td><td>新增 <code>ApprovalResolver</code> 窄接口。</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td><code>channel/base.go</code></td><td><code>BaseChannel</code> 持有审批解析器，并向具体渠道暴露 <code>ResolveUIApproval</code>。</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td><code>channel/manager.go</code></td><td>管理器接收并下发 <code>ApprovalResolver</code>。</td><td><span class="pill old">改造</span></td></tr>
+    <tr><td><code>channel/wxcom/register.go</code></td><td>创建企业微信渠道时注入审批解析器。</td><td><span class="pill old">改造</span></td></tr>
+    <tr><td><code>channel/wxcom/handler.go</code></td><td><code>ParseEvent</code> 支持官方嵌套 <code>template_card_event</code>，并读取 <code>from.userid</code>、<code>chatid</code>。</td><td><span class="pill old">改造</span></td></tr>
+    <tr><td><code>channel/wxcom/wxcom.go</code></td><td><code>HandleEvent</code> 发送审批卡片；<code>handleEvent</code> 认领卡片回执并更新卡片。</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td><code>main.go</code></td><td>把 <code>uiApprovalGate</code> 注入 <code>channel.Manager</code>。</td><td><span class="pill old">改造</span></td></tr>
+    <tr><td>测试</td><td>覆盖来源路由、WS 审批不变、企业微信卡片、嵌套回执、允许/拒绝执行。</td><td><span class="pill done">已覆盖</span></td></tr>
+  </table>
+</section>
+
+<section id="resilience">
+  <h2>7 · 超时、重复与降级</h2>
+  <p class="lead">审批是阻塞式人机交互，重点看“无人确认、重复点击、来源不匹配、渠道不可达”四类情况。</p>
+  <table>
+    <tr><th>场景</th><th>当前行为</th><th>后续修改建议</th></tr>
+    <tr><td>审批超时</td><td>默认 TTL 5 分钟，或采用 <code>pendingApproval.ExpiresAt</code>；发布 <code>request_resolved</code> 到来源渠道，企业微信提示“审批已失效，操作未执行”。</td><td>如需恢复卡片按钮状态，可评估企业微信主动更新能力。</td></tr>
+    <tr><td>用户拒绝</td><td>审批门返回 <code>decline</code>；<code>ui_act</code> 不重发命令，模型收到“用户拒绝执行”。</td><td>不要在这里补发第二次请求，否则会绕过页面确认语义。</td></tr>
+    <tr><td>重复点击</td><td>等待通道容量为 1，第一个决定生效，后续决定忽略；卡片回执仍会更新。</td><td>如需审计，可在回执处理处增加日志字段。</td></tr>
+    <tr><td>来源不匹配</td><td><code>ResolveUIApproval</code> 返回 <code>handled=true + error</code>，卡片更新为失败，不唤醒任务。</td><td>不要改成仅按审批 ID 放行。</td></tr>
+    <tr><td>点击已过期卡片</td><td>审批 ID 以 <code>ui-</code> 开头但等待项不存在时，卡片更新为“审批已失效”，不进入普通 agent 输入。</td><td>新增卡片前缀需同步该判断。</td></tr>
+    <tr><td>渠道发送失败</td><td><code>HandleEvent</code> 返回错误由渠道管理器记录；审批门仍会等待到超时。</td><td>需要强投递时可增加事件投递确认，不要在工具层重复等待。</td></tr>
+    <tr><td>普通 Web 任务</td><td>无 <code>Delegation.Origin</code>，事件 Channel 仍为 WS，前端继续使用 <code>chat.approval</code>。</td><td>保持两条路径共用同一审批门，避免产生两套等待表。</td></tr>
+  </table>
+  <div class="warn"><strong>不要删除 ReqID 空值约束</strong>：<code>handleDelegationResult</code> 对 <code>approval</code> 事件的原生兜底依赖 <code>ReqID</code>。把 UI 审批事件填上任务 <code>ReqID</code> 会取消正在等待的任务。</div>
+</section>
+
+<section id="testcases">
+  <h2>8 · 测试用例</h2>
+  <p class="lead">测试重点不是卡片的样式，而是审批事件是否去了正确渠道、回执是否能唤醒正确等待项、错误来源是否被拦截。</p>
+  <table>
+    <tr><th>用例</th><th>前置</th><th>步骤</th><th>预期</th></tr>
+    <tr><td><code>TestUIActionApprovalGateResolve</code></td><td>普通 WS 会话</td><td>Wait 后调用 Resolve</td><td>原有 WS 审批回传仍可唤醒。</td></tr>
+    <tr><td><code>TestUIActionApprovalGateRoutesDelegatedApprovalToOrigin</code></td><td>来源 <code>wxcom:work / wx-u1</code></td><td>带 origin 执行 Wait；用错误会话和正确会话分别回执</td><td>事件字段等于来源；错误会话拒绝；正确会话 accept 唤醒。</td></tr>
+    <tr><td><code>TestUIActApprovalAcceptResendsWithToken</code></td><td>页面首次返回 pendingApproval</td><td>审批 accept</td><td>第二次请求携带 <code>ConfirmToken</code> 并返回真实结果。</td></tr>
+    <tr><td><code>TestUIActApprovalDeclineDoesNotExecute</code></td><td>页面首次返回 pendingApproval</td><td>审批 decline</td><td>不重发页面请求，模型收到未执行说明。</td></tr>
+    <tr><td><code>TestManagerInjectsDelegatorIntoChannelFactories</code></td><td>Manager 设置审批解析器</td><td>初始化渠道工厂</td><td>工厂收到同一 <code>ApprovalResolver</code>。</td></tr>
+    <tr><td><code>TestBaseChannelResolvesUIApprovalWithChannelName</code></td><td>BaseChannel 已注入解析器</td><td>调用 ResolveUIApproval</td><td>渠道名、会话、发送者、审批 ID、决定全部正确透传。</td></tr>
+    <tr><td><code>TestWxComApprovalCardCarriesSourceAction</code></td><td>审批事件为 uiActApproval</td><td>构造卡片</td><td><code>task_id=ui-*</code>，按钮为 accept / decline。</td></tr>
+    <tr><td><code>TestWxComResolvesApprovalCardCallback</code></td><td>官方嵌套卡片回执</td><td>handleEvent</td><td>解析出 task_id、event_key、用户与会话并调用审批解析器。</td></tr>
+    <tr><td><code>TestDelegatedUserInputNeedsWebHandling</code></td><td>原生 user_input 事件</td><td>handleDelegationResult</td><td>非 UI 动作审批仍走原人工确认兜底，说明两条路径没有混用。</td></tr>
+  </table>
+  <pre style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.6;white-space:pre">go test ./core -run 'TestUIActionApprovalGate|TestUIActApproval' -count=1
+go test ./channel ./channel/wxcom ./core/ws/server -count=1
+go vet ./channel ./channel/wxcom ./core ./core/ws/server</pre>
+</section>
+
+<section id="codeindex">
+  <h2>9 · 相关代码索引</h2>
+  <p class="lead">以下位点来自当前代码库，按调用顺序排列。修改时先看“用途”，再决定是否影响兼容路径。</p>
+  <table>
+    <tr><th>项目</th><th>路径</th><th>用途</th></tr>
+    <tr><td>委派入口</td><td><a href="../core/ws/server/web_executor.go#L20"><code>core/ws/server/web_executor.go:20</code></a></td><td><code>Delegate</code> 写入 <code>Delegation.Origin</code>。</td></tr>
+    <tr><td>UI 请求</td><td><a href="../core/ws/server/ui.go#L59"><code>core/ws/server/ui.go:59</code></a></td><td>向目标浏览器发 <code>ui.request</code> 并等待回执。</td></tr>
+    <tr><td>UI 回执</td><td><a href="../core/ws/server/ui.go#L134"><code>core/ws/server/ui.go:134</code></a></td><td>认领 <code>ui.response</code>，把 <code>pendingApproval</code> 交回工具。</td></tr>
+    <tr><td>UI 工具</td><td><a href="../core/ui_tools.go#L226"><code>core/ui_tools.go:226</code></a></td><td><code>UIActTool.Execute</code> 处理 pendingApproval、等待和重发。</td></tr>
+    <tr><td>审批门 Wait</td><td><a href="../core/ui_approval.go#L64"><code>core/ui_approval.go:64</code></a></td><td>生成审批 ID、选择投递路由、发布 approval。</td></tr>
+    <tr><td>审批门超时</td><td><a href="../core/ui_approval.go#L160"><code>core/ui_approval.go:160</code></a></td><td>发布 <code>request_resolved</code> 到同一来源。</td></tr>
+    <tr><td>WS 审批回执</td><td><a href="../core/ui_approval.go#L182"><code>core/ui_approval.go:182</code></a></td><td><code>Resolve</code> 处理普通 <code>chat.approval</code>。</td></tr>
+    <tr><td>渠道审批回执</td><td><a href="../core/ui_approval.go#L207"><code>core/ui_approval.go:207</code></a></td><td><code>ResolveUIApproval</code> 校验来源并唤醒。</td></tr>
+    <tr><td>总线发布</td><td><a href="../core/bus/bus.go#L258"><code>core/bus/bus.go:258</code></a></td><td><code>PublishEvent</code> 投递到 <code>chatEvents</code>。</td></tr>
+    <tr><td>渠道分发</td><td><a href="../channel/manager.go#L172"><code>channel/manager.go:172</code></a></td><td><code>dispatchOutbound</code> 按事件渠道分发。</td></tr>
+    <tr><td>渠道路由</td><td><a href="../channel/thread_binding.go#L118"><code>channel/thread_binding.go:118</code></a></td><td><code>ResolveChannel</code> 决定目标通道。</td></tr>
+    <tr><td>审批解析器接口</td><td><a href="../channel/delegation.go#L20"><code>channel/delegation.go:20</code></a></td><td><code>ApprovalResolver</code> 窄接口。</td></tr>
+    <tr><td>BaseChannel</td><td><a href="../channel/base.go#L199"><code>channel/base.go:199</code></a></td><td>把渠道回执转给审批门。</td></tr>
+    <tr><td>企业微信注入</td><td><a href="../channel/wxcom/register.go#L61"><code>channel/wxcom/register.go:61</code></a></td><td>创建账号渠道时注入审批解析器。</td></tr>
+    <tr><td>企业微信事件解析</td><td><a href="../channel/wxcom/handler.go#L127"><code>channel/wxcom/handler.go:127</code></a></td><td>解析官方嵌套 <code>template_card_event</code>。</td></tr>
+    <tr><td>企业微信卡片回执</td><td><a href="../channel/wxcom/wxcom.go#L218"><code>channel/wxcom/wxcom.go:218</code></a></td><td>认领按钮点击、更新卡片、阻断普通输入。</td></tr>
+    <tr><td>审批卡片构建</td><td><a href="../channel/wxcom/wxcom.go#L539"><code>channel/wxcom/wxcom.go:539</code></a></td><td>发送审批卡片，按钮为 accept / decline。</td></tr>
+    <tr><td>企业微信出站事件</td><td><a href="../channel/wxcom/wxcom.go#L488"><code>channel/wxcom/wxcom.go:488</code></a></td><td><code>HandleEvent</code> 识别 approval / request_resolved。</td></tr>
+    <tr><td>审批卡片 API</td><td><a href="../channel/wxcom/wxcom.go#L644"><code>channel/wxcom/wxcom.go:644</code></a></td><td><code>UpdateTemplateCard</code> 与原卡片更新。</td></tr>
+    <tr><td>主动卡片发送</td><td><a href="../channel/wxcom/wxcom.go#L655"><code>channel/wxcom/wxcom.go:655</code></a></td><td><code>SendTemplateCard</code> 发送到来源会话。</td></tr>
+    <tr><td>装配入口</td><td><a href="../main.go#L157"><code>main.go:157</code></a></td><td>把 <code>uiApprovalGate</code> 注入渠道管理器。</td></tr>
+  </table>
+</section>
+
+<section id="changelog">
+  <h2>10 · 变更记录</h2>
+  <div class="note"><strong>2026-12-02 · v1.0</strong>：
+    <ul style="margin:8px 0 0 18px;line-height:1.8">
+      <li>记录企业微信发起分身任务时的 UI 动作审批完整链路。</li>
+      <li>锁定审批请求回来源渠道、回执唤醒审批门、确认后回 WS 执行的模型。</li>
+      <li>补充官方 <code>template_card_event</code> 嵌套回执格式与来源校验规则。</li>
+      <li>列出相关函数、测试与后续修改时的易错点。</li>
+    </ul>
+  </div>
+</section>
+
+<footer style="color:var(--muted);font-size:12.5px;margin-top:24px;border-top:1px solid var(--border);padding-top:14px">
+  本页是数字分身界面动作审批链路的维护说明。核心锁定值：审批请求投 <code>Delegation.Origin</code>，回执校验 <code>Channel + ChatID + SenderID</code>，允许后由原 <code>ui_act</code> 带 <code>ConfirmToken</code> 回 WS 执行。
+</footer>
+
+</main>
+</body>
+</html>

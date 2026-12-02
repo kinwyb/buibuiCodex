@@ -22,6 +22,11 @@ type TextSender interface {
 	SendText(ctx context.Context, chatID string, content string) error
 }
 
+// ApprovalResolver 处理来源渠道上的界面动作审批回执。
+type ApprovalResolver interface {
+	ResolveUIApproval(channel, chatID, senderID string, approvalID any, decision string) (bool, error)
+}
+
 // DigitalTwinSwitch 支持运行时启停数字分身的通道。
 type DigitalTwinSwitch interface {
 	SetDigitalTwinEnabled(enabled bool)

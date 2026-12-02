@@ -29,7 +29,7 @@ func TestUIActionApprovalGateResolve(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		decision, waitErr := gate.Wait(ctx, "ws", "ws_u1_twin_v1", &protocol.UIPendingApproval{
+		decision, waitErr := gate.Wait(ctx, "ws", "ws_u1_twin_v1", nil, &protocol.UIPendingApproval{
 			View:     "V0386_V0387_V0388",
 			ActionID: "delete",
 			Title:    "删除打样单",
@@ -79,5 +79,63 @@ func TestUIActionApprovalGateResolve(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("审批等待未被唤醒")
+	}
+}
+
+func TestUIActionApprovalGateRoutesDelegatedApprovalToOrigin(t *testing.T) {
+	messageBus := bus.NewMessageBus(16)
+	gate := NewUIActionApprovalGate(messageBus)
+	sub, err := messageBus.SubscribeEvent()
+	if err != nil {
+		t.Fatalf("订阅事件失败: %v", err)
+	}
+	defer sub.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	origin := &types.DelegationOrigin{
+		Channel:   "wxcom:work",
+		AccountID: "bot-1",
+		ChatID:    "wx-u1",
+		SenderID:  "wx-u1",
+	}
+	done := make(chan string, 1)
+	go func() {
+		decision, waitErr := gate.Wait(ctx, "ws", "ws_u1_twin_v1", origin, &protocol.UIPendingApproval{
+			ActionID: "delete",
+			Title:    "删除打样单",
+			Summary:  "删除打样单「A001」",
+			Token:    "token-1",
+		})
+		if waitErr != nil {
+			done <- waitErr.Error()
+			return
+		}
+		done <- decision
+	}()
+
+	var event *types.Event
+	select {
+	case event = <-sub.Channel:
+	case <-time.After(time.Second):
+		t.Fatal("等待审批事件超时")
+	}
+	if event.Channel != origin.Channel || event.ChatID != origin.ChatID || event.SenderID != origin.SenderID {
+		t.Fatalf("审批事件应投递到来源渠道: %+v", event)
+	}
+	id := fmt.Sprint(event.Message.ApprovalID)
+	if handled, resolveErr := gate.ResolveUIApproval(origin.Channel, "other-chat", origin.SenderID, id, "accept"); !handled || resolveErr == nil {
+		t.Fatalf("非来源会话回执应被拒绝: handled=%v err=%v", handled, resolveErr)
+	}
+	if handled, resolveErr := gate.ResolveUIApproval(origin.Channel, origin.ChatID, origin.SenderID, id, "accept"); !handled || resolveErr != nil {
+		t.Fatalf("来源会话回执应成功: handled=%v err=%v", handled, resolveErr)
+	}
+	select {
+	case decision := <-done:
+		if decision != "accept" {
+			t.Fatalf("审批决定应为 accept，实际 %s", decision)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("审批等待未被来源渠道唤醒")
 	}
 }

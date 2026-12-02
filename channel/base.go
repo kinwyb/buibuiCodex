@@ -68,6 +68,7 @@ type BaseChannel struct {
 	delegator    Delegator
 	canceler     Canceller
 	textSender   TextSender
+	approvals    ApprovalResolver
 	delegationMu sync.RWMutex
 	delegation   DigitalTwinPolicy
 	twinEnabled  atomic.Bool
@@ -188,6 +189,19 @@ func (c *BaseChannel) ConfigureDigitalTwin(delegator Delegator, canceler Cancell
 	c.canceler = canceler
 	c.textSender = sender
 	c.SetDigitalTwinPolicy(policy)
+}
+
+// SetApprovalResolver 注入来源渠道审批回执的处理能力。
+func (c *BaseChannel) SetApprovalResolver(resolver ApprovalResolver) {
+	c.approvals = resolver
+}
+
+// ResolveUIApproval 把渠道上的审批回执交给等待中的界面动作。
+func (c *BaseChannel) ResolveUIApproval(chatID, senderID string, approvalID any, decision string) (bool, error) {
+	if c.approvals == nil {
+		return false, nil
+	}
+	return c.approvals.ResolveUIApproval(c.Name(), chatID, senderID, approvalID, decision)
 }
 
 // SetDigitalTwinEnabled 运行时启停当前接入点的数字分身分流。
