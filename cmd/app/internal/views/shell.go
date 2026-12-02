@@ -559,105 +559,107 @@ func agentInspector(c *ui.Context, page state.AgentPage, actions Actions) {
 		}
 	}
 
-	ui.Scroll(c).FillHeight().Children(func() {
-		ui.Column(c).FillWidth().Padding(0, 0, 0, 18).Gap(14).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				if draft.New {
-					ui.Text(c, "新增 Agent").FontSize(18).Bold()
-				} else {
-					ui.Text(c, "编辑 "+draft.OriginalName).FontSize(18).Bold()
-				}
-				ui.Spacer(c)
+	ui.Column(c).FillHeight().Children(func() {
+		ui.Scroll(c).FillWidth().Grow(1).Children(func() {
+			ui.Column(c).FillWidth().Padding(0, 0, 0, 18).Gap(14).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					if draft.New {
+						ui.Text(c, "新增 Agent").FontSize(18).Bold()
+					} else {
+						ui.Text(c, "编辑 "+draft.OriginalName).FontSize(18).Bold()
+					}
+					ui.Spacer(c)
+					if page.CandidateRevision != 0 {
+						ui.Badge(c, "候选 v"+strconv.FormatUint(page.CandidateRevision, 10))
+					}
+				})
+
+				ui.Form(c, func() {
+					ui.Field(c, "名称", func() {
+						ui.TextInput(c, &draft.Name).ReadOnly(!draft.New).OnChange(update)
+					})
+					ui.Field(c, "描述", func() {
+						ui.TextArea(c, &draft.Description).Lines(3, 4).OnChange(update)
+					})
+					ui.Field(c, "Provider", func() {
+						ui.Combobox(c, &draft.Provider, page.ProviderOptions).OnChange(update)
+					})
+					ui.Field(c, "模型", func() {
+						ui.TextInput(c, &draft.Model).Label("Agent 模型").OnChange(update)
+					})
+					ui.Field(c, "Docker 镜像", func() {
+						ui.TextInput(c, &draft.DockerImage).OnChange(update)
+					})
+					ui.Field(c, "记忆", func() {
+						ui.Switch(c, &draft.EnableMemory).OnChange(update)
+					})
+					ui.Field(c, "默认 Agent", func() {
+						ui.Checkbox(c, &draft.IsDefault, "设为默认").OnChange(update)
+					})
+					ui.Field(c, "MCP", func() {
+						options := append([]string(nil), page.MCPOptions...)
+						if len(options) == 0 {
+							ui.Text(c, "当前配置中没有 MCP").FontSize(12).TextColor(t.TextMuted)
+							return
+						}
+						ui.Checkbox(c, &draft.UseAllMCP, "使用全部已启用 MCP").OnChange(func() {
+							switch {
+							case draft.UseAllMCP:
+								draft.MCP = nil
+							case len(draft.MCP) == 0:
+								draft.MCP = append([]string(nil), page.MCPOptions...)
+							}
+							update()
+						})
+						if draft.UseAllMCP {
+							ui.Text(c, "新 Agent 默认继承全部已启用 MCP。").FontSize(12).TextColor(t.TextMuted)
+							return
+						}
+						ui.Column(c).Gap(4).Children(func() {
+							for _, name := range options {
+								selected := slices.Contains(draft.MCP, name)
+								option := name
+								ui.Checkbox(c, &selected, option).OnChange(func() {
+									draft.MCP = toggleStrings(draft.MCP, option, selected)
+									if len(draft.MCP) == 0 {
+										draft.UseAllMCP = true
+									}
+									update()
+								})
+							}
+						})
+					})
+					ui.Field(c, "发布备注", func() {
+						ui.TextInput(c, &draft.Note).Placeholder("说明本次修改").OnChange(update)
+					})
+				})
+
 				if page.CandidateRevision != 0 {
-					ui.Badge(c, "候选 v"+strconv.FormatUint(page.CandidateRevision, 10))
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(10, 12).Radius(8).
+						Background(t.Warning.Alpha(0.1)).Border(1, t.Warning.Alpha(0.25)).Children(func() {
+						ui.Column(c).Gap(2).Children(func() {
+							ui.Text(c, fmt.Sprintf("候选 v%d 已保存，尚未激活。", page.CandidateRevision)).Bold()
+							ui.Text(c, "激活后 active 更新，running 保持不变直到服务重启。").FontSize(12).TextColor(t.TextMuted)
+						})
+					})
 				}
 			})
+		})
 
-			ui.Form(c, func() {
-				ui.Field(c, "名称", func() {
-					ui.TextInput(c, &draft.Name).ReadOnly(!draft.New).OnChange(update)
-				})
-				ui.Field(c, "描述", func() {
-					ui.TextArea(c, &draft.Description).Lines(3, 4).OnChange(update)
-				})
-				ui.Field(c, "Provider", func() {
-					ui.Combobox(c, &draft.Provider, page.ProviderOptions).OnChange(update)
-				})
-				ui.Field(c, "模型", func() {
-					ui.TextInput(c, &draft.Model).Label("Agent 模型").OnChange(update)
-				})
-				ui.Field(c, "Docker 镜像", func() {
-					ui.TextInput(c, &draft.DockerImage).OnChange(update)
-				})
-				ui.Field(c, "记忆", func() {
-					ui.Switch(c, &draft.EnableMemory).OnChange(update)
-				})
-				ui.Field(c, "默认 Agent", func() {
-					ui.Checkbox(c, &draft.IsDefault, "设为默认").OnChange(update)
-				})
-				ui.Field(c, "MCP", func() {
-					options := append([]string(nil), page.MCPOptions...)
-					if len(options) == 0 {
-						ui.Text(c, "当前配置中没有 MCP").FontSize(12).TextColor(t.TextMuted)
-						return
-					}
-					ui.Checkbox(c, &draft.UseAllMCP, "使用全部已启用 MCP").OnChange(func() {
-						switch {
-						case draft.UseAllMCP:
-							draft.MCP = nil
-						case len(draft.MCP) == 0:
-							draft.MCP = append([]string(nil), page.MCPOptions...)
-						}
-						update()
-					})
-					if draft.UseAllMCP {
-						ui.Text(c, "新 Agent 默认继承全部已启用 MCP。").FontSize(12).TextColor(t.TextMuted)
-						return
-					}
-					ui.Column(c).Gap(4).Children(func() {
-						for _, name := range options {
-							selected := slices.Contains(draft.MCP, name)
-							option := name
-							ui.Checkbox(c, &selected, option).OnChange(func() {
-								draft.MCP = toggleStrings(draft.MCP, option, selected)
-								if len(draft.MCP) == 0 {
-									draft.UseAllMCP = true
-								}
-								update()
-							})
-						}
-					})
-				})
-				ui.Field(c, "发布备注", func() {
-					ui.TextInput(c, &draft.Note).Placeholder("说明本次修改").OnChange(update)
-				})
-			})
-
-			if page.CandidateRevision != 0 {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(10, 12).Radius(8).
-					Background(t.Warning.Alpha(0.1)).Border(1, t.Warning.Alpha(0.25)).Children(func() {
-					ui.Column(c).Gap(2).Children(func() {
-						ui.Text(c, fmt.Sprintf("候选 v%d 已保存，尚未激活。", page.CandidateRevision)).Bold()
-						ui.Text(c, "激活后 active 更新，running 保持不变直到服务重启。").FontSize(12).TextColor(t.TextMuted)
-					})
-				})
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(12, 0, 0, 18).Children(func() {
+			if page.Busy {
+				ui.Spinner(c).Size(16, 16)
+				ui.Text(c, "正在提交").FontSize(12).TextColor(t.TextMuted)
 			}
-
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				if page.Busy {
-					ui.Spinner(c).Size(16, 16)
-					ui.Text(c, "正在提交").FontSize(12).TextColor(t.TextMuted)
-				}
-				ui.Spacer(c)
-				activate := ui.Button(c, "激活候选").Disabled(page.Busy || page.CandidateRevision == 0 || page.Dirty)
-				if activate.Clicked() && actions.ActivateAgent != nil {
-					actions.ActivateAgent()
-				}
-				if ui.PrimaryButton(c, "保存候选").Disabled(page.Busy).Clicked() && actions.SaveAgent != nil {
-					update()
-					actions.SaveAgent(draft)
-				}
-			})
+			ui.Spacer(c)
+			activate := ui.Button(c, "激活候选").Disabled(page.Busy || page.CandidateRevision == 0 || page.Dirty)
+			if activate.Clicked() && actions.ActivateAgent != nil {
+				actions.ActivateAgent()
+			}
+			if ui.PrimaryButton(c, "保存候选").Disabled(page.Busy).Clicked() && actions.SaveAgent != nil {
+				update()
+				actions.SaveAgent(draft)
+			}
 		})
 	})
 }
