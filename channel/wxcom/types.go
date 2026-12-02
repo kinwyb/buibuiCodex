@@ -60,7 +60,7 @@ const (
 	DefaultRequestTimeout    = 10000 // 请求超时(ms)
 	DefaultMaxMissedPong     = 2     // 最大未收到pong次数
 	DefaultReconnectMaxDelay = 30000 // 重连最大延迟(ms)
-	DefaultReplyAckTimeout   = 5     // 回复回执超时(s)
+	DefaultReplyAckTimeout   = 10    // 回复回执超时(s)，与官方 SDK 默认值一致
 )
 
 // WxComConfig 企业微信机器人配置
@@ -179,6 +179,8 @@ type TemplateCard struct {
 	EmphasisTitle *CardEmphasisTitle `json:"emphasis_title,omitempty"`
 	TaskID        string             `json:"task_id,omitempty"`
 	CardAction    *CardAction        `json:"card_action,omitempty"`
+	// 智能机器人按钮交互卡片
+	ButtonList []CardButton `json:"button_list,omitempty"`
 	// 按钮交互卡片
 	ButtonSelection *CardButtonSelection `json:"button_selection,omitempty"`
 	ButtonTextArea  *CardButtonTextArea  `json:"button_textarea,omitempty"`
@@ -231,6 +233,13 @@ type CardButtonSelection struct {
 	Disable     bool               `json:"disable,omitempty"`
 	SelectedID  string             `json:"selected_id,omitempty"`
 	OptionList  []CardButtonOption `json:"option_list,omitempty"`
+}
+
+// CardButton 智能机器人按钮交互卡片中的按钮。
+type CardButton struct {
+	Text  string `json:"text"`
+	Style int    `json:"style,omitempty"`
+	Key   string `json:"key"`
 }
 
 // CardButtonOption 按钮选项

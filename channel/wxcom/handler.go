@@ -493,6 +493,20 @@ func (h *MessageHandler) cardToMap(card *TemplateCard) map[string]any {
 		cardMap["card_action"] = action
 	}
 
+	if len(card.ButtonList) > 0 {
+		buttons := make([]map[string]any, len(card.ButtonList))
+		for i, button := range card.ButtonList {
+			buttons[i] = map[string]any{
+				"text": button.Text,
+				"key":  button.Key,
+			}
+			if button.Style > 0 {
+				buttons[i]["style"] = button.Style
+			}
+		}
+		cardMap["button_list"] = buttons
+	}
+
 	if card.ButtonSelection != nil {
 		selection := map[string]any{
 			"question_key": card.ButtonSelection.QuestionKey,
@@ -594,16 +608,18 @@ func NewTextNoticeCard(title, desc string) *TemplateCard {
 
 // NewButtonInteractionCard 创建按钮交互卡片
 func NewButtonInteractionCard(title, desc string, buttons []CardButtonOption, taskID string) *TemplateCard {
+	buttonList := make([]CardButton, len(buttons))
+	for i, button := range buttons {
+		buttonList[i] = CardButton{Text: button.Text, Key: button.ID, Style: 1}
+	}
 	return &TemplateCard{
 		CardType: CardTypeButtonInteraction,
 		MainTitle: &CardMainTitle{
 			Title: title,
 			Desc:  desc,
 		},
-		ButtonSelection: &CardButtonSelection{
-			OptionList: buttons,
-		},
-		TaskID: taskID,
+		ButtonList: buttonList,
+		TaskID:     taskID,
 	}
 }
 

@@ -335,6 +335,16 @@ func (m *WsManager) handleFrame(frame *WsFrame) {
 		return
 	}
 
+	// 回复回执可能重复或迟到；空 body 的无 cmd 帧不应再交给消息解析器。
+	if cmd == "" && reqID != "" && len(frame.Body) == 0 {
+		if frame.ErrCode != 0 {
+			m.logger.Warn("Unmatched reply ack", "req_id", reqID, "errcode", frame.ErrCode, "errmsg", frame.ErrMsg)
+		} else if wsFrameDebug {
+			m.logger.Debug("Ignored duplicate reply ack", "req_id", reqID)
+		}
+		return
+	}
+
 	// 未知帧类型
 	m.logger.Warn("Received unknown frame", "cmd", cmd, "req_id", reqID)
 	if m.onMessage != nil {

@@ -445,8 +445,8 @@ func TestNewButtonInteractionCard(t *testing.T) {
 		t.Errorf("Expected card type %s, got %s", CardTypeButtonInteraction, card.CardType)
 	}
 
-	if len(card.ButtonSelection.OptionList) != 2 {
-		t.Errorf("Expected 2 buttons, got %d", len(card.ButtonSelection.OptionList))
+	if len(card.ButtonList) != 2 {
+		t.Errorf("Expected 2 buttons, got %d", len(card.ButtonList))
 	}
 
 	if card.TaskID != "task_123" {
@@ -489,11 +489,11 @@ func TestWxComApprovalCardCarriesSourceAction(t *testing.T) {
 	if card.TaskID != "ui-1" || card.MainTitle == nil || card.MainTitle.Title != "删除打样单" {
 		t.Fatalf("审批卡片标题或任务标识不正确: %+v", card)
 	}
-	if card.ButtonSelection == nil || len(card.ButtonSelection.OptionList) != 2 {
-		t.Fatalf("审批卡片按钮不正确: %+v", card.ButtonSelection)
+	if len(card.ButtonList) != 2 {
+		t.Fatalf("审批卡片按钮不正确: %+v", card.ButtonList)
 	}
-	if card.ButtonSelection.OptionList[0].ID != "accept" || card.ButtonSelection.OptionList[1].ID != "decline" {
-		t.Fatalf("审批按钮决定值不正确: %+v", card.ButtonSelection.OptionList)
+	if card.ButtonList[0].Key != "accept" || card.ButtonList[1].Key != "decline" {
+		t.Fatalf("审批按钮决定值不正确: %+v", card.ButtonList)
 	}
 }
 

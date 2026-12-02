@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kinwyb/buibuiCodex/channel"
 	"github.com/kinwyb/buibuiCodex/core/bus"
@@ -173,12 +174,12 @@ func (c *Channel) setupCallbacks() {
 
 	// 消息回调
 	c.wsManager.SetOnMessage(func(frame *WsFrame) {
-		c.handleMessage(frame)
+		go c.handleMessage(frame)
 	})
 
 	// 事件回调
 	c.wsManager.SetOnEvent(func(frame *WsFrame) {
-		c.handleEvent(frame)
+		go c.handleEvent(frame)
 	})
 }
 
@@ -260,19 +261,13 @@ func (c *Channel) handleEvent(frame *WsFrame) {
 			} else if decision == "decline" {
 				desc = "已拒绝，操作未执行"
 			}
-			card := NewTextNoticeCard(title, desc)
-			card.TaskID = event.TaskID
-			if err := c.UpdateTemplateCard(context.Background(), frame.Headers["req_id"], card, nil); err != nil {
-				c.logger.Error("Failed to update approval card", "task_id", event.TaskID, "error", err)
-			}
+			card := newApprovalResultCard(title, desc, event.TaskID)
+			c.updateApprovalCardAsync(frame.Headers["req_id"], card, event.TaskID)
 			return
 		}
 		if strings.HasPrefix(event.TaskID, "ui-") {
-			card := NewTextNoticeCard("审批已失效", "该审批已处理或过期，操作未执行")
-			card.TaskID = event.TaskID
-			if err := c.UpdateTemplateCard(context.Background(), frame.Headers["req_id"], card, nil); err != nil {
-				c.logger.Error("Failed to expire approval card", "task_id", event.TaskID, "error", err)
-			}
+			card := newApprovalResultCard("审批已失效", "该审批已处理或过期，操作未执行", event.TaskID)
+			c.updateApprovalCardAsync(frame.Headers["req_id"], card, event.TaskID)
 			return
 		}
 		inbound := &types.InputMessage{
@@ -558,9 +553,28 @@ func uiActionApprovalCard(event *types.Event) *TemplateCard {
 	}, event.EventID)
 	card.MainTitle.Title = title
 	card.Source = &CardSource{Desc: "数字分身"}
-	card.ButtonSelection.QuestionKey = "approval"
-	card.ButtonSelection.Title = "请选择"
 	return card
+}
+
+func newApprovalResultCard(title, desc, taskID string) *TemplateCard {
+	card := NewButtonInteractionCard(title, desc, []CardButtonOption{
+		{ID: "done", Text: "已处理"},
+	}, taskID)
+	card.Source = &CardSource{Desc: "审批结果"}
+	return card
+}
+
+func (c *Channel) updateApprovalCardAsync(reqID string, card *TemplateCard, taskID string) {
+	if reqID == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := c.UpdateTemplateCard(ctx, reqID, card, nil); err != nil {
+			c.logger.Error("Failed to update approval card", "task_id", taskID, "error", err)
+		}
+	}()
 }
 
 func (c *Channel) cleanupStreamID(reqID string) {
