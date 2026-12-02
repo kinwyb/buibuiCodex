@@ -37,7 +37,17 @@ func (s *Service) canonicalRuntime(cfg *RuntimeConfig) (*RuntimeConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	return tablesToRuntime(tables, s.key, s.workspace)
+	runtime, err := tablesToRuntime(tables, s.key, s.workspace)
+	if err != nil {
+		return nil, err
+	}
+	if runtime.WebSocket != nil {
+		runtime.WebSocket.SetDefaults()
+	}
+	if runtime.McpServer != nil {
+		runtime.McpServer.SetDefaults()
+	}
+	return runtime, nil
 }
 
 type restartOnlyRuntime struct {

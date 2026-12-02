@@ -145,6 +145,52 @@ func TestServiceRestartOnlyDigestUsesStorageNormalizedConfig(t *testing.T) {
 	}
 }
 
+func TestServiceRestartOnlyDigestAppliesRuntimeDefaults(t *testing.T) {
+	backend := openTestService(t)
+	base := validRuntimeConfig(backend.workspace)
+	base.WebSocket = &WebSocketConfig{Enabled: true, DefaultAgent: "main"}
+	base.McpServer = nil
+
+	next := cloneRuntimeConfig(t, base)
+	account := next.Channels.WxCom.Accounts["work"]
+	account.DigitalTwin = &DigitalTwinConfig{
+		Enabled: true,
+		Mode:    DigitalTwinModeAction,
+		UserMap: map[string]string{"wx-1": "Emp002"},
+	}
+	next.Channels.WxCom.Accounts["work"] = account
+	next.Delegation.Enabled = false
+	next.WebSocket = &WebSocketConfig{
+		Enabled:      true,
+		Port:         8765,
+		Host:         "0.0.0.0",
+		Path:         "/ws",
+		DefaultAgent: "main",
+	}
+	next.McpServer = &MCPServerConfig{Name: "buibui", Port: 9090}
+
+	before, err := backend.service.RestartOnlyDigest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := backend.service.RestartOnlyDigest(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("runtime defaults affected restart digest\nbefore=%s\nafter=%s", before, after)
+	}
+
+	next.WebSocket.Port = 9000
+	after, err = backend.service.RestartOnlyDigest(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(before, after) {
+		t.Fatal("websocket port change was ignored after default normalization")
+	}
+}
+
 func cloneRuntimeConfig(t *testing.T, cfg *RuntimeConfig) *RuntimeConfig {
 	t.Helper()
 	data, err := json.Marshal(cfg)

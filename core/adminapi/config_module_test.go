@@ -722,6 +722,85 @@ func TestChannelDigitalTwinUpdateKeepsRestartDigestStable(t *testing.T) {
 	}
 }
 
+func TestRuntimeDelegationUpdateWithDefaultsKeepsRestartDigestStable(t *testing.T) {
+	fixture := newModuleAdminFixture(t, 1)
+	getResp := doSignedHandlerRequest(
+		t,
+		fixture.handler,
+		http.MethodGet,
+		"/admin/v1/config/runtime",
+		nil,
+		fixture.authKey,
+		"",
+	)
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET runtime status = %d", getResp.StatusCode)
+	}
+	var getBody struct {
+		Data struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"data"`
+	}
+	decodeResponse(t, getResp, &getBody)
+	var runtime config.RuntimeModule
+	if err := json.Unmarshal(getBody.Data.Value, &runtime); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.WebSocket == nil {
+		runtime.WebSocket = &config.WebSocketConfig{}
+	}
+	runtime.WebSocket.SetDefaults()
+	if runtime.MCPServer == nil {
+		runtime.MCPServer = &config.MCPServerConfig{}
+	}
+	runtime.MCPServer.SetDefaults()
+	if runtime.Delegation == nil {
+		runtime.Delegation = &config.DelegationConfig{}
+	}
+	runtime.Delegation.Enabled = true
+	value, err := json.Marshal(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/runtime",
+		map[string]any{"value": json.RawMessage(value), "note": "delegation"},
+		fixture.authKey,
+		fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision)),
+	)
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT runtime status = %d", putResp.StatusCode)
+	}
+	var putResult struct {
+		Data struct {
+			Revision uint64 `json:"revision"`
+		} `json:"data"`
+	}
+	decodeResponse(t, putResp, &putResult)
+	activeRuntime, err := fixture.service.Load(t.Context(), fixture.activeRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidateRuntime, err := fixture.service.Load(t.Context(), putResult.Data.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeDigest, err := fixture.service.RestartOnlyDigest(activeRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidateDigest, err := fixture.service.RestartOnlyDigest(candidateRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(activeDigest, candidateDigest) {
+		t.Fatalf("delegation update changed restart digest\nactive=%s\ncandidate=%s", activeDigest, candidateDigest)
+	}
+}
+
 func newModuleAdminFixture(
 	t *testing.T,
 	runningRevision uint64,
