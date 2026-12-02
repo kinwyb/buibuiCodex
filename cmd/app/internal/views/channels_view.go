@@ -269,8 +269,8 @@ func wxComInspector(
 					secretEditor(c, &account.Secret, account.SecretConfigured, draft.ClearSecrets, path,
 						"输入新 Secret，留空表示不修改", updateAccount)
 				})
-				ui.Field(c, "Allowed IDs", func() {
-					ui.TextArea(c, &account.AllowedIDs).Lines(3, 5).Placeholder("每行一个 ID").OnChange(updateAccount)
+				ui.Field(c, "授权账户", func() {
+					ui.TextArea(c, &account.AllowedIDs).Lines(3, 5).Placeholder("每行一个 ID，留空表示不限制").OnChange(updateAccount)
 				})
 				ui.Field(c, "默认 Agent", func() {
 					ui.Combobox(c, &account.DefaultAgent, page.AgentOptions).OnChange(updateAccount)
@@ -352,9 +352,9 @@ func feishuTab(
 		ui.Field(c, "Webhook 端口", func() {
 			intNumber(c, &channels.Feishu.WebhookPort, 0, 65535, 1, update)
 		})
-		ui.Field(c, "Allowed IDs", func() {
+		ui.Field(c, "授权账户", func() {
 			ui.TextArea(c, &draft.FeishuAllowedIDs).Lines(2, 4).
-				Placeholder("每行一个 ID").OnChange(func() {
+				Placeholder("每行一个 ID，留空表示不限制").OnChange(func() {
 				channels.Feishu.AllowedIDs = splitChannelList(draft.FeishuAllowedIDs)
 				update()
 			})
@@ -381,9 +381,9 @@ func telegramTab(
 				page.ConfiguredSecrets["channels.telegram.token"], draft.ClearSecrets,
 				"channels.telegram.token", "输入新 Token，留空表示不修改", update)
 		})
-		ui.Field(c, "Allowed IDs", func() {
+		ui.Field(c, "授权账户", func() {
 			ui.TextArea(c, &draft.TelegramAllowedIDs).Lines(2, 4).
-				Placeholder("每行一个 ID").OnChange(func() {
+				Placeholder("每行一个 ID，留空表示不限制").OnChange(func() {
 				channels.Telegram.AllowedIDs = splitChannelList(draft.TelegramAllowedIDs)
 				update()
 			})
@@ -410,9 +410,9 @@ func whatsappTab(
 				page.ConfiguredSecrets["channels.whatsapp.bridge_url"], draft.ClearSecrets,
 				"channels.whatsapp.bridge_url", "输入新 Bridge URL，留空表示不修改", update)
 		})
-		ui.Field(c, "Allowed IDs", func() {
+		ui.Field(c, "授权账户", func() {
 			ui.TextArea(c, &draft.WhatsAppAllowedIDs).Lines(2, 4).
-				Placeholder("每行一个 ID").OnChange(func() {
+				Placeholder("每行一个 ID，留空表示不限制").OnChange(func() {
 				channels.WhatsApp.AllowedIDs = splitChannelList(draft.WhatsAppAllowedIDs)
 				update()
 			})
@@ -437,9 +437,9 @@ func cliTab(
 		ui.Field(c, "默认 Agent", func() {
 			ui.Combobox(c, &channels.CLI.DefaultAgent, page.AgentOptions).OnChange(update)
 		})
-		ui.Field(c, "Allowed IDs", func() {
+		ui.Field(c, "授权账户", func() {
 			ui.TextArea(c, &draft.CLIAllowedIDs).Lines(2, 4).
-				Placeholder("每行一个 ID").OnChange(func() {
+				Placeholder("每行一个 ID，留空表示不限制").OnChange(func() {
 				channels.CLI.AllowedIDs = splitChannelList(draft.CLIAllowedIDs)
 				update()
 			})

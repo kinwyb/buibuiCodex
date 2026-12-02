@@ -1508,7 +1508,7 @@ func TestWxComInspectorEditsReachStore(t *testing.T) {
 	})
 	a.store.SetPage(state.PageChannels)
 	tt := ui.NewTester(a.view, 1120, 760)
-	if err := tt.Click("Allowed IDs"); err != nil {
+	if err := tt.Click("授权账户"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("user-9")

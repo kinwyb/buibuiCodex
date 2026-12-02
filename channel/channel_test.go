@@ -2,7 +2,9 @@ package channel
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/types"
@@ -58,6 +60,57 @@ func TestChannelBase(t *testing.T) {
 	}
 	if base.IsRunning() {
 		t.Error("Expected IsRunning to return false after Stop")
+	}
+}
+
+func TestBaseChannelPublishInboundHonorsAllowedIDs(t *testing.T) {
+	msgBus := bus.NewMessageBus(4)
+	defer msgBus.Close()
+	sub, err := msgBus.SubscribeInput("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	base := NewChannelBase("test", "bot", BaseChannelConfig{
+		Enabled:    true,
+		AllowedIDs: []string{"user1"},
+	}, msgBus, "")
+	ctx := context.Background()
+	err = base.PublishInbound(ctx, &types.InputMessage{
+		SenderID: "user2",
+		Content:  "blocked",
+	})
+	if !errors.Is(err, ErrSenderNotAllowed) {
+		t.Fatalf("blocked sender error = %v, want ErrSenderNotAllowed", err)
+	}
+	blockedCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if msg, ok := sub.Consume(blockedCtx); ok || msg != nil {
+		t.Fatalf("blocked sender was published: %#v", msg)
+	}
+
+	if err := base.PublishInbound(ctx, &types.InputMessage{
+		SenderID: "user1",
+		Content:  "allowed",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msg, ok := sub.Consume(ctx)
+	if !ok || msg.SenderID != "user1" {
+		t.Fatalf("allowed sender was not published: %#v", msg)
+	}
+
+	open := NewChannelBase("test", "bot", BaseChannelConfig{Enabled: true}, msgBus, "")
+	if err := open.PublishInbound(ctx, &types.InputMessage{
+		SenderID: "anyone",
+		Content:  "unrestricted",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msg, ok = sub.Consume(ctx)
+	if !ok || msg.SenderID != "anyone" {
+		t.Fatalf("empty allow list should accept all senders: %#v", msg)
 	}
 }
 

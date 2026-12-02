@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/channel"
+	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/types"
 )
 
@@ -68,6 +69,39 @@ func TestWxComConfigValidation(t *testing.T) {
 
 	if err := cfg.Validate(); err != nil {
 		t.Errorf("Expected no error, got %v", err)
+	}
+}
+
+func TestWxComChannelAllowedIDs(t *testing.T) {
+	msgBus := bus.NewMessageBus(4)
+	defer msgBus.Close()
+	cfg := &WxComConfig{Enabled: true, BotID: "test_bot", Secret: "test_secret"}
+	ch, err := NewWxComChannelWithAccount(
+		msgBus,
+		cfg,
+		"work",
+		"main",
+		nil,
+		nil,
+		nil,
+		[]string{"user1"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ch.IsAllowed("user1") {
+		t.Fatal("allowed sender was rejected")
+	}
+	if ch.IsAllowed("user2") {
+		t.Fatal("unlisted sender was accepted")
+	}
+
+	open, err := NewWxComChannelWithAccount(msgBus, cfg, "open", "main", nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !open.IsAllowed("anyone") {
+		t.Fatal("empty allow list should accept all senders")
 	}
 }
 

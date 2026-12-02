@@ -48,7 +48,7 @@ type Channel struct {
 
 // NewWxComChannel 创建企业微信Channel
 func NewWxComChannel(msgBus *bus.MessageBus, cfg *WxComConfig, canceler channel.Canceller) (*Channel, error) {
-	return NewWxComChannelWithAccount(msgBus, cfg, "", "", canceler, nil, nil)
+	return NewWxComChannelWithAccount(msgBus, cfg, "", "", canceler, nil, nil, nil)
 }
 
 // NewWxComChannelWithAccount 创建企业微信Channel（带账号标识）
@@ -62,6 +62,7 @@ func NewWxComChannelWithAccount(
 	canceler channel.Canceller,
 	delegator channel.Delegator,
 	digitalTwin *config.DigitalTwinConfig,
+	allowedIDs []string,
 ) (*Channel, error) {
 	// 设置默认值
 	cfg.SetDefaults()
@@ -84,7 +85,7 @@ func NewWxComChannelWithAccount(
 		Enabled:    cfg.Enabled,
 		AccountID:  cfg.BotID,
 		Name:       channelName,
-		AllowedIDs: nil, // 企业微信通过后台配置权限
+		AllowedIDs: append([]string(nil), allowedIDs...),
 	}
 
 	// 创建基础实现
@@ -211,6 +212,16 @@ func (c *Channel) handleMessage(frame *WsFrame) {
 
 	// 发布入站消息
 	if err = c.PublishInbound(context.Background(), inbound); err != nil {
+		if errors.Is(err, channel.ErrSenderNotAllowed) {
+			if replyErr := c.ReplyMarkdown(
+				context.Background(),
+				frame.Headers["req_id"],
+				"你不在该通道的允许用户列表中，请联系管理员。",
+			); replyErr != nil {
+				c.logger.Error("Failed to reply sender rejection", "error", replyErr)
+			}
+			return
+		}
 		c.logger.Error("Failed to publish inbound message", "error", err)
 	}
 }
@@ -588,8 +599,7 @@ func (c *Channel) cleanupStreamID(reqID string) {
 
 // IsAllowed 检查发送者是否允许
 func (c *Channel) IsAllowed(senderID string) bool {
-	// 企业微信通过后台配置权限，这里始终返回true
-	return c.config.Enabled
+	return c.BaseChannel.IsAllowed(senderID)
 }
 
 // ReplyWelcome 回复欢迎语 (需在收到enter_chat事件5秒内调用)

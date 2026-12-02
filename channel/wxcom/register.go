@@ -54,6 +54,7 @@ func (f *Factory) CreateFromConfig(ctx context.Context, cfg *config.ChannelsConf
 			common.Canceller,
 			common.Delegator,
 			accountCfg.DigitalTwin,
+			accountCfg.AllowedIDs,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("account '%s': %w", accountID, err)

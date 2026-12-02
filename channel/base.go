@@ -2,6 +2,8 @@ package channel
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -15,6 +17,9 @@ import (
 const (
 	WxComChannel string = "wxcom" //企业微信通道
 )
+
+// ErrSenderNotAllowed 表示发送者不在通道白名单内。
+var ErrSenderNotAllowed = errors.New("sender is not allowed")
 
 // Channel 通道接口
 type Channel interface {
@@ -147,6 +152,9 @@ func (c *BaseChannel) IsAllowed(senderID string) bool {
 
 // PublishInbound 发布入站消息
 func (c *BaseChannel) PublishInbound(ctx context.Context, msg *types.InputMessage) error {
+	if !c.IsAllowed(msg.SenderID) {
+		return fmt.Errorf("%w: %s", ErrSenderNotAllowed, msg.SenderID)
+	}
 	msg.Channel = c.Name()
 	msg.AccountID = c.accountID
 	if c.defaultAgent != "" {
@@ -160,6 +168,9 @@ func (c *BaseChannel) PublishInbound(ctx context.Context, msg *types.InputMessag
 
 // PublishInboundEvent 发布不参与数字分身分流的渠道事件。
 func (c *BaseChannel) PublishInboundEvent(ctx context.Context, msg *types.InputMessage) error {
+	if !c.IsAllowed(msg.SenderID) {
+		return fmt.Errorf("%w: %s", ErrSenderNotAllowed, msg.SenderID)
+	}
 	msg.Channel = c.Name()
 	msg.AccountID = c.accountID
 	if c.defaultAgent != "" {

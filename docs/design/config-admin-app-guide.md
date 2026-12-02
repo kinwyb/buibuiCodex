@@ -314,7 +314,7 @@ Channel 通用表：
 
 - 通道主体：`config_channels`，用 `channel` 字段区分 telegram、whatsapp、feishu、cli、wxcom。
 - 通道账号：`config_channel_accounts`，使用 `channel + account_id` 标识。
-- 允许 ID：保存在通道或账号父表的 `allowed_ids` 字段中，逗号分隔。
+- 允许 ID：保存在通道或账号父表的 `allowed_ids` 字段中，逗号分隔；为空表示不限制，非空只允许列表内发送者，企业微信会向未授权发送者回复拒绝提示。
 - 数字分身：`config_channel_digital_twins`。
 - 数字分身模式：`mode` 字段，支持 `read`、`action`，空值按 `read`。
 - 数字分身允许发送者：保存在 `allowed_senders` 字段中，逗号分隔。
