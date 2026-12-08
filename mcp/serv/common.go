@@ -150,12 +150,12 @@ func bigDataHandler(data string) string {
 	if len([]byte(data)) < 5*1024 { //小于5k内容的，直接返回
 		return data
 	}
-	fileName := fmt.Sprintf("%d.json", time.Now().UnixNano())
 	tb := dataJson{}
-	err := json.Unmarshal([]byte(data), &tb)
-	if err == nil {
-		fileName = fmt.Sprintf("%d.json", time.Now().UnixNano())
+	if err := json.Unmarshal([]byte(data), &tb); err != nil || len(tb.Columns) == 0 {
+		// 非 columns/data 表格结构（例如 schema-data/v2）已由工具自行压缩或落盘，保持原样返回
+		return data
 	}
+	fileName := fmt.Sprintf("%d.json", time.Now().UnixNano())
 	fileUrl := TmpUrl + "?file=" + time.Now().Format("20060102") + fileName
 	// 执行存入临时文件逻辑...
 	if TmpDir == "" {
@@ -167,11 +167,11 @@ func bigDataHandler(data string) string {
 		TmpDir = filepath.Join(binDir, "tmp")
 	}
 	fileDir := filepath.Join(TmpDir, time.Now().Format(time.DateOnly))
-	if err = os.MkdirAll(fileDir, 0755); err != nil {
+	if err := os.MkdirAll(fileDir, 0755); err != nil {
 		return data
 	}
 	fileName = filepath.Join(fileDir, fileName)
-	if err = os.WriteFile(fileName, []byte(data), 0644); err != nil {
+	if err := os.WriteFile(fileName, []byte(data), 0644); err != nil {
 		return data
 	}
 	sb := &strings.Builder{}
