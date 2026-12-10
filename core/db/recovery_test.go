@@ -47,6 +47,10 @@ func TestTurnRecoveryUsesLogicalAndRunIDs(t *testing.T) {
 	if err := s.TurnSave(ctx, &SessionTurn{ReqID: "legacy", TurnID: "legacy-1", RunTurnID: "legacy-1", ThreadID: "t1", SessionID: "s1", Agent: "codex"}); err != nil {
 		t.Fatalf("保存历史 turn 失败: %v", err)
 	}
+	// 历史失败轮次没有 recovery_status，不应进入自动恢复。
+	if err := s.TurnRecoveryUpdate(ctx, "legacy", "", "", "", -1); err != nil {
+		t.Fatalf("清理历史 turn 状态失败: %v", err)
+	}
 
 	rows, err := s.TurnListRecoverableByAgent(ctx, "codex", time.Now().Add(-time.Hour), 10)
 	if err != nil {

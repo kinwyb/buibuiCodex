@@ -238,8 +238,6 @@ type ThreadSummary struct {
 	LastQuestion string
 	// LastAnswer 末轮回答
 	LastAnswer string
-	// LastCompleted 末轮是否正常结束
-	LastCompleted bool
 }
 
 type ISession interface {
@@ -495,6 +493,7 @@ func (s *sessionStorage) RequestSave(ctx context.Context, sessionID string, reqI
 		Agent:           agent,
 		SourceChannel:   sourceChannel,
 		SourceAccountID: sourceAccountID,
+		RecoveryStatus:  RecoveryStatusRunning,
 	}
 	return s.db.WithContext(ctx).Save(req).Error
 }
@@ -643,13 +642,12 @@ func (s *sessionStorage) ThreadSummaries(ctx context.Context, threadIDs []string
 
 	table := s.tableName("SessionTurn")
 	type edgeRow struct {
-		ThreadID    string
-		Question    string
-		Answer      string
-		IsCompleted bool
+		ThreadID string
+		Question string
+		Answer   string
 	}
 	// 首轮：取每个线程的最小 seq
-	firstSQL := fmt.Sprintf(`SELECT t.thread_id, t.question, t.answer, t.is_completed
+	firstSQL := fmt.Sprintf(`SELECT t.thread_id, t.question, t.answer
 FROM %s t JOIN (SELECT thread_id, MIN(seq) AS edge FROM %s WHERE thread_id IN ? GROUP BY thread_id) m
 ON t.thread_id = m.thread_id AND t.seq = m.edge`, table, table)
 	var firsts []edgeRow
@@ -664,7 +662,7 @@ ON t.thread_id = m.thread_id AND t.seq = m.edge`, table, table)
 	}
 
 	// 末轮：取每个线程的最大 seq
-	lastSQL := fmt.Sprintf(`SELECT t.thread_id, t.question, t.answer, t.is_completed
+	lastSQL := fmt.Sprintf(`SELECT t.thread_id, t.question, t.answer
 FROM %s t JOIN (SELECT thread_id, MAX(seq) AS edge FROM %s WHERE thread_id IN ? GROUP BY thread_id) m
 ON t.thread_id = m.thread_id AND t.seq = m.edge`, table, table)
 	var lasts []edgeRow
@@ -676,7 +674,6 @@ ON t.thread_id = m.thread_id AND t.seq = m.edge`, table, table)
 		item.ThreadID = e.ThreadID
 		item.LastQuestion = e.Question
 		item.LastAnswer = e.Answer
-		item.LastCompleted = e.IsCompleted
 		out[e.ThreadID] = item
 	}
 

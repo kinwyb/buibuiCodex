@@ -70,7 +70,7 @@ func TestSessionListExposesTokenUsage(t *testing.T) {
 			TokenUsage: db.TokenUsage{TotalTokens: 4321, InputTokens: 4000, OutputTokens: 321},
 		}},
 		summaries: map[string]db.ThreadSummary{
-			"t1": {ThreadID: "t1", Turns: 1, FirstQuestion: "q1", LastAnswer: "a1", LastCompleted: true},
+			"t1": {ThreadID: "t1", Turns: 1, FirstQuestion: "q1", LastAnswer: "a1"},
 		},
 	}
 	reg, hub := newTestRegistryWithTurns(nil, nil, reader)

@@ -661,11 +661,8 @@ func TestThreadSummaries(t *testing.T) {
 	if t1.LastQuestion != "第三问" || t1.LastAnswer != "第三答" {
 		t.Fatalf("预览应取末轮，实际 %q / %q", t1.LastQuestion, t1.LastAnswer)
 	}
-	if t1.LastCompleted {
-		t.Fatal("末轮未完成时应返回 false")
-	}
 
-	if t2 := got["t2"]; t2.Turns != 1 || t2.FirstQuestion != "另一个对话" || !t2.LastCompleted {
+	if t2 := got["t2"]; t2.Turns != 1 || t2.FirstQuestion != "另一个对话" {
 		t.Fatalf("单轮对话摘要不符合预期: %+v", t2)
 	}
 

@@ -456,10 +456,11 @@ func (m *Manager) CancelSession(sessionID string) bool {
 		// 否则进程恰好在此时重启会把已停止的轮次当成未完成恢复。
 		if status.ReqID != "" {
 			if err := m.dataStorage.Session().TurnSave(context.Background(), &db.SessionTurn{
-				ReqID:       status.ReqID,
-				SessionID:   sessionID,
-				IsCompleted: true,
-				CompletedAt: new(time.Now()),
+				ReqID:          status.ReqID,
+				SessionID:      sessionID,
+				IsCompleted:    true,
+				CompletedAt:    new(time.Now()),
+				RecoveryStatus: db.RecoveryStatusInterrupted,
 			}); err != nil {
 				slog.Error("fail to save cancelled turn", "error", err.Error(), "reqID", status.ReqID)
 			}

@@ -73,7 +73,6 @@ func (r *Registry) sessionList(ctx context.Context, c *conn.Client, env *protoco
 			Title:      listTitle(summary.FirstQuestion),
 			Preview:    truncateRunes(strings.TrimSpace(summary.LastAnswer), listPreviewRunes),
 			Turns:      summary.Turns,
-			Completed:  summary.LastCompleted,
 			CreatedAt:  millis(thread.CreateTime),
 			LastUpdate: millis(thread.LastUpdate),
 			Usage:      threadUsageOf(thread),

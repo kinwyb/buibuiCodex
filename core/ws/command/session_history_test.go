@@ -72,7 +72,7 @@ func TestSessionHistoryGroupsByThread(t *testing.T) {
 	if th.ThreadID != "t1" || len(th.Turns) != 1 {
 		t.Fatalf("线程内容不符合预期: %+v", th)
 	}
-	if th.Turns[0].ReqID != "r1" || th.Turns[0].Seq != 7 || !th.Turns[0].Completed {
+	if th.Turns[0].ReqID != "r1" || th.Turns[0].Seq != 7 || th.Turns[0].Status != protocol.TurnStatusCompleted {
 		t.Fatalf("轮次内容不符合预期: %+v", th.Turns[0])
 	}
 	if th.Turns[0].Source == nil || th.Turns[0].Source.Channel != "wxcom:work" || th.Turns[0].Source.AccountID != "bot-1" {
@@ -80,6 +80,27 @@ func TestSessionHistoryGroupsByThread(t *testing.T) {
 	}
 	if hub.SessionCount() != 1 {
 		t.Fatalf("拉取历史后应订阅该会话，实际订阅数 %d", hub.SessionCount())
+	}
+}
+
+func TestHistoryTurnStatus(t *testing.T) {
+	cases := []struct {
+		name string
+		turn db.SessionTurn
+		want protocol.TurnStatus
+	}{
+		{name: "running", turn: db.SessionTurn{RecoveryStatus: db.RecoveryStatusRunning}, want: protocol.TurnStatusRunning},
+		{name: "recovering", turn: db.SessionTurn{RecoveryStatus: db.RecoveryStatusRecovering}, want: protocol.TurnStatusRunning},
+		{name: "completed", turn: db.SessionTurn{IsCompleted: true, RecoveryStatus: db.RecoveryStatusCompleted}, want: protocol.TurnStatusCompleted},
+		{name: "interrupted", turn: db.SessionTurn{IsCompleted: true, RecoveryStatus: db.RecoveryStatusInterrupted}, want: protocol.TurnStatusInterrupted},
+		{name: "failed", turn: db.SessionTurn{IsCompleted: true, RecoveryStatus: db.RecoveryStatusFailed}, want: protocol.TurnStatusFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := historyTurnStatus(tc.turn); got != tc.want {
+				t.Fatalf("状态不符合预期: got=%s want=%s", got, tc.want)
+			}
+		})
 	}
 }
 

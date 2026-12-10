@@ -705,7 +705,7 @@ WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根
     {
       "threadID": "th-2", "sessionID": "ws_web_c2", "agent": "codex",
       "title": "分析昨天良率", "preview": "生产良率为 98.2%，主要瓶颈在二号线…",
-      "turns": 6, "completed": true,
+      "turns": 6,
       "createdAt": 1761432000000, "lastUpdate": 1761435600000,
       "usage": {"total": {"totalTokens": 18342, "inputTokens": 15000, "cachedInputTokens": 9000,
                           "cacheWriteInputTokens": 0, "outputTokens": 3342, "reasoningOutputTokens": 620}}
@@ -729,7 +729,7 @@ WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根
 - `title` 取首轮提问（按 40 字符截断）；该轮只有媒体时为空，前端用「图片消息」之类的兜底文案
 - `preview` 取末轮回答（80 字符）
 - `turns` 是轮次数量，不需要再拉详情就能显示「共 N 轮」
-- `completed=false` 表示末轮没有正常结束（被中断或仍在跑）
+- 列表只展示摘要，不返回末轮执行状态；需要判断是否仍在生成时打开 `session.history` 看轮次 `status`。
 - `isdel=1` 的 thread 不进入列表、历史轮次与回放事件查询
 - `usage.total` 是该对话的累计 token 用量；从未产生过用量时整个 `usage` 字段省略，前端不要显示「0 tokens」
 - 只返回当前用户自己的对话：归属过滤在 SQL 里通过 `sessions` 表关联完成，不能靠 `session_id` 前缀匹配——会话键里的下划线在 `LIKE` 里是通配符，`ws_alice_` 会误命中 `ws-alice_`
@@ -781,7 +781,7 @@ WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根
       "usage": {"total": {"totalTokens": 18342, "inputTokens": 15000, "outputTokens": 3342}},
       "turns": [
         {"seq": 12, "reqID": "r1", "threadID": "th-1", "turnID": "tu-1", "agent": "codex",
-         "question": "分析昨天良率", "answer": "生产良率为 98.2%", "completed": true,
+         "question": "分析昨天良率", "answer": "生产良率为 98.2%", "status": "completed",
          "createdAt": 1761432000000, "completedAt": 1761432120000,
          "usage": {"last": {"totalTokens": 120, "inputTokens": 100, "outputTokens": 20},
                    "modelContextWindow": 200000}}
@@ -799,7 +799,7 @@ WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根
 - `limit`：0 用默认 200，负数取全量（上限 1000），超过 1000 会被截断。
 - `hasMore` 是保守判断（本页条数达到 limit 即为 true），翻页以返回空列表为准。
 - `question` 只有媒体时是媒体 JSON，前端需要兜底展示。
-- `completed=false` 的轮次表示请求已落库但未完成（例如进程重启导致中断），可展示为「已中断」。
+- `status` 取 `running | completed | interrupted | failed`；`running` 表示仍在生成，前端应保留流式占位并继续接收后续帧。
 - 补发基于**数据库轮次**而非事件缓冲：断线期间正在生成的那一轮不补逐帧内容，重连后由后续事件或 `message_completed` 覆盖收敛。
 - `usage` 分两级：`threads[].usage.total` 是对话累计，`turns[].usage.last` 是该轮消耗（另含 `modelContextWindow`）；没有用量记录时字段省略。`frames` 里不重放 `token_usage`，用量看这两处即可。
 - `turns[].source` 记录该轮任务的来源渠道与账号，历史用户消息据此显示动态来源。

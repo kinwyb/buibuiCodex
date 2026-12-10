@@ -239,7 +239,7 @@ func toHistoryTurns(list []db.SessionTurn) []protocol.HistoryTurn {
 			Agent:     t.Agent,
 			Question:  t.Question,
 			Answer:    t.Answer,
-			Completed: t.IsCompleted,
+			Status:    historyTurnStatus(t),
 			CreatedAt: millis(t.CreatedAt),
 		}
 		if t.SourceChannel != "" {
@@ -255,4 +255,19 @@ func toHistoryTurns(list []db.SessionTurn) []protocol.HistoryTurn {
 		out = append(out, item)
 	}
 	return out
+}
+
+// historyTurnStatus 把执行层状态收敛成前端可直接消费的轮次状态。
+// running / recovering 对界面都是「仍在生成」，不再区分。
+func historyTurnStatus(t db.SessionTurn) protocol.TurnStatus {
+	switch t.RecoveryStatus {
+	case db.RecoveryStatusInterrupted:
+		return protocol.TurnStatusInterrupted
+	case db.RecoveryStatusFailed:
+		return protocol.TurnStatusFailed
+	}
+	if t.IsCompleted {
+		return protocol.TurnStatusCompleted
+	}
+	return protocol.TurnStatusRunning
 }

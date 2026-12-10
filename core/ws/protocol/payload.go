@@ -315,8 +315,6 @@ type SessionListItem struct {
 	Preview string `json:"preview,omitempty"`
 	// Turns 轮次数量
 	Turns int64 `json:"turns"`
-	// Completed 末轮是否正常结束，false 表示被中断或仍在生成
-	Completed bool `json:"completed"`
 	// CreatedAt / LastUpdate 毫秒时间戳
 	CreatedAt  int64 `json:"createdAt"`
 	LastUpdate int64 `json:"lastUpdate"`
@@ -366,21 +364,36 @@ type SessionDeleteResult struct {
 	Deleted  bool   `json:"deleted"`
 }
 
+// TurnStatus 一轮对话的执行状态，给前端直接映射为消息状态。
+type TurnStatus string
+
+const (
+	// TurnStatusRunning 仍在生成（recovering 也归入 running）
+	TurnStatusRunning TurnStatus = "running"
+	// TurnStatusCompleted 正常结束
+	TurnStatusCompleted TurnStatus = "completed"
+	// TurnStatusInterrupted 用户取消或服务停止
+	TurnStatusInterrupted TurnStatus = "interrupted"
+	// TurnStatusFailed 执行失败
+	TurnStatusFailed TurnStatus = "failed"
+)
+
 // HistoryTurn 历史轮次，Seq 可直接作为下一次翻页的 beforeSeq。
 //
 // Question / Answer 是轮次摘要，便于列表页直接渲染；
 // 需要中间过程时看 SessionHistoryResult.Frames，两处内容会有重叠，按需取其一。
 type HistoryTurn struct {
-	Seq         uint   `json:"seq"`
-	ReqID       string `json:"reqID"`
-	ThreadID    string `json:"threadID,omitempty"`
-	TurnID      string `json:"turnID,omitempty"`
-	Agent       string `json:"agent,omitempty"`
-	Question    string `json:"question,omitempty"`
-	Answer      string `json:"answer,omitempty"`
-	Completed   bool   `json:"completed"`
-	CreatedAt   int64  `json:"createdAt"`
-	CompletedAt int64  `json:"completedAt,omitempty"`
+	Seq      uint   `json:"seq"`
+	ReqID    string `json:"reqID"`
+	ThreadID string `json:"threadID,omitempty"`
+	TurnID   string `json:"turnID,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+	Question string `json:"question,omitempty"`
+	Answer   string `json:"answer,omitempty"`
+	// Status 是执行层收敛后的轮次状态；running 时前端要保留 streaming 占位。
+	Status      TurnStatus `json:"status"`
+	CreatedAt   int64      `json:"createdAt"`
+	CompletedAt int64      `json:"completedAt,omitempty"`
 	// Source 本轮任务的来源渠道；普通 Web 轮次为空。
 	Source *TaskSourceData `json:"source,omitempty"`
 	// Usage 本轮 token 用量：只有 Last（本轮）与 ModelContextWindow 有值，

@@ -39,8 +39,8 @@ func TestSessionListReturnsThreads(t *testing.T) {
 			{ThreadID: "t1", SessionID: "ws_web_c1", Agent: "coder", CreateTime: time.UnixMilli(500), LastUpdate: time.UnixMilli(2000)},
 		},
 		summaries: map[string]db.ThreadSummary{
-			"t2": {ThreadID: "t2", Turns: 3, FirstQuestion: "分析良率", LastAnswer: "良率 98.2%", LastCompleted: true},
-			"t1": {ThreadID: "t1", Turns: 1, FirstQuestion: "看下代码", LastAnswer: "", LastCompleted: false},
+			"t2": {ThreadID: "t2", Turns: 3, FirstQuestion: "分析良率", LastAnswer: "良率 98.2%"},
+			"t1": {ThreadID: "t1", Turns: 1, FirstQuestion: "看下代码", LastAnswer: ""},
 		},
 	}
 	reg, hub := newTestRegistryWithTurns(nil, nil, reader)
@@ -62,14 +62,11 @@ func TestSessionListReturnsThreads(t *testing.T) {
 	if first.ThreadID != "t2" || first.SessionID != "ws_web_c2" || first.Agent != "codex" {
 		t.Fatalf("列表项标识不符合预期: %+v", first)
 	}
-	if first.Title != "分析良率" || first.Preview != "良率 98.2%" || first.Turns != 3 || !first.Completed {
+	if first.Title != "分析良率" || first.Preview != "良率 98.2%" || first.Turns != 3 {
 		t.Fatalf("摘要不符合预期: %+v", first)
 	}
 	if first.CreatedAt != 1000 || first.LastUpdate != 3000 {
 		t.Fatalf("时间戳不符合预期: %+v", first)
-	}
-	if result.Items[1].Completed {
-		t.Fatal("末轮未完成时应标记为未完成")
 	}
 
 	// 只能看自己的对话
@@ -120,7 +117,7 @@ func TestSessionListTruncatesLongText(t *testing.T) {
 	reader := &fakeTurnReader{
 		pageThreads: []db.SessionThread{{ThreadID: "t1", SessionID: "s", LastUpdate: time.UnixMilli(1)}},
 		summaries: map[string]db.ThreadSummary{
-			"t1": {Turns: 1, FirstQuestion: longQuestion, LastAnswer: longAnswer, LastCompleted: true},
+			"t1": {Turns: 1, FirstQuestion: longQuestion, LastAnswer: longAnswer},
 		},
 	}
 	reg, hub := newTestRegistryWithTurns(nil, nil, reader)
