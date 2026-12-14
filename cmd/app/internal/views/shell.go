@@ -12,80 +12,91 @@ import (
 
 // Actions 是原生界面触发的页面与配置操作。
 type Actions struct {
-	SetPage               func(state.Page)
-	Reload                func()
-	Environment           string
-	Connection            ConnectionSettings
-	OpenSettings          func()
-	CloseSettings         func()
-	SelectSettingsProfile func(string)
-	AddSettingsProfile    func()
-	DeleteSettingsProfile func()
-	SaveSettings          func()
-	ReloadAgents          func()
-	SelectAgent           func(string)
-	DiscardAgent          func()
-	NewAgent              func()
-	UpdateAgentDraft      func(state.AgentDraft)
-	SaveAgent             func(state.AgentDraft)
-	ActivateAgent         func()
-	AgentSplit            *float32
-	AgentList             *ui.ListState
-	ReloadProviders       func()
-	SelectProvider        func(string)
-	DiscardProvider       func()
-	NewProvider           func()
-	UpdateProviderDraft   func(state.ProviderDraft)
-	SaveProvider          func(state.ProviderDraft)
-	ActivateProvider      func()
-	ProviderSplit         *float32
-	ProviderList          *ui.ListState
-	ReloadMCP             func()
-	SelectMCP             func(string)
-	DiscardMCP            func()
-	NewMCP                func()
-	UpdateMCPDraft        func(state.MCPDraft)
-	SaveMCP               func(state.MCPDraft)
-	DeleteMCP             func()
-	ActivateMCP           func()
-	MCPSplit              *float32
-	MCPList               *ui.ListState
-	ReloadMappings        func()
-	SelectMapping         func(int)
-	DiscardMapping        func()
-	NewMapping            func()
-	UpdateMappingDraft    func(state.MappingDraft)
-	SaveMapping           func(state.MappingDraft)
-	DeleteMapping         func()
-	ActivateMapping       func()
-	MappingSplit          *float32
-	MappingList           *ui.ListState
-	ReloadChannels        func()
-	SetChannelTab         func(int)
-	SelectWxComAccount    func(string)
-	NewWxComAccount       func()
-	DeleteWxComAccount    func(string)
-	SelectBinding         func(int)
-	NewBinding            func()
-	DeleteBinding         func(int)
-	UpdateChannelsDraft   func(state.ChannelsDraft)
-	DiscardChannels       func()
-	SaveChannels          func()
-	ActivateChannels      func()
-	ChannelSplit          *float32
-	WxComList             *ui.ListState
-	BindingList           *ui.ListState
-	ReloadRuntime         func()
-	UpdateRuntimeDraft    func(state.RuntimeDraft)
-	DiscardRuntime        func()
-	SaveRuntime           func()
-	ActivateRuntime       func()
-	ReloadHistory         func()
-	SelectHistory         func(uint64)
-	RequestHistory        func(uint64)
-	CancelHistory         func()
-	ActivateHistory       func()
-	HistoryList           *ui.ListState
+	SetPage                 func(state.Page)
+	Reload                  func()
+	Environment             string
+	Connection              ConnectionSettings
+	OpenSettings            func()
+	CloseSettings           func()
+	SelectSettingsProfile   func(string)
+	AddSettingsProfile      func()
+	DeleteSettingsProfile   func()
+	SaveSettings            func()
+	ReloadAgents            func()
+	SelectAgent             func(string)
+	DiscardAgent            func()
+	NewAgent                func()
+	UpdateAgentDraft        func(state.AgentDraft)
+	SaveAgent               func(state.AgentDraft)
+	ActivateAgent           func()
+	AgentSplit              *float32
+	AgentList               *ui.ListState
+	ReloadProviders         func()
+	SelectProvider          func(string)
+	DiscardProvider         func()
+	NewProvider             func()
+	UpdateProviderDraft     func(state.ProviderDraft)
+	SaveProvider            func(state.ProviderDraft)
+	ActivateProvider        func()
+	ProviderSplit           *float32
+	ProviderList            *ui.ListState
+	ReloadMCP               func()
+	SelectMCP               func(string)
+	DiscardMCP              func()
+	NewMCP                  func()
+	UpdateMCPDraft          func(state.MCPDraft)
+	SaveMCP                 func(state.MCPDraft)
+	DeleteMCP               func()
+	ActivateMCP             func()
+	MCPSplit                *float32
+	MCPList                 *ui.ListState
+	ReloadMappings          func()
+	SelectMapping           func(int)
+	DiscardMapping          func()
+	NewMapping              func()
+	UpdateMappingDraft      func(state.MappingDraft)
+	SaveMapping             func(state.MappingDraft)
+	DeleteMapping           func()
+	ActivateMapping         func()
+	MappingSplit            *float32
+	MappingList             *ui.ListState
+	ReloadChannels          func()
+	SetChannelTab           func(int)
+	SelectWxComAccount      func(string)
+	NewWxComAccount         func()
+	DeleteWxComAccount      func(string)
+	SelectBinding           func(int)
+	NewBinding              func()
+	DeleteBinding           func(int)
+	UpdateChannelsDraft     func(state.ChannelsDraft)
+	DiscardChannels         func()
+	SaveChannels            func()
+	ActivateChannels        func()
+	ChannelSplit            *float32
+	WxComList               *ui.ListState
+	BindingList             *ui.ListState
+	ReloadTasks             func()
+	SelectTask              func(string)
+	DiscardTask             func()
+	NewTask                 func()
+	UpdateTaskDraft         func(state.TaskDraft)
+	UpdateTaskSessionFilter func(string, string)
+	SearchTaskSessions      func()
+	SaveTask                func(state.TaskDraft)
+	DeleteTask              func()
+	TaskSplit               *float32
+	TaskList                *ui.ListState
+	ReloadRuntime           func()
+	UpdateRuntimeDraft      func(state.RuntimeDraft)
+	DiscardRuntime          func()
+	SaveRuntime             func()
+	ActivateRuntime         func()
+	ReloadHistory           func()
+	SelectHistory           func(uint64)
+	RequestHistory          func(uint64)
+	CancelHistory           func()
+	ActivateHistory         func()
+	HistoryList             *ui.ListState
 }
 
 // Shell 构建 Sidebar、Toolbar 和当前页面。
@@ -122,6 +133,8 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 					mappingsPage(c, s.Mappings, actions)
 				case state.PageChannels:
 					channelsPage(c, s.Channels, actions)
+				case state.PageTasks:
+					tasksPage(c, s.Tasks, actions)
 				case state.PageRuntime:
 					runtimePage(c, s.Runtime, actions)
 				case state.PageHistory:
@@ -131,7 +144,7 @@ func Shell(c *ui.Context, s state.Snapshot, actions Actions) {
 				}
 			}
 			switch s.Page {
-			case state.PageAgents, state.PageProviders, state.PageMCP, state.PageMappings, state.PageChannels, state.PageHistory:
+			case state.PageAgents, state.PageProviders, state.PageMCP, state.PageMappings, state.PageChannels, state.PageTasks, state.PageHistory:
 				ui.Column(c).FillWidth().Grow(1).Padding(26, 30).Gap(20).Children(pageContent)
 			default:
 				ui.Scroll(c).FillWidth().Grow(1).Children(func() {
@@ -167,6 +180,7 @@ func sidebar(c *ui.Context, page *state.Page, environment string, actions Action
 				ui.SidebarItem(c, string(state.PageMCP), iconMCP, "MCP")
 				ui.SidebarItem(c, string(state.PageMappings), iconSettings, "用户映射")
 				ui.SidebarItem(c, string(state.PageChannels), iconChannel, "Channel")
+				ui.SidebarItem(c, string(state.PageTasks), iconTask, "定时任务")
 				ui.SidebarItem(c, string(state.PageRuntime), iconRuntime, "运行参数")
 				ui.SidebarItem(c, string(state.PageHistory), iconHistory, "发布历史")
 			})
@@ -188,6 +202,10 @@ func sidebar(c *ui.Context, page *state.Page, environment string, actions Action
 
 func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 	t := c.Theme()
+	if s.Page == state.PageTasks {
+		tasksToolbar(c, s, actions)
+		return
+	}
 	active, running, loaded, waitingRestart := revisionState(s)
 	dirty, candidate := modulePublishState(s)
 	reload := actions.Reload
@@ -253,6 +271,27 @@ func toolbar(c *ui.Context, s state.Snapshot, actions Actions) {
 	}).FillWidth().Padding(8, 18).Label("版本与发布状态")
 }
 
+func tasksToolbar(c *ui.Context, s state.Snapshot, actions Actions) {
+	t := c.Theme()
+	ui.Toolbar(c, func() {
+		ui.Text(c, "定时任务").Bold()
+		ui.Text(c, "·").TextColor(t.TextMuted)
+		ui.Text(c, "修改后立即生效").TextColor(t.TextMuted)
+		if s.Tasks.Loaded {
+			ui.Text(c, "·").TextColor(t.TextMuted)
+			ui.Textf(c, "%d 个任务", len(s.Tasks.Tasks)).TextColor(t.TextMuted)
+		}
+		if s.Tasks.Dirty {
+			ui.Text(c, "未保存").Bold().TextColor(t.Warning)
+		}
+		ui.Spacer(c)
+		disabled := s.Tasks.Loading || s.Tasks.Busy || s.Tasks.Dirty
+		if ui.Button(c, "刷新").Disabled(disabled).Clicked() && actions.ReloadTasks != nil {
+			actions.ReloadTasks()
+		}
+	}).FillWidth().Padding(8, 18).Label("定时任务状态")
+}
+
 func revisionState(s state.Snapshot) (active, running uint64, loaded, pending bool) {
 	switch {
 	case s.Page == state.PageAgents && s.Agents.Loaded:
@@ -311,6 +350,8 @@ func modulePublishState(s state.Snapshot) (dirty bool, candidate uint64) {
 		return s.Channels.Dirty, s.Channels.CandidateRevision
 	case state.PageRuntime:
 		return s.Runtime.Dirty, s.Runtime.CandidateRevision
+	case state.PageTasks:
+		return s.Tasks.Dirty, 0
 	default:
 		return false, 0
 	}

@@ -19,6 +19,7 @@ type Options struct {
 	Address         string
 	AuthKey         []byte
 	Config          *config.Service
+	Sessions        db.ISession
 	RunningRevision uint64
 	Logger          *slog.Logger
 }
@@ -44,6 +45,9 @@ type Server struct {
 
 	hotMu      sync.RWMutex
 	hotApplier HotApplier
+
+	taskMu sync.RWMutex
+	tasks  TaskService
 }
 
 func New(opts Options) (*Server, error) {
@@ -78,6 +82,19 @@ func (s *Server) hot() HotApplier {
 	return s.hotApplier
 }
 
+// SetTaskService 在定时任务管理器装配完成后注入任务配置入口。
+func (s *Server) SetTaskService(tasks TaskService) {
+	s.taskMu.Lock()
+	s.tasks = tasks
+	s.taskMu.Unlock()
+}
+
+func (s *Server) taskService() TaskService {
+	s.taskMu.RLock()
+	defer s.taskMu.RUnlock()
+	return s.tasks
+}
+
 // RunningRevision 返回当前已完整生效的版本。
 func (s *Server) RunningRevision() uint64 {
 	return s.running.Load()
@@ -91,6 +108,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /admin/v1/config/{module}", s.handleConfigModuleUpdate)
 	mux.HandleFunc("POST /admin/v1/config/revisions/{id}/activate", s.handleActivateRevision)
 	mux.HandleFunc("GET /admin/v1/runtime/config", s.handleRuntimeConfig)
+	mux.HandleFunc("GET /admin/v1/tasks", s.handleTaskList)
+	mux.HandleFunc("GET /admin/v1/tasks/sessions", s.handleTaskSessionSearch)
+	mux.HandleFunc("POST /admin/v1/tasks", s.handleTaskCreate)
+	mux.HandleFunc("PUT /admin/v1/tasks/{id}", s.handleTaskUpdate)
+	mux.HandleFunc("DELETE /admin/v1/tasks/{id}", s.handleTaskDelete)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := s.auth.Authenticate(r); err != nil {
 			if errors.Is(err, ErrAuthReplayed) {

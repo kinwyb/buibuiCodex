@@ -5,13 +5,14 @@ import (
 	"uuid"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Task struct {
 	ID          string   `json:"task_id" gorm:"primaryKey;type:varchar(128)"` // 任务唯一ID
 	Name        string   `json:"name" gorm:"type:varchar(128)"`               // 任务名称
 	Description string   `json:"description" gorm:"type:varchar(128)"`        // 任务描述
-	Enabled     bool     `json:"enabled" gorm:"default:true"`                 // 是否启用
+	Enabled     bool     `json:"enabled"`                                     // 是否启用
 	OneTime     bool     `json:"one_time" gorm:"default:false"`               // 是否为一次性任务
 	Cron        string   `json:"cron" gorm:"type:varchar(30)"`                // 定时配置
 	SessionID   string   `json:"session_id" gorm:"index;type:varchar(128)"`   //session_id
@@ -99,7 +100,7 @@ func (t *taskStorage) Save(ctx context.Context, task *Task) error {
 	if task.ID == "" {
 		task.ID = uuid.NewV4().String()
 	}
-	return t.db.WithContext(ctx).Create(task).Error
+	return t.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Select("*").Create(task).Error
 }
 
 func (t *taskStorage) Delete(ctx context.Context, taskID string) error {

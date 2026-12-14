@@ -80,6 +80,11 @@ func (m *Manager) MessageBus() *bus.MessageBus {
 	return m.bus
 }
 
+// CronManager 返回定时任务管理器，供管理端配置任务。
+func (m *Manager) CronManager() *cron.Manager {
+	return m.cronManager
+}
+
 // log 发布日志到总线
 func (m *Manager) log(ctx context.Context, level, source, message string) {
 	if m.bus == nil {

@@ -40,14 +40,15 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func writeFieldError(w http.ResponseWriter, status int, code, message, path, detail string) {
+	writeFieldErrors(w, status, code, message, []errorField{{Path: path, Message: detail}})
+}
+
+func writeFieldErrors(w http.ResponseWriter, status int, code, message string, fields []errorField) {
 	writeJSON(w, status, errorResponse{
 		Error: errorDetail{
 			Code:    code,
 			Message: message,
-			Fields: []errorField{{
-				Path:    path,
-				Message: detail,
-			}},
+			Fields:  fields,
 		},
 	})
 }

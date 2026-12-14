@@ -202,6 +202,37 @@ type MCPSnapshot struct {
 	PendingRestart    bool
 }
 
+// Task 是定时任务配置。
+type Task struct {
+	ID             string       `json:"task_id"`
+	Name           string       `json:"name"`
+	Description    string       `json:"description"`
+	Enabled        bool         `json:"enabled"`
+	OneTime        bool         `json:"one_time"`
+	Cron           string       `json:"cron"`
+	SessionID      string       `json:"session_id"`
+	Content        string       `json:"content"`
+	NextRun        time.Time    `json:"next_run,omitempty"`
+	Session        *TaskSession `json:"session,omitempty"`
+	SessionMissing bool         `json:"session_missing,omitempty"`
+}
+
+// TaskSession 是定时任务可选的归属会话。
+type TaskSession struct {
+	SessionID  string    `json:"session_id"`
+	Channel    string    `json:"channel"`
+	AccountID  string    `json:"account_id"`
+	ChatID     string    `json:"chat_id"`
+	UserID     string    `json:"user_id"`
+	CreateTime time.Time `json:"create_time"`
+}
+
+// TasksSnapshot 是定时任务列表和可选来源渠道。
+type TasksSnapshot struct {
+	Tasks    []Task
+	Channels []string
+}
+
 // DigitalTwin 是渠道账号的数字分身分流配置。
 type DigitalTwin struct {
 	Enabled         bool              `json:"enabled"`
@@ -679,6 +710,86 @@ func (c *Client) LoadRuntime(ctx context.Context) (RuntimeSnapshot, error) {
 	snap.WorkingRevision = module.Revision
 	snap.PendingRestart = module.PendingRestart
 	return snap, nil
+}
+
+// LoadTasks 读取全部定时任务。
+func (c *Client) LoadTasks(ctx context.Context) (TasksSnapshot, error) {
+	var snapshot TasksSnapshot
+	var data struct {
+		Tasks    []Task   `json:"tasks"`
+		Channels []string `json:"channels"`
+	}
+	if err := c.get(ctx, "/admin/v1/tasks", nil, &data); err != nil {
+		return snapshot, err
+	}
+	snapshot.Tasks = append([]Task(nil), data.Tasks...)
+	snapshot.Channels = append([]string(nil), data.Channels...)
+	return snapshot, nil
+}
+
+// LoadTaskSessions 按来源和用户筛选定时任务的候选会话。
+func (c *Client) LoadTaskSessions(ctx context.Context, channel, userID string, limit int) ([]TaskSession, error) {
+	query := url.Values{}
+	if channel != "" {
+		query.Set("channel", channel)
+	}
+	if userID != "" {
+		query.Set("user_id", userID)
+	}
+	if limit > 0 {
+		query.Set("limit", strconv.Itoa(limit))
+	}
+	var data struct {
+		Sessions []TaskSession `json:"sessions"`
+	}
+	if err := c.get(ctx, "/admin/v1/tasks/sessions", query, &data); err != nil {
+		return nil, err
+	}
+	return append([]TaskSession(nil), data.Sessions...), nil
+}
+
+// SaveTask 创建或更新定时任务，修改立即生效。
+func (c *Client) SaveTask(ctx context.Context, taskID string, task Task) (Task, error) {
+	var saved Task
+	payload, err := json.Marshal(struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Enabled     bool   `json:"enabled"`
+		OneTime     bool   `json:"one_time"`
+		Cron        string `json:"cron"`
+		SessionID   string `json:"session_id"`
+		Content     string `json:"content"`
+	}{
+		Name:        task.Name,
+		Description: task.Description,
+		Enabled:     task.Enabled,
+		OneTime:     task.OneTime,
+		Cron:        task.Cron,
+		SessionID:   task.SessionID,
+		Content:     task.Content,
+	})
+	if err != nil {
+		return saved, fmt.Errorf("编码定时任务: %w", err)
+	}
+	method := http.MethodPost
+	path := "/admin/v1/tasks"
+	if taskID != "" {
+		method = http.MethodPut
+		path += "/" + url.PathEscape(taskID)
+	}
+	if err := c.request(ctx, method, path, nil, payload, 0, &saved); err != nil {
+		return saved, err
+	}
+	return saved, nil
+}
+
+// DeleteTask 删除定时任务。
+func (c *Client) DeleteTask(ctx context.Context, taskID string) error {
+	var result struct {
+		Deleted bool `json:"deleted"`
+	}
+	path := "/admin/v1/tasks/" + url.PathEscape(taskID)
+	return c.request(ctx, http.MethodDelete, path, nil, nil, 0, &result)
 }
 
 // SaveModule 基于 active revision 保存任意配置模块并生成候选版本。

@@ -25,7 +25,7 @@ import (
 )
 
 // 免费开放的工具集
-var pubToolPrefix = []string{"nc", "produce"}
+var pubToolPrefix = []string{"nc", "produce", "plm"}
 
 type Config struct {
 	Name      string            `description:"mcp名称"`

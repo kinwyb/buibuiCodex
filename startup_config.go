@@ -113,6 +113,7 @@ func startAdminServer(ctx context.Context, cfg *config.Config, loaded *loadedRun
 		Address:         cfg.AdminAPI.Address(),
 		AuthKey:         loaded.AdminAuthKey,
 		Config:          loaded.AdminService,
+		Sessions:        loaded.Data.Session(),
 		RunningRevision: loaded.RunningRevision,
 	})
 	if err != nil {

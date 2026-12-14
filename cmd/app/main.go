@@ -39,6 +39,8 @@ type app struct {
 	channelSplit  float32
 	wxComList     ui.ListState
 	bindingList   ui.ListState
+	taskSplit     float32
+	taskList      ui.ListState
 	historyList   ui.ListState
 	win           *mygo.Window
 
@@ -65,6 +67,7 @@ func newApp() *app {
 		mcpSplit:      520,
 		mappingSplit:  520,
 		channelSplit:  500,
+		taskSplit:     460,
 		clientPath:    userDataClientPath,
 		activeProfile: "默认",
 	}
@@ -90,76 +93,87 @@ func (a *app) view(c *ui.Context) {
 			Error:      &a.settingsErr,
 			Path:       &a.settingsPath,
 		},
-		OpenSettings:          a.openConnectionSettings,
-		CloseSettings:         a.closeConnectionSettings,
-		SelectSettingsProfile: a.selectConnectionProfile,
-		AddSettingsProfile:    a.addConnectionProfile,
-		DeleteSettingsProfile: a.deleteConnectionProfile,
-		SaveSettings:          a.saveConnectionSettings,
-		ReloadAgents:          a.reloadAgents,
-		SelectAgent:           a.store.SelectAgent,
-		DiscardAgent:          a.store.DiscardAgentDraft,
-		NewAgent:              a.store.NewAgent,
-		UpdateAgentDraft:      a.store.UpdateAgentDraft,
-		SaveAgent:             a.saveAgent,
-		ActivateAgent:         a.activateAgent,
-		AgentSplit:            &a.agentSplit,
-		AgentList:             &a.agentList,
-		ReloadProviders:       a.reloadProviders,
-		SelectProvider:        a.store.SelectProvider,
-		DiscardProvider:       a.store.DiscardProviderDraft,
-		NewProvider:           a.store.NewProvider,
-		UpdateProviderDraft:   a.store.UpdateProviderDraft,
-		SaveProvider:          a.saveProvider,
-		ActivateProvider:      a.activateProvider,
-		ProviderSplit:         &a.providerSplit,
-		ProviderList:          &a.providerList,
-		ReloadMCP:             a.reloadMCP,
-		SelectMCP:             a.store.SelectMCP,
-		DiscardMCP:            a.store.DiscardMCPDraft,
-		NewMCP:                a.store.NewMCP,
-		UpdateMCPDraft:        a.store.UpdateMCPDraft,
-		SaveMCP:               a.saveMCP,
-		DeleteMCP:             a.deleteMCP,
-		ActivateMCP:           a.activateMCP,
-		MCPSplit:              &a.mcpSplit,
-		MCPList:               &a.mcpList,
-		ReloadMappings:        a.reloadMappings,
-		SelectMapping:         a.store.SelectMapping,
-		DiscardMapping:        a.store.DiscardMappingDraft,
-		NewMapping:            a.store.NewMapping,
-		UpdateMappingDraft:    a.store.UpdateMappingDraft,
-		SaveMapping:           a.saveMapping,
-		DeleteMapping:         a.deleteMapping,
-		ActivateMapping:       a.activateMapping,
-		MappingSplit:          &a.mappingSplit,
-		MappingList:           &a.mappingList,
-		ReloadChannels:        a.reloadChannels,
-		SetChannelTab:         a.store.SetChannelTab,
-		SelectWxComAccount:    a.store.SelectWxComAccount,
-		NewWxComAccount:       a.store.NewWxComAccount,
-		DeleteWxComAccount:    a.store.DeleteWxComAccount,
-		SelectBinding:         a.store.SelectBinding,
-		NewBinding:            a.store.NewBinding,
-		DeleteBinding:         a.store.DeleteBinding,
-		UpdateChannelsDraft:   a.store.UpdateChannelsDraft,
-		DiscardChannels:       a.store.DiscardChannelsDraft,
-		SaveChannels:          a.saveChannels,
-		ActivateChannels:      a.activateChannels,
-		ChannelSplit:          &a.channelSplit,
-		WxComList:             &a.wxComList,
-		BindingList:           &a.bindingList,
-		ReloadRuntime:         a.reloadRuntime,
-		UpdateRuntimeDraft:    a.store.UpdateRuntimeDraft,
-		DiscardRuntime:        a.store.DiscardRuntimeDraft,
-		SaveRuntime:           a.saveRuntime,
-		ActivateRuntime:       a.activateRuntime,
-		ReloadHistory:         a.reloadHistory,
-		SelectHistory:         a.store.SelectHistoryRevision,
-		RequestHistory:        a.store.RequestHistoryActivate,
-		CancelHistory:         a.store.CancelHistoryActivate,
-		ActivateHistory:       a.activateHistory,
-		HistoryList:           &a.historyList,
+		OpenSettings:            a.openConnectionSettings,
+		CloseSettings:           a.closeConnectionSettings,
+		SelectSettingsProfile:   a.selectConnectionProfile,
+		AddSettingsProfile:      a.addConnectionProfile,
+		DeleteSettingsProfile:   a.deleteConnectionProfile,
+		SaveSettings:            a.saveConnectionSettings,
+		ReloadAgents:            a.reloadAgents,
+		SelectAgent:             a.store.SelectAgent,
+		DiscardAgent:            a.store.DiscardAgentDraft,
+		NewAgent:                a.store.NewAgent,
+		UpdateAgentDraft:        a.store.UpdateAgentDraft,
+		SaveAgent:               a.saveAgent,
+		ActivateAgent:           a.activateAgent,
+		AgentSplit:              &a.agentSplit,
+		AgentList:               &a.agentList,
+		ReloadProviders:         a.reloadProviders,
+		SelectProvider:          a.store.SelectProvider,
+		DiscardProvider:         a.store.DiscardProviderDraft,
+		NewProvider:             a.store.NewProvider,
+		UpdateProviderDraft:     a.store.UpdateProviderDraft,
+		SaveProvider:            a.saveProvider,
+		ActivateProvider:        a.activateProvider,
+		ProviderSplit:           &a.providerSplit,
+		ProviderList:            &a.providerList,
+		ReloadMCP:               a.reloadMCP,
+		SelectMCP:               a.store.SelectMCP,
+		DiscardMCP:              a.store.DiscardMCPDraft,
+		NewMCP:                  a.store.NewMCP,
+		UpdateMCPDraft:          a.store.UpdateMCPDraft,
+		SaveMCP:                 a.saveMCP,
+		DeleteMCP:               a.deleteMCP,
+		ActivateMCP:             a.activateMCP,
+		MCPSplit:                &a.mcpSplit,
+		MCPList:                 &a.mcpList,
+		ReloadMappings:          a.reloadMappings,
+		SelectMapping:           a.store.SelectMapping,
+		DiscardMapping:          a.store.DiscardMappingDraft,
+		NewMapping:              a.store.NewMapping,
+		UpdateMappingDraft:      a.store.UpdateMappingDraft,
+		SaveMapping:             a.saveMapping,
+		DeleteMapping:           a.deleteMapping,
+		ActivateMapping:         a.activateMapping,
+		MappingSplit:            &a.mappingSplit,
+		MappingList:             &a.mappingList,
+		ReloadChannels:          a.reloadChannels,
+		SetChannelTab:           a.store.SetChannelTab,
+		SelectWxComAccount:      a.store.SelectWxComAccount,
+		NewWxComAccount:         a.store.NewWxComAccount,
+		DeleteWxComAccount:      a.store.DeleteWxComAccount,
+		SelectBinding:           a.store.SelectBinding,
+		NewBinding:              a.store.NewBinding,
+		DeleteBinding:           a.store.DeleteBinding,
+		UpdateChannelsDraft:     a.store.UpdateChannelsDraft,
+		DiscardChannels:         a.store.DiscardChannelsDraft,
+		SaveChannels:            a.saveChannels,
+		ActivateChannels:        a.activateChannels,
+		ChannelSplit:            &a.channelSplit,
+		WxComList:               &a.wxComList,
+		BindingList:             &a.bindingList,
+		ReloadTasks:             a.reloadTasks,
+		SelectTask:              a.store.SelectTask,
+		DiscardTask:             a.store.DiscardTaskDraft,
+		NewTask:                 a.store.NewTask,
+		UpdateTaskDraft:         a.store.UpdateTaskDraft,
+		UpdateTaskSessionFilter: a.store.UpdateTaskSessionFilter,
+		SearchTaskSessions:      a.searchTaskSessions,
+		SaveTask:                a.saveTask,
+		DeleteTask:              a.deleteTask,
+		TaskSplit:               &a.taskSplit,
+		TaskList:                &a.taskList,
+		ReloadRuntime:           a.reloadRuntime,
+		UpdateRuntimeDraft:      a.store.UpdateRuntimeDraft,
+		DiscardRuntime:          a.store.DiscardRuntimeDraft,
+		SaveRuntime:             a.saveRuntime,
+		ActivateRuntime:         a.activateRuntime,
+		ReloadHistory:           a.reloadHistory,
+		SelectHistory:           a.store.SelectHistoryRevision,
+		RequestHistory:          a.store.RequestHistoryActivate,
+		CancelHistory:           a.store.CancelHistoryActivate,
+		ActivateHistory:         a.activateHistory,
+		HistoryList:             &a.historyList,
 	})
 }
 
@@ -191,6 +205,8 @@ func (a *app) setPage(page state.Page) {
 		a.reloadMappings()
 	case page == state.PageChannels && !a.store.ChannelsLoaded():
 		a.reloadChannels()
+	case page == state.PageTasks && !a.store.TasksLoaded():
+		a.reloadTasks()
 	case page == state.PageRuntime && !a.store.RuntimeLoaded():
 		a.reloadRuntime()
 	case page == state.PageHistory && !a.store.HistoryLoaded():
@@ -707,6 +723,105 @@ func (a *app) activateChannels() {
 		}
 		if err != nil {
 			a.store.FailChannelAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) reloadTasks() {
+	if !a.store.BeginTasksLoad() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err != nil {
+			a.store.FinishTasks(api.TasksSnapshot{}, err)
+		} else {
+			snapshot, loadErr := client.LoadTasks(ctx)
+			a.store.FinishTasks(snapshot, loadErr)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) searchTaskSessions() {
+	filter := a.store.Snapshot().Tasks.SessionFilter
+	if !a.store.BeginTaskSessionSearch() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		var results []api.TaskSession
+		if err == nil {
+			results, err = client.LoadTaskSessions(ctx, filter.Channel, filter.UserID, 100)
+		}
+		a.store.FinishTaskSessionSearch(results, err)
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) saveTask(draft state.TaskDraft) {
+	if !a.store.BeginTaskAction() {
+		return
+	}
+	task := api.Task{
+		ID:          draft.OriginalID,
+		Name:        draft.Name,
+		Description: draft.Description,
+		Enabled:     draft.Enabled,
+		OneTime:     draft.OneTime,
+		Cron:        draft.Cron,
+		SessionID:   draft.SessionID,
+		Content:     draft.Content,
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			var saved api.Task
+			saved, err = client.SaveTask(ctx, draft.OriginalID, task)
+			if err == nil {
+				a.store.FinishTaskSave(saved)
+			}
+		}
+		if err != nil {
+			a.store.FailTaskAction(err)
+		}
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+	}()
+}
+
+func (a *app) deleteTask() {
+	page := a.store.Snapshot().Tasks
+	taskID := page.Selected
+	if taskID == "" || !a.store.BeginTaskAction() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		client, err := a.newClient(ctx)
+		if err == nil {
+			err = client.DeleteTask(ctx, taskID)
+			if err == nil {
+				a.store.FinishTaskDelete(taskID)
+			}
+		}
+		if err != nil {
+			a.store.FailTaskAction(err)
 		}
 		if a.win != nil {
 			a.win.Invalidate()

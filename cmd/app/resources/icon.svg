@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="base" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="1024">
+      <stop offset="0" stop-color="#090e1e"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="286.72" cy="225.28" r="620">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="round">
+      <rect x="76.8" y="76.8" width="870.4" height="870.4" rx="204.8"/>
+    </clipPath>
+    <clipPath id="counter">
+      <circle cx="588.8" cy="599.04" r="84.992"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#round)">
+    <rect x="76.8" y="76.8" width="870.4" height="870.4" fill="url(#base)"/>
+    <rect x="76.8" y="76.8" width="870.4" height="870.4" fill="url(#glow)"/>
+  </g>
+
+  <circle cx="752.64" cy="291.84" r="38.912" fill="#22d3ee"/>
+
+  <g fill="#f8fafc">
+    <rect x="322.56" y="230.4" width="107.52" height="568.32" rx="53.76"/>
+    <circle cx="588.8" cy="599.04" r="199.68"/>
+  </g>
+
+  <g clip-path="url(#counter)">
+    <rect x="503.808" y="514.048" width="169.984" height="169.984" fill="url(#base)"/>
+    <rect x="503.808" y="514.048" width="169.984" height="169.984" fill="url(#glow)"/>
+  </g>
+</svg>

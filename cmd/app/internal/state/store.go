@@ -19,6 +19,7 @@ const (
 	PageMCP       Page = "mcp"
 	PageMappings  Page = "mappings"
 	PageChannels  Page = "channels"
+	PageTasks     Page = "tasks"
 	PageRuntime   Page = "runtime"
 	PageHistory   Page = "history"
 )
@@ -32,6 +33,7 @@ type Snapshot struct {
 	MCP       MCPPage
 	Mappings  MappingPage
 	Channels  ChannelPage
+	Tasks     TaskPage
 	Runtime   RuntimePage
 	History   HistoryPage
 	Loading   bool
@@ -86,6 +88,7 @@ type Store struct {
 	mcp       MCPPage
 	mappings  MappingPage
 	channels  ChannelPage
+	tasks     TaskPage
 	runtime   RuntimePage
 	history   HistoryPage
 	loading   bool
@@ -107,6 +110,7 @@ func (s *Store) Snapshot() Snapshot {
 		MCP:       cloneMCPPage(s.mcp),
 		Mappings:  cloneMappingPage(s.mappings),
 		Channels:  cloneChannelPage(s.channels),
+		Tasks:     cloneTaskPage(s.tasks),
 		Runtime:   cloneRuntimePage(s.runtime),
 		History:   cloneHistoryPage(s.history),
 		Loading:   s.loading,

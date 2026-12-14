@@ -99,6 +99,7 @@ func TestSidebarSwitchesAllModules(t *testing.T) {
 		{"MCP", state.PageMCP},
 		{"用户映射", state.PageMappings},
 		{"Channel", state.PageChannels},
+		{"定时任务", state.PageTasks},
 		{"运行参数", state.PageRuntime},
 		{"发布历史", state.PageHistory},
 		{"概览", state.PageOverview},
@@ -108,6 +109,41 @@ func TestSidebarSwitchesAllModules(t *testing.T) {
 		}
 		if got := a.store.Snapshot().Page; got != ttCase.page {
 			t.Fatalf("click %s chose %q, want %q", ttCase.label, got, ttCase.page)
+		}
+	}
+}
+
+func TestTasksViewShowsListAndEditor(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedTasks(a, api.TasksSnapshot{
+		Tasks: []api.Task{{
+			ID:          "task-1",
+			Name:        "每日报表",
+			Description: "每天生成经营日报",
+			Enabled:     true,
+			Cron:        "0 0 9 * * *",
+			SessionID:   "session-1",
+			Content:     "生成经营日报",
+			NextRun:     time.Now().Add(time.Hour),
+			Session: &api.TaskSession{
+				SessionID: "session-1",
+				Channel:   "wxcom",
+				AccountID: "acc-1",
+				ChatID:    "chat-1",
+				UserID:    "user-1",
+			},
+		}},
+		Channels: []string{"wxcom", "telegram"},
+	})
+	a.store.SetPage(state.PageTasks)
+	tt := ui.NewTester(a.view, 1120, 760)
+
+	for _, text := range []string{
+		"定时任务", "任务列表", "每日报表", "0 0 9 * * *", "来源", "wxcom / user-1",
+		"编辑 每日报表", "用户", "查询会话", "会话 ID", "来源信息", "渠道：wxcom · 账号：acc-1", "session-1 · wxcom · chat-1 · user-1",
+	} {
+		if !tt.HasText(text) {
+			t.Errorf("view has no %q; texts: %q", text, tt.Texts())
 		}
 	}
 }
@@ -1717,6 +1753,13 @@ func seedChannels(a *app, snapshot api.ChannelsSnapshot) {
 		panic("channel load already in progress")
 	}
 	a.store.FinishChannels(snapshot, nil)
+}
+
+func seedTasks(a *app, snapshot api.TasksSnapshot) {
+	if !a.store.BeginTasksLoad() {
+		panic("task load already in progress")
+	}
+	a.store.FinishTasks(snapshot, nil)
 }
 
 func seedRuntime(a *app, snapshot api.RuntimeSnapshot) {

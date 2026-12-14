@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 	"uuid"
@@ -13,6 +14,19 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/robfig/cron/v3"
 )
+
+var taskParser = cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+
+// ValidateCron 校验 6 位秒级 cron 表达式。
+func ValidateCron(expr string) error {
+	if strings.TrimSpace(expr) == "" {
+		return fmt.Errorf("Cron 表达式不能为空")
+	}
+	if _, err := taskParser.Parse(expr); err != nil {
+		return fmt.Errorf("Cron 表达式错误或不支持: %w", err)
+	}
+	return nil
+}
 
 type Manager struct {
 	store      db.ITask
@@ -49,36 +63,47 @@ func (m *Manager) Start() error {
 	return nil
 }
 
-// AddTask 添加任务,负责生成标准 cronExpr（如 "0 0 8 * * *"）和 taskName（如 "clean_log"）
+// AddTask 添加或更新任务。启用任务会立即调度，禁用任务只保存配置。
 func (m *Manager) AddTask(task *db.Task) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	isNew := false
+
 	if task.ID == "" {
 		task.ID = uuid.New().String()
-		isNew = true
+	}
+	if err := ValidateCron(task.Cron); err != nil {
+		return err
 	}
 
-	// 检查是否已存在同名任务，若存在先删除（相当于修改）
+	// 修改时先移除旧调度，再按新配置重新挂载。
 	if oldID, exists := m.jobMap[task.ID]; exists {
 		m.cronEngine.Remove(oldID)
+		delete(m.jobMap, task.ID)
 	}
 
-	// 动态绑定具体的业务逻辑（这里以闭包形式模拟）
-	id, err := m.cronEngine.AddFunc(task.Cron, func() {
-		m.executeRealLogic(task)
-	})
-
-	if err != nil {
-		return fmt.Errorf("添加失败：Cron表达式错误或不支持 -> %v", err)
+	if task.Enabled {
+		id, err := m.cronEngine.AddFunc(task.Cron, func() {
+			m.executeRealLogic(task)
+		})
+		if err != nil {
+			return fmt.Errorf("添加失败：Cron表达式错误或不支持 -> %v", err)
+		}
+		m.jobMap[task.ID] = id
 	}
 
-	// 记录映射关系
-	m.jobMap[task.ID] = id
-	if isNew {
-		m.store.Save(m.ctx, task)
+	if err := m.store.Save(m.ctx, task); err != nil {
+		if id, exists := m.jobMap[task.ID]; exists {
+			m.cronEngine.Remove(id)
+			delete(m.jobMap, task.ID)
+		}
+		return fmt.Errorf("保存定时任务失败: %w", err)
 	}
 	return nil
+}
+
+// SaveTask 创建或更新任务，供管理端调用。
+func (m *Manager) SaveTask(task *db.Task) error {
+	return m.AddTask(task)
 }
 
 // DeleteTask 删除任务
@@ -93,29 +118,29 @@ func (m *Manager) DeleteTask(taskID string) error {
 		// 从映射表中删除
 		delete(m.jobMap, taskID)
 	}
-	m.store.Delete(m.ctx, taskID)
-
-	return nil
+	return m.store.Delete(m.ctx, taskID)
 }
 
-// Tasks 获取所有定时任务
+// Tasks 获取所有定时任务，包括已禁用的任务。
 func (m *Manager) Tasks() (map[string]*db.Task, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	tasks, err := m.store.Load(m.ctx)
-	if err != nil {
-		return nil, err
+	return m.store.Load(m.ctx)
+}
+
+// NextRun 返回启用任务的下一次触发时间。
+func (m *Manager) NextRun(taskID string) (time.Time, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.jobMap[taskID]
+	if !ok {
+		return time.Time{}, false
 	}
-	if len(tasks) == 0 {
-		return nil, nil
+	next := m.cronEngine.Entry(id).Next
+	if next.IsZero() {
+		return time.Time{}, false
 	}
-	taskMap := make(map[string]*db.Task)
-	for taskID, _ := range m.jobMap {
-		if task, ok := tasks[taskID]; ok {
-			taskMap[taskID] = task
-		}
-	}
-	return taskMap, nil
+	return next, true
 }
 
 func (m *Manager) executeRealLogic(task *db.Task) {

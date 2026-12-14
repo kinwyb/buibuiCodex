@@ -104,6 +104,9 @@ func main() {
 		slog.Error("register agents failed ", "error", err)
 		return
 	}
+	if adminServer != nil && manager.CronManager() != nil {
+		adminServer.SetTaskService(manager.CronManager())
+	}
 
 	mcpConfig := runtimeCfg.McpServer
 	mcpConfig.SetDefaults()

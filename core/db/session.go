@@ -240,12 +240,23 @@ type ThreadSummary struct {
 	LastAnswer string
 }
 
+// SessionSearchQuery 是按来源渠道和用户筛选会话的条件。
+type SessionSearchQuery struct {
+	Channel string
+	UserID  string
+	Limit   int
+}
+
 type ISession interface {
 	Init()
 	// SessionSave session 保存
 	SessionSave(ctx context.Context, session *Session) error
 	// SessionQueryByID session 查询
 	SessionQueryByID(ctx context.Context, sessionID string) *Session
+	// SessionSearch 按来源渠道和用户筛选会话，避免一次加载全部会话。
+	SessionSearch(ctx context.Context, query SessionSearchQuery) ([]Session, error)
+	// SessionChannels 返回会话中出现过的来源渠道，用于筛选项。
+	SessionChannels(ctx context.Context) ([]string, error)
 	// ThreadQueryByID 线程信息查询
 	ThreadQueryByID(ctx context.Context, sessionID string) *SessionThread
 	// ThreadSave session codex thread 保存
@@ -306,6 +317,14 @@ func (s *sessionDefautStorage) ThreadQueryByID(ctx context.Context, sessionID st
 
 func (s *sessionDefautStorage) SessionQueryByID(ctx context.Context, sessionID string) *Session {
 	return nil
+}
+
+func (s *sessionDefautStorage) SessionSearch(ctx context.Context, query SessionSearchQuery) ([]Session, error) {
+	return nil, nil
+}
+
+func (s *sessionDefautStorage) SessionChannels(ctx context.Context) ([]string, error) {
+	return nil, nil
 }
 
 func (s *sessionDefautStorage) Init() {
@@ -438,6 +457,42 @@ func (s *sessionStorage) SessionQueryByID(ctx context.Context, sessionID string)
 		return nil
 	}
 	return &ret
+}
+
+func (s *sessionStorage) SessionChannels(ctx context.Context) ([]string, error) {
+	var channels []string
+	err := s.db.WithContext(ctx).Model(&Session{}).
+		Where("channel <> ''").
+		Distinct("channel").
+		Order("channel ASC").
+		Pluck("channel", &channels).Error
+	if err != nil {
+		return nil, err
+	}
+	return channels, nil
+}
+
+func (s *sessionStorage) SessionSearch(ctx context.Context, query SessionSearchQuery) ([]Session, error) {
+	sql := s.db.WithContext(ctx).Model(&Session{})
+	if query.Channel != "" {
+		sql = sql.Where("channel = ?", query.Channel)
+	}
+	if query.UserID != "" {
+		sql = sql.Where("user_id = ?", query.UserID)
+	}
+	limit := query.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	var sessions []Session
+	err := sql.Order("create_time DESC").Limit(limit).Find(&sessions).Error
+	if err != nil {
+		return nil, err
+	}
+	return sessions, nil
 }
 
 func (s *sessionStorage) ThreadQueryByID(ctx context.Context, threadID string) *SessionThread {
