@@ -537,17 +537,6 @@ func (m *Manager) messageHandler(ctx context.Context, state *types.State) {
 	}
 	msg := state.Input
 
-	// 识别定时任务消息
-	//if msg.Metadata != nil && msg.Metadata[meta.KeyFormScheduledTask] == true {
-	//	slog.Info("Scheduled task inbound message routed",
-	//		"task_id", msg.Metadata[meta.KeyScheduledID],
-	//		"task_name", msg.Metadata[meta.KeyScheduledName],
-	//		"channel", msg.Channel,
-	//		"chat_id", msg.ChatID,
-	//		"sender_id", msg.SenderID,
-	//	)
-	//}
-
 	// 仅在 agent 选择阶段持有读锁，避免在 handleInboundMessage（含 agent.Prompt）期间阻塞 RegisterAgent
 	agent, skipAgent, err := m.resolveAgent(ctx, msg)
 	if err != nil {

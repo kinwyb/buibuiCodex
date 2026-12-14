@@ -692,3 +692,34 @@ func TestThreadLimitNormalize(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionSearchMatchesChannelTypePrefix(t *testing.T) {
+	s := newTestSessionStorage(t)
+	ctx := context.Background()
+	for _, session := range []*Session{
+		{SessionID: "s-wx-1", Channel: "wxcom:bot", UserID: "u1", ChatID: "c1"},
+		{SessionID: "s-wx-2", Channel: "wxcom:other", UserID: "u2", ChatID: "c2"},
+		{SessionID: "s-tg", Channel: "telegram", UserID: "u3", ChatID: "c3"},
+		{SessionID: "s-ws", Channel: "ws", UserID: "u1", ChatID: "c4"},
+	} {
+		if err := s.SessionSave(ctx, session); err != nil {
+			t.Fatalf("保存会话失败: %v", err)
+		}
+	}
+
+	got, err := s.SessionSearch(ctx, SessionSearchQuery{Channel: "wxcom"})
+	if err != nil {
+		t.Fatalf("按渠道类型筛选失败: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("按渠道类型应命中 2 个会话，实际 %d: %#v", len(got), got)
+	}
+
+	got, err = s.SessionSearch(ctx, SessionSearchQuery{Channel: "wxcom:bot"})
+	if err != nil {
+		t.Fatalf("按账号筛选失败: %v", err)
+	}
+	if len(got) != 1 || got[0].SessionID != "s-wx-1" {
+		t.Fatalf("按账号应精确定位，实际 %#v", got)
+	}
+}

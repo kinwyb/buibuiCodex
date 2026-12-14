@@ -67,9 +67,13 @@ func (m *Manager) Start() error {
 	if err != nil {
 		return err
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, task := range taskMap {
-		err = m.AddTask(task)
-		if err != nil {
+		if err := ValidateCron(task.Cron); err != nil {
+			return err
+		}
+		if err := m.scheduleLocked(task); err != nil {
 			return err
 		}
 	}
@@ -88,29 +92,30 @@ func (m *Manager) AddTask(task *db.Task) error {
 		return err
 	}
 
+	// 先落库再换调度：保存失败时现有调度保持不动，任务不会静默停跑。
+	if err := m.store.Save(m.ctx, task); err != nil {
+		return fmt.Errorf("保存定时任务失败: %w", err)
+	}
+	return m.scheduleLocked(task)
+}
+
+// scheduleLocked 按任务当前配置挂载或移除调度，调用方需持有 m.mu。
+func (m *Manager) scheduleLocked(task *db.Task) error {
 	// 修改时先移除旧调度，再按新配置重新挂载。
 	if oldID, exists := m.jobMap[task.ID]; exists {
 		m.cronEngine.Remove(oldID)
 		delete(m.jobMap, task.ID)
 	}
-
-	if task.Enabled {
-		id, err := m.cronEngine.AddFunc(task.Cron, func() {
-			m.executeRealLogic(task)
-		})
-		if err != nil {
-			return fmt.Errorf("添加失败：Cron表达式错误或不支持 -> %v", err)
-		}
-		m.jobMap[task.ID] = id
+	if !task.Enabled {
+		return nil
 	}
-
-	if err := m.store.Save(m.ctx, task); err != nil {
-		if id, exists := m.jobMap[task.ID]; exists {
-			m.cronEngine.Remove(id)
-			delete(m.jobMap, task.ID)
-		}
-		return fmt.Errorf("保存定时任务失败: %w", err)
+	id, err := m.cronEngine.AddFunc(task.Cron, func() {
+		m.executeRealLogic(task)
+	})
+	if err != nil {
+		return fmt.Errorf("添加失败：Cron表达式错误或不支持 -> %v", err)
 	}
+	m.jobMap[task.ID] = id
 	return nil
 }
 
@@ -175,6 +180,7 @@ func (m *Manager) executeRealLogic(task *db.Task) {
 		ChatID:    fullTaskInfo.Session.ChatID,
 		ChatType:  types.ChatTypeDirect, // 定时触发固定按私聊下发
 		Content:   task.Content,
+		Metadata:  map[string]any{types.MetadataScheduledTaskID: task.ID},
 		Timestamp: time.Now(),
 	}
 

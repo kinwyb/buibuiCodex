@@ -2,6 +2,7 @@ package cron
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -30,6 +31,18 @@ func (s *staticTaskStore) Delete(context.Context, string) error { return nil }
 
 func (s *staticTaskStore) QueryByID(context.Context, string) (*db.Task, error) {
 	return s.task, nil
+}
+
+type flakyTaskStore struct {
+	*staticTaskStore
+	failSave bool
+}
+
+func (s *flakyTaskStore) Save(ctx context.Context, task *db.Task) error {
+	if s.failSave {
+		return errors.New("db down")
+	}
+	return s.staticTaskStore.Save(ctx, task)
 }
 
 type recordingRouter struct {
@@ -74,6 +87,35 @@ func TestScheduledTaskDeliversThroughChannelRouter(t *testing.T) {
 	}
 	if router.msg.Content != "查询今日订单" {
 		t.Fatalf("content = %q", router.msg.Content)
+	}
+	if router.msg.Metadata[types.MetadataScheduledTaskID] != "task-1" {
+		t.Fatalf("scheduled task metadata = %#v", router.msg.Metadata)
+	}
+}
+
+func TestAddTaskKeepsPreviousScheduleWhenSaveFails(t *testing.T) {
+	store := &flakyTaskStore{staticTaskStore: &staticTaskStore{}}
+	manager := NewManager(context.Background(), store, nil)
+	if err := manager.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Stop()
+
+	task := &db.Task{Name: "每日报表", Enabled: true, Cron: "0 0 9 * * *", SessionID: "session-1", Content: "生成"}
+	if err := manager.SaveTask(task); err != nil {
+		t.Fatalf("save new task: %v", err)
+	}
+	if _, ok := manager.NextRun(task.ID); !ok {
+		t.Fatal("enabled task was not scheduled")
+	}
+
+	store.failSave = true
+	task.Cron = "0 30 8 * * *"
+	if err := manager.SaveTask(task); err == nil {
+		t.Fatal("save failure should be reported")
+	}
+	if _, ok := manager.NextRun(task.ID); !ok {
+		t.Fatal("save failure dropped the previous schedule")
 	}
 }
 

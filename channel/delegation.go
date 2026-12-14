@@ -76,6 +76,12 @@ func digitalTwinErrorText(err error) string {
 	}
 }
 
+// isScheduledInbound 判断消息是否由定时任务等内部触发源产生。
+func isScheduledInbound(msg *types.InputMessage) bool {
+	taskID, _ := msg.Metadata[types.MetadataScheduledTaskID].(string)
+	return taskID != ""
+}
+
 func isStopCommand(content string) bool {
 	switch strings.TrimSpace(strings.ToLower(content)) {
 	case "停止", "stop", "/stop":

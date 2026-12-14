@@ -475,7 +475,8 @@ func (s *sessionStorage) SessionChannels(ctx context.Context) ([]string, error) 
 func (s *sessionStorage) SessionSearch(ctx context.Context, query SessionSearchQuery) ([]Session, error) {
 	sql := s.db.WithContext(ctx).Model(&Session{})
 	if query.Channel != "" {
-		sql = sql.Where("channel = ?", query.Channel)
+		// 渠道列存的是类型加账号（如 wxcom:bot）；按类型筛选时同时命中前缀。
+		sql = sql.Where("channel = ? OR channel LIKE ?", query.Channel, query.Channel+":%")
 	}
 	if query.UserID != "" {
 		sql = sql.Where("user_id = ?", query.UserID)

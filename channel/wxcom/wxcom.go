@@ -216,7 +216,7 @@ func (c *Channel) handleMessage(frame *WsFrame) {
 			if replyErr := c.ReplyMarkdown(
 				context.Background(),
 				frame.Headers["req_id"],
-				"你不在该通道的允许用户列表中，请联系管理员。",
+				channel.SenderNotAllowedText,
 			); replyErr != nil {
 				c.logger.Error("Failed to reply sender rejection", "error", replyErr)
 			}

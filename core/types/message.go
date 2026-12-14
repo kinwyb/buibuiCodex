@@ -211,6 +211,9 @@ const (
 	MetadataNoHistory = "no_history"
 	// MetadataLocale 指定本轮回复语言（如 en-US），agent 会注入一条本轮语言指令
 	MetadataLocale = "locale"
+	// MetadataScheduledTaskID 非空表示消息由定时任务触发，值为任务 ID。
+	// 渠道入口据此区分系统触发与人工消息，例如不把任务内容当停止命令处理。
+	MetadataScheduledTaskID = "scheduled_task_id"
 )
 
 // LocaleLanguages 支持的回复语言：locale => 语言名。

@@ -21,6 +21,10 @@ const (
 // ErrSenderNotAllowed 表示发送者不在通道白名单内。
 var ErrSenderNotAllowed = errors.New("sender is not allowed")
 
+// SenderNotAllowedText 是白名单拒绝时回复给用户的提示。
+// 真人消息和定时任务等内部触发共用同一句提示。
+const SenderNotAllowedText = "你不在该通道的允许用户列表中，请联系管理员。"
+
 // Channel 通道接口
 type Channel interface {
 	// Name 返回通道名称标识 (如 "wxcom", "telegram")
@@ -242,7 +246,8 @@ func (c *BaseChannel) digitalTwinPolicy() DigitalTwinPolicy {
 }
 
 func (c *BaseChannel) tryCancelDigitalTwin(ctx context.Context, msg *types.InputMessage) bool {
-	if !isStopCommand(msg.Content) {
+	// 定时任务内容是待执行指令，不按人工停止命令处理。
+	if isScheduledInbound(msg) || !isStopCommand(msg.Content) {
 		return false
 	}
 	if c.twinEnabled.Load() && c.delegator != nil {

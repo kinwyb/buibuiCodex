@@ -2,6 +2,7 @@ package channel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -241,12 +242,25 @@ func (m *Manager) GetBus() *bus.MessageBus {
 // 走与真人消息一致的入站校验和数字分身分流。
 // 来源不是已注册渠道（例如 ws）时直接投递消息总线。
 func (m *Manager) PublishInbound(ctx context.Context, msg *types.InputMessage) error {
-	if ch, ok := m.Get(msg.Channel); ok {
-		if receiver, ok := ch.(InboundReceiver); ok {
-			return receiver.PublishInbound(ctx, msg)
+	ch, ok := m.Get(msg.Channel)
+	if !ok {
+		return m.bus.PublishInput(ctx, msg)
+	}
+	receiver, ok := ch.(InboundReceiver)
+	if !ok {
+		return m.bus.PublishInput(ctx, msg)
+	}
+	err := receiver.PublishInbound(ctx, msg)
+	if errors.Is(err, ErrSenderNotAllowed) {
+		// 真人消息由渠道适配器回复拒绝提示；内部触发没有适配器现场，
+		// 这里补一条同样的提示，保证用户收到的反馈一致。
+		if sender, ok := ch.(TextSender); ok {
+			if sendErr := sender.SendText(ctx, msg.ChatID, SenderNotAllowedText); sendErr != nil {
+				slog.Warn("发送白名单拒绝提示失败", "channel", msg.Channel, "chat_id", msg.ChatID, "error", sendErr)
+			}
 		}
 	}
-	return m.bus.PublishInput(ctx, msg)
+	return err
 }
 
 // ChannelCount 获取通道数量
