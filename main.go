@@ -163,6 +163,10 @@ func main() {
 		return
 	}
 	defer channelManager.StopAll()
+	// 定时任务只是触发来源：产生的消息重新进入来源渠道的入站链路。
+	if cronManager := manager.CronManager(); cronManager != nil {
+		cronManager.SetInboundRouter(channelManager)
+	}
 	if adminServer != nil && hotRestartDigest != nil {
 		adminServer.SetHotApplier(newRuntimeHotApplier(
 			loaded.RunningRevision,

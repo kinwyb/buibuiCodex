@@ -9,6 +9,8 @@
 
 本 SPEC 定义企业微信消息转在线 Web 执行器的第一阶段实现契约：企业微信私聊消息经身份映射后，投递到指定用户的在线 Web 执行会话；Agent 使用现有 `ui_observe` / `ui_navigate` / `ui_act` 操作业务页面；服务端按 `reqID` 收集最终结果并回复企业微信。
 
+定时任务等内部触发源产生的消息同样进入来源渠道的同一入站入口（`chat_type` 固定为 `direct`），是否委派仍由该渠道账号的分身配置决定。
+
 本轮覆盖只读与可操作两档页面操作、执行器就绪/撤销、精确定向 UI RPC、离线失败、停止当前任务和前后端兼容。持久化任务和微信侧人工确认不在本轮实现范围内。
 
 ### 1.2 PRD Reference
@@ -59,14 +61,18 @@
 ### 2.1 System Context
 
 ```text
-企业微信
-  │ inbound
-  ▼
-wxcom.Channel
-  │ 分身开关 + 私聊 + 白名单 + user_map
-  ▼
-channel.Delegator
-  ▼
+企业微信                     定时任务(cron)
+  │ inbound                    │ InputMessage(chat_type=direct)
+  ▼                            ▼
+wxcom.Channel(协议归一化)   channel.Manager.PublishInbound
+  │                            │ 按 Channel 找注册渠道；找不到直接进 MessageBus
+  └──────────────┬─────────────┘
+                 ▼
+      BaseChannel.PublishInbound
+      │ 分身开关 + 私聊 + 白名单 + user_map
+      ▼
+      channel.Delegator
+      ▼
 core/delegation.Bus
   │ 按 ExecutorType 路由
   ▼
@@ -112,7 +118,8 @@ channel.Manager.SendDelegatedText
 | `delegation.Manager` | 任务登记、结果关联、终态处理和取消映射 | 不绕过 Manager 调 Agent |
 | `channel.Delegator` | 向通道暴露窄委派接口 | 不暴露 WS Hub 或连接对象 |
 | `web executor adapter` | 把通用任务映射到 WS Hub 和执行会话 | 不拥有通用数字分身总线 |
-| `channel.Manager` | 按来源通道发送最终文本 | 不处理 UI RPC |
+| `channel.Manager` | 按来源通道发送最终文本；把内部触发消息交还来源渠道入站 | 不处理 UI RPC |
+| `core/cron` | 定时触发，构造消息并交还渠道路由 | 不直接调用委派、不复制渠道分流逻辑 |
 | `wxcom.Channel` | 判断普通消息还是分身消息、发送即时反馈和停止 | 不直接操作 Hub |
 | `bodaWay executor controller` | 用户开关、ready/unready、撤销状态 | 不以“WS 已连接”代替 ready |
 | `bodaWay ui bridge` | 校验 targetID、按 mode 过滤动作、执行回执 | 不信任旧 rev 或模型构造的 action |
@@ -762,6 +769,23 @@ Delegate(req):
 
 不执行 `preflow`。Agent 在任务中自行调用 `ui_observe` / `ui_navigate`。
 
+#### 内部触发来源（定时任务）
+
+定时任务只作为触发来源，不复制渠道逻辑：
+
+```text
+cron 触发
+  -> 从任务会话取 Channel/AccountID/UserID/ChatID
+  -> InputMessage{ChatType: direct}
+  -> channel.Manager.PublishInbound
+       命中注册渠道 -> BaseChannel.PublishInbound（白名单、default_agent、数字分身分流）
+       未命中（如 ws）-> MessageBus.PublishInput
+```
+
+- 是否委派仍由来源渠道账号的分身配置决定；分身不在线、白名单外等失败提示与真人消息一致。
+- 来源为 `ws` 等非注册渠道时保持原路径，不经过渠道策略。
+- 单次任务在投递后照常删除；委派成功或失败都以渠道消息的受理结果为准。
+
 ### 5.4 Result Relay
 
 Event filter:
@@ -1048,7 +1072,8 @@ digital_twin_reject task_id reason
 | `core/ws/conn` | executor 注册、替换、删除、精确投递、断开清理 |
 | `core/ws/server` | ready/unready 校验、忙碌拒绝、撤销、target UI |
 | `channel/wxcom` | 协议解析、会话类型和媒体归一化；不承载数字分身分流策略 |
-| `channel` | Delegator 注入、SendDelegatedText 路由 |
+| `channel` | Delegator 注入、SendDelegatedText 路由、内部触发消息按渠道名回流 |
+| `core/cron` | 定时消息固定 `chat_type=direct`、经渠道路由、未注入路由时退回消息总线 |
 | `core` | busy terminal/non-terminal 语义 |
 
 ### 9.2 Integration Tests

@@ -237,6 +237,18 @@ func (m *Manager) GetBus() *bus.MessageBus {
 	return m.bus
 }
 
+// PublishInbound 把内部触发源（如定时任务）产生的消息交还给来源渠道，
+// 走与真人消息一致的入站校验和数字分身分流。
+// 来源不是已注册渠道（例如 ws）时直接投递消息总线。
+func (m *Manager) PublishInbound(ctx context.Context, msg *types.InputMessage) error {
+	if ch, ok := m.Get(msg.Channel); ok {
+		if receiver, ok := ch.(InboundReceiver); ok {
+			return receiver.PublishInbound(ctx, msg)
+		}
+	}
+	return m.bus.PublishInput(ctx, msg)
+}
+
 // ChannelCount 获取通道数量
 func (m *Manager) ChannelCount() int {
 	m.mu.RLock()

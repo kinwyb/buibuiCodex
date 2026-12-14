@@ -34,7 +34,15 @@ type Manager struct {
 	jobMap     map[string]cron.EntryID
 	mu         sync.Mutex
 	bus        *bus.MessageBus
+	router     InboundRouter
 	ctx        context.Context
+}
+
+// InboundRouter 把定时任务产生的消息送回所属渠道的入站链路。
+//
+// 由渠道管理器实现；未注入时退回消息总线。
+type InboundRouter interface {
+	PublishInbound(ctx context.Context, msg *types.InputMessage) error
 }
 
 func NewManager(ctx context.Context, store db.ITask, bus *bus.MessageBus) *Manager {
@@ -46,6 +54,11 @@ func NewManager(ctx context.Context, store db.ITask, bus *bus.MessageBus) *Manag
 		bus:        bus,
 		ctx:        ctx,
 	}
+}
+
+// SetInboundRouter 注入渠道入站路由，需在 Start 前调用。
+func (m *Manager) SetInboundRouter(router InboundRouter) {
+	m.router = router
 }
 
 func (m *Manager) Start() error {
@@ -160,12 +173,19 @@ func (m *Manager) executeRealLogic(task *db.Task) {
 		AccountID: fullTaskInfo.Session.AccountID,
 		SenderID:  fullTaskInfo.Session.UserID,
 		ChatID:    fullTaskInfo.Session.ChatID,
+		ChatType:  types.ChatTypeDirect, // 定时触发固定按私聊下发
 		Content:   task.Content,
 		Timestamp: time.Now(),
 	}
 
-	// 发布到 MessageBus
-	if err := m.bus.PublishInput(context.Background(), inbound); err != nil {
+	// 与真人消息走同一条入站链路（白名单、数字分身分流等）；
+	// 未注入路由或来源不是注册渠道时退回消息总线。
+	if m.router != nil {
+		err = m.router.PublishInbound(context.Background(), inbound)
+	} else {
+		err = m.bus.PublishInput(context.Background(), inbound)
+	}
+	if err != nil {
 		slog.Error("Failed to publish scheduled task",
 			"task_id", task.ID,
 			"channel", fullTaskInfo.Session.Channel,

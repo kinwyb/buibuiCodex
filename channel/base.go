@@ -52,6 +52,13 @@ type Channel interface {
 	HandleRequest(ctx context.Context, tp types.SyncMessageType, event *types.Event) (*types.InputMessage, error)
 }
 
+// InboundReceiver 支持把服务端内部触发的消息重新送入渠道入站链路。
+//
+// 定时任务等触发源通过它复用真人消息的白名单校验和数字分身分流。
+type InboundReceiver interface {
+	PublishInbound(ctx context.Context, msg *types.InputMessage) error
+}
+
 // BaseChannelConfig 通道基础配置
 type BaseChannelConfig struct {
 	Enabled    bool     `mapstructure:"enabled" json:"enabled"`
