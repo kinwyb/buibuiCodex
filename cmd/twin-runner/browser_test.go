@@ -395,6 +395,133 @@ func TestBrowserPageCrashRemovesSession(t *testing.T) {
 	}
 }
 
+func TestBrowserKillClearsHealthAndNextOpenRestarts(t *testing.T) {
+	frontend := newStubFrontend(t)
+	cfg := requireBrowserTestConfig(t, frontend.URL+"/")
+	manager := newBrowserTestManager(t, cfg)
+	runner := httptest.NewServer(NewHTTPHandler(cfg, manager, discardLogger()))
+	t.Cleanup(runner.Close)
+	auth := "Bearer " + cfg.Secret
+
+	status, body := liveJSONRequest(t, http.MethodPost, runner.URL+"/v1/sessions/open",
+		`{"userID":"E001","token":"token-E001"}`, auth)
+	if status != http.StatusOK {
+		t.Fatalf("open status = %d body=%s", status, body)
+	}
+	_ = stubResultForUser(t, manager, "E001")
+
+	rb, ok := manager.browser.(*rodBrowser)
+	if !ok {
+		t.Fatalf("browser backend type = %T, want *rodBrowser", manager.browser)
+	}
+	rb.mu.Lock()
+	browserLauncher := rb.launcher
+	oldGeneration := rb.generation
+	rb.mu.Unlock()
+	if browserLauncher == nil {
+		t.Fatal("browser launcher is nil")
+	}
+	browserLauncher.Kill()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		status, body = liveJSONRequest(t, http.MethodGet, runner.URL+"/v1/health", "", "")
+		if status != http.StatusOK {
+			t.Fatalf("health status = %d body=%s", status, body)
+		}
+		var health Health
+		if err := json.Unmarshal([]byte(body), &health); err != nil {
+			t.Fatal(err)
+		}
+		if !health.OK && !health.BrowserConnected && health.Sessions == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("health after browser kill = %+v", health)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	status, body = liveJSONRequest(t, http.MethodGet, runner.URL+"/v1/sessions", "", auth)
+	if status != http.StatusOK {
+		t.Fatalf("sessions status = %d body=%s", status, body)
+	}
+	var sessions sessionsResponse
+	if err := json.Unmarshal([]byte(body), &sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions.Count != 0 || len(sessions.Sessions) != 0 {
+		t.Fatalf("sessions after browser kill = %+v", sessions)
+	}
+
+	status, body = liveJSONRequest(t, http.MethodPost, runner.URL+"/v1/sessions/open",
+		`{"userID":"E001","token":"token-E001-restarted"}`, auth)
+	if status != http.StatusOK {
+		t.Fatalf("reopen after browser kill = %d %s", status, body)
+	}
+	result := stubResultForUser(t, manager, "E001")
+	if result.Token != "token-E001-restarted" {
+		t.Fatalf("restarted page token = %q", result.Token)
+	}
+	rb.mu.Lock()
+	newGeneration := rb.generation
+	rb.mu.Unlock()
+	if newGeneration <= oldGeneration {
+		t.Fatalf("browser generation = %d, want > %d", newGeneration, oldGeneration)
+	}
+}
+
+func TestBrowserContextClosedRemovesSessionAndFreesCapacity(t *testing.T) {
+	frontend := newStubFrontend(t)
+	cfg := requireBrowserTestConfig(t, frontend.URL+"/")
+	cfg.MaxPages = 1
+	manager := newBrowserTestManager(t, cfg)
+
+	if err := manager.Open(context.Background(), OpenRequest{UserID: "A001", Token: "token-A"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = stubResultForUser(t, manager, "A001")
+
+	manager.mu.Lock()
+	rp, ok := manager.sessions["A001"].page.(*rodPage)
+	manager.mu.Unlock()
+	if !ok {
+		t.Fatal("session page is not *rodPage")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := rp.incognito.Context(ctx).Close(); err != nil {
+		t.Fatalf("dispose browser context: %v", err)
+	}
+
+	select {
+	case <-rp.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("disposed context did not signal page done")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		manager.mu.Lock()
+		_, exists := manager.sessions["A001"]
+		manager.mu.Unlock()
+		if !exists {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("disposed context left session in map")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if err := manager.Open(context.Background(), OpenRequest{UserID: "B002", Token: "token-B"}); err != nil {
+		t.Fatalf("open after context loss = %v", err)
+	}
+	if sessions := manager.Sessions(); len(sessions) != 1 || sessions[0].UserID != "B002" {
+		t.Fatalf("sessions after context loss reopen = %+v", sessions)
+	}
+}
+
 func TestBrowserStartTimeoutAndCloseInterrupt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell timeout test is Unix-only")

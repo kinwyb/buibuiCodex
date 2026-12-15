@@ -46,6 +46,11 @@ func serve(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		logger = slog.Default()
 	}
 	sessions := newSessionManager(cfg, newRodBrowser(cfg, logger), logger)
+	return serveWithSessions(ctx, cfg, sessions, logger)
+}
+
+// serveWithSessions 启动 HTTP 控制面，并在 ctx 结束时关闭全部页面与浏览器。
+func serveWithSessions(ctx context.Context, cfg Config, sessions *sessionManager, logger *slog.Logger) error {
 	handler := NewHTTPHandler(cfg, sessions, logger)
 	server := &http.Server{
 		Addr:              cfg.Listen,

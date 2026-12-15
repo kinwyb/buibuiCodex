@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -196,6 +198,9 @@ func TestCapacityExhaustedAndSameUserReplacement(t *testing.T) {
 	if fake.openCount() != 1 {
 		t.Fatalf("OpenPage called %d times, want 1", fake.openCount())
 	}
+	if fake.page(1).isClosed() {
+		t.Fatal("capacity rejection must not close the existing user page")
+	}
 	if err := manager.Open(context.Background(), OpenRequest{UserID: "A001", Token: "tok-2"}); err != nil {
 		t.Fatalf("same-user replacement should free capacity: %v", err)
 	}
@@ -205,8 +210,10 @@ func TestCapacityExhaustedAndSameUserReplacement(t *testing.T) {
 }
 
 func TestOpenFailureLeavesNoSessionAndClosesOldSession(t *testing.T) {
+	cfg := testRunnerConfig()
+	cfg.MaxPages = 1
 	fake := newFakeBrowser()
-	manager := newSessionManager(testRunnerConfig(), fake, discardLogger())
+	manager := newSessionManager(cfg, fake, discardLogger())
 
 	fake.setOpenErr(errors.New("navigation failed"))
 	err := manager.Open(context.Background(), OpenRequest{UserID: "E001", Token: "tok"})
@@ -227,6 +234,11 @@ func TestOpenFailureLeavesNoSessionAndClosesOldSession(t *testing.T) {
 	}
 	if len(manager.Sessions()) != 0 || !fake.page(1).isClosed() {
 		t.Fatal("failed replacement should close old page and leave no session")
+	}
+
+	fake.setOpenErr(nil)
+	if err := manager.Open(context.Background(), OpenRequest{UserID: "B002", Token: "tok-B"}); err != nil {
+		t.Fatalf("open after failed replacement should reuse capacity: %v", err)
 	}
 }
 
@@ -327,6 +339,50 @@ func TestReapExpiresPagesByLifetime(t *testing.T) {
 	manager.Reap(current)
 	if len(manager.Sessions()) != 0 || !fake.page(2).isClosed() {
 		t.Fatal("page B should be expired and closed")
+	}
+}
+
+func TestRunJanitorReapsExpiredSession(t *testing.T) {
+	cfg := testRunnerConfig()
+	cfg.MaxPageLifetimeMinutes = 1
+	fake := newFakeBrowser()
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	manager := newSessionManager(cfg, fake, logger)
+	manager.janitorInterval = 5 * time.Millisecond
+
+	if err := manager.Open(context.Background(), OpenRequest{UserID: "A001", Token: "tok-A"}); err != nil {
+		t.Fatal(err)
+	}
+	manager.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		manager.RunJanitor(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if fake.page(1).isClosed() && len(manager.Sessions()) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("janitor did not reap expired session; logs:\n%s", logs.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if !strings.Contains(logs.String(), "reason=lifetime") {
+		t.Fatalf("janitor reap log missing lifetime reason:\n%s", logs.String())
 	}
 }
 
