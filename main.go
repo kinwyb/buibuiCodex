@@ -93,6 +93,9 @@ func main() {
 
 	manager := core.NewManager(msgBus, dataStorage)
 	defer manager.Stop()
+	// 恢复扫描要等 ws/runner 链路就绪后再放行，避免恢复 turn 的界面工具无传输层。
+	recoveryGate := make(chan struct{})
+	manager.SetRecoveryGate(recoveryGate)
 	// 界面工具（ui_observe / ui_act）：必须在 InitFromConfig 之前注册，
 	// 工具组是 agent 创建时统一挂载的。传输层要等 ws 起来后再注入。
 	uiBridge := core.NewUIBridge()
@@ -135,17 +138,14 @@ func main() {
 	channelManager := channel.NewManager(msgBus)
 	var wsServer *ws.Server
 	var runnerClient *twinrunner.Client
-	var idleManager *twinrunner.IdleManager
+	var runnerObserver *twinrunner.Observer
 	if runtimeCfg.TwinRunner.IsEnabled() {
 		runnerClient = twinrunner.NewClient(runtimeCfg.TwinRunner.BaseURL, runtimeCfg.TwinRunner.Secret, runtimeCfg.TwinRunner.RequestTimeout())
-		closeTwinRunnerAll(runnerClient, "backend_restart", runtimeCfg.TwinRunner.RequestTimeout(), slog.Default())
-		idleManager = twinrunner.NewIdleManager(twinrunner.IdleManagerOptions{
-			Client:    runnerClient,
-			IdleClose: runtimeCfg.TwinRunner.IdleClose(),
-			HasActiveTask: func(userID string) bool {
-				return wsServer != nil && wsServer.HasActiveDelegatedTask(userID)
-			},
-			Logger: slog.Default(),
+		// 页面空闲回收状态由 runner 维护，这里只通过 API 上报任务活动。
+		runnerObserver = twinrunner.NewObserver(twinrunner.ObserverOptions{
+			Client:  runnerClient,
+			Timeout: runtimeCfg.TwinRunner.RequestTimeout(),
+			Logger:  slog.Default(),
 		})
 	}
 	if runtimeCfg.WebSocket != nil && runtimeCfg.WebSocket.Enabled {
@@ -162,26 +162,21 @@ func main() {
 			AgentFiles: manager,
 			Logger:     slog.Default(),
 		}
-		if idleManager != nil {
-			wsOpts.DelegationObserver = idleManager
+		if runnerObserver != nil {
+			wsOpts.DelegationObserver = runnerObserver
 		}
 		wsServer = ws.New(wsOpts)
 	}
 
-	if runnerClient != nil {
-		defer closeTwinRunnerAll(runnerClient, "shutdown", runtimeCfg.TwinRunner.RequestTimeout(), slog.Default())
-	}
-	if idleManager != nil {
-		idleCtx, stopIdle := context.WithCancel(context.Background())
-		defer stopIdle()
-		go idleManager.Run(idleCtx)
-	}
 	delegationBus := delegation.NewBus()
 	if wsServer != nil {
-		if err = registerWebDelegation(delegationBus, wsServer, runtimeCfg.TwinRunner, runnerClient, twinrunner.EDPTokenProvider(), idleManager, slog.Default()); err != nil {
+		var delegationRecovery types.DelegationRecovery
+		delegationRecovery, err = registerWebDelegation(delegationBus, wsServer, runtimeCfg.TwinRunner, runnerClient, twinrunner.EDPTokenProvider(), slog.Default())
+		if err != nil {
 			slog.Error("register web delegation executor failed", "error", err)
 			return
 		}
+		manager.SetDelegationRecovery(delegationRecovery)
 	}
 	channelManager.SetDelegator(delegationBus)
 	channelManager.SetApprovalResolver(uiApprovalGate)
@@ -237,6 +232,8 @@ func main() {
 		slog.Error("start channel failed", "error", err)
 		return
 	}
+	// ws、通道与界面传输层就绪后再放行恢复扫描：数字分身恢复可复用 runner 页面并回发结果。
+	close(recoveryGate)
 
 	// 5. 监听系统中断信号（Ctrl+C 或 SIGTERM），实现优雅退出
 	sigChan := make(chan os.Signal, 1)

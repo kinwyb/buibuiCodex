@@ -14,6 +14,7 @@ const (
 	defaultListen                 = "0.0.0.0:8770"
 	defaultMaxPages               = 8
 	defaultMaxPageLifetimeMinutes = 240
+	defaultIdleCloseMinutes       = 10
 	defaultViewport               = "1440x900"
 	defaultLocale                 = "zh-CN"
 	defaultTimezone               = "Asia/Shanghai"
@@ -29,6 +30,7 @@ type Config struct {
 	BrowserPath            string   `json:"browser_path"`
 	MaxPages               int      `json:"max_pages"`
 	MaxPageLifetimeMinutes int      `json:"max_page_lifetime_minutes"`
+	IdleCloseMinutes       int      `json:"idle_close_minutes"`
 	Viewport               string   `json:"viewport"`
 	Locale                 string   `json:"locale"`
 	Timezone               string   `json:"timezone"`
@@ -41,6 +43,7 @@ func DefaultConfig() Config {
 		Listen:                 defaultListen,
 		MaxPages:               defaultMaxPages,
 		MaxPageLifetimeMinutes: defaultMaxPageLifetimeMinutes,
+		IdleCloseMinutes:       defaultIdleCloseMinutes,
 		Viewport:               defaultViewport,
 		Locale:                 defaultLocale,
 		Timezone:               defaultTimezone,

@@ -57,6 +57,7 @@ func TestHTTPRequiresBearerOnProtectedRoutes(t *testing.T) {
 		body   string
 	}{
 		{http.MethodPost, "/v1/sessions/open", `{"userID":"E001","token":"tok","mode":"read"}`},
+		{http.MethodPost, "/v1/sessions/active", `{"userID":"E001","active":true}`},
 		{http.MethodPost, "/v1/sessions/close", `{"userID":"E001","reason":"idle"}`},
 		{http.MethodPost, "/v1/sessions/close-all", `{"reason":"shutdown"}`},
 		{http.MethodGet, "/v1/sessions", ""},
@@ -119,8 +120,29 @@ func TestHTTPOpenSessionsHealthCloseFlow(t *testing.T) {
 		t.Fatalf("sessions payload = %+v", sessionsPayload)
 	}
 	session := sessionsPayload.Sessions[0]
-	if session.UserID != "E001" || session.ViewerID != "twin-E001" || session.State != "open" || session.OpenedAt.IsZero() {
+	if session.UserID != "E001" || session.ViewerID != "twin-E001" || session.State != "open" || session.OpenedAt.IsZero() || session.LastActiveAt.IsZero() || session.Busy {
 		t.Fatalf("session info = %+v", session)
+	}
+
+	rec = doJSONRequest(handler, http.MethodPost, "/v1/sessions/active",
+		`{"userID":"E001","active":true}`, auth)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` {
+		t.Fatalf("active true = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSONRequest(handler, http.MethodGet, "/v1/sessions", "", auth)
+	decodeBody(t, rec, &sessionsPayload)
+	if len(sessionsPayload.Sessions) != 1 || !sessionsPayload.Sessions[0].Busy {
+		t.Fatalf("sessions after active = %+v", sessionsPayload)
+	}
+	rec = doJSONRequest(handler, http.MethodPost, "/v1/sessions/active",
+		`{"userID":"E001","active":false}`, auth)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("active false = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSONRequest(handler, http.MethodPost, "/v1/sessions/active",
+		`{"userID":"E001_bad","active":true}`, auth)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid active userID status = %d, want 400", rec.Code)
 	}
 
 	rec = doJSONRequest(handler, http.MethodGet, "/v1/health", "", "")

@@ -15,6 +15,9 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.MaxPages != defaultMaxPages || cfg.MaxPageLifetimeMinutes != defaultMaxPageLifetimeMinutes {
 		t.Fatalf("capacity defaults = %d/%d", cfg.MaxPages, cfg.MaxPageLifetimeMinutes)
 	}
+	if cfg.IdleCloseMinutes != defaultIdleCloseMinutes {
+		t.Fatalf("IdleCloseMinutes = %d, want %d", cfg.IdleCloseMinutes, defaultIdleCloseMinutes)
+	}
 	if cfg.Viewport != defaultViewport || cfg.Locale != defaultLocale || cfg.Timezone != defaultTimezone {
 		t.Fatalf("page defaults = %q/%q/%q", cfg.Viewport, cfg.Locale, cfg.Timezone)
 	}

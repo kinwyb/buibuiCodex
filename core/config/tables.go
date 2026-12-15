@@ -79,7 +79,6 @@ func runtimeToTables(runtime *RuntimeConfig, key []byte) (*db.ConfigTables, erro
 	tables.Runtime.TwinRunnerBaseURL = twinRunner.BaseURL
 	tables.Runtime.TwinRunnerSecretCiphertext = twinRunnerSecret
 	tables.Runtime.TwinRunnerReadyTimeoutSeconds = twinRunner.ReadyTimeoutSeconds
-	tables.Runtime.TwinRunnerIdleCloseMinutes = twinRunner.IdleCloseMinutes
 	tables.Runtime.TwinRunnerRequestTimeoutSeconds = twinRunner.RequestTimeoutSeconds
 
 	if runtime.McpServer != nil {
@@ -518,7 +517,6 @@ func tablesToRuntime(tables *db.ConfigTables, key []byte, workspace string) (*Ru
 			BaseURL:               table.TwinRunnerBaseURL,
 			Secret:                twinRunnerSecret,
 			ReadyTimeoutSeconds:   table.TwinRunnerReadyTimeoutSeconds,
-			IdleCloseMinutes:      table.TwinRunnerIdleCloseMinutes,
 			RequestTimeoutSeconds: table.TwinRunnerRequestTimeoutSeconds,
 		}
 	}

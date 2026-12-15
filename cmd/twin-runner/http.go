@@ -53,6 +53,7 @@ func NewHTTPHandler(cfg Config, sessions *sessionManager, logger *slog.Logger) h
 		mux:      http.NewServeMux(),
 	}
 	server.mux.HandleFunc("POST /v1/sessions/open", server.requireAuth(server.handleOpen))
+	server.mux.HandleFunc("POST /v1/sessions/active", server.requireAuth(server.handleActive))
 	server.mux.HandleFunc("POST /v1/sessions/close", server.requireAuth(server.handleClose))
 	server.mux.HandleFunc("POST /v1/sessions/close-all", server.requireAuth(server.handleCloseAll))
 	server.mux.HandleFunc("GET /v1/sessions", server.requireAuth(server.handleSessions))
@@ -112,6 +113,24 @@ func (s *httpServer) handleClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.sessions.Close(req.UserID, req.Reason); err != nil {
+		status, code, message := sessionErrorResponse(err)
+		writeJSON(w, status, errorResponse{OK: false, Error: code, Message: message})
+		return
+	}
+	writeJSON(w, http.StatusOK, okResponse{OK: true})
+}
+
+func (s *httpServer) handleActive(w http.ResponseWriter, r *http.Request) {
+	var req ActiveRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{
+			OK:      false,
+			Error:   "invalid_request",
+			Message: "invalid JSON request body",
+		})
+		return
+	}
+	if err := s.sessions.SetActive(req.UserID, req.Active); err != nil {
 		status, code, message := sessionErrorResponse(err)
 		writeJSON(w, status, errorResponse{OK: false, Error: code, Message: message})
 		return

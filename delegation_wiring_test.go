@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,7 +44,7 @@ func TestRegisterWebDelegationDisabledUsesWebServer(t *testing.T) {
 		return "token-u1", nil
 	})
 
-	if err := registerWebDelegation(bus, web, &config.TwinRunnerConfig{Enabled: false}, nil, tokens, nil, discardSlog()); err != nil {
+	if _, err := registerWebDelegation(bus, web, &config.TwinRunnerConfig{Enabled: false}, nil, tokens, discardSlog()); err != nil {
 		t.Fatalf("registerWebDelegation error = %v", err)
 	}
 	_, err := bus.Delegate(context.Background(), types.DelegationRequest{
@@ -95,7 +94,7 @@ func TestRegisterWebDelegationEnabledUsesRunnerWrapper(t *testing.T) {
 		RequestTimeoutSeconds: 1,
 	}
 	client := twinrunner.NewClient(runner.URL, "runner-secret", time.Second)
-	if err := registerWebDelegation(delegationBus, web, cfg, client, tokens, nil, discardSlog()); err != nil {
+	if _, err := registerWebDelegation(delegationBus, web, cfg, client, tokens, discardSlog()); err != nil {
 		t.Fatalf("registerWebDelegation error = %v", err)
 	}
 	if openCalls.Load() != 0 {
@@ -112,53 +111,5 @@ func TestRegisterWebDelegationEnabledUsesRunnerWrapper(t *testing.T) {
 	}
 	if openCalls.Load() != 1 {
 		t.Fatalf("runner open calls = %d, want 1", openCalls.Load())
-	}
-}
-
-func TestCloseTwinRunnerAllSendsReason(t *testing.T) {
-	for _, reason := range []string{"backend_restart", "shutdown"} {
-		t.Run(reason, func(t *testing.T) {
-			var calls atomic.Int32
-			runner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				if r.Method != http.MethodPost || r.URL.Path != "/v1/sessions/close-all" {
-					t.Errorf("request = %s %s", r.Method, r.URL.Path)
-				}
-				if r.Header.Get("Authorization") != "Bearer runner-secret" {
-					t.Errorf("Authorization = %q", r.Header.Get("Authorization"))
-				}
-				var req twinrunner.CloseAllRequest
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-					t.Errorf("decode close-all: %v", err)
-				}
-				if req.Reason != reason {
-					t.Errorf("close-all reason = %q, want %q", req.Reason, reason)
-				}
-				_, _ = w.Write([]byte(`{"ok":true,"closed":1}`))
-			}))
-			t.Cleanup(runner.Close)
-
-			client := twinrunner.NewClient(runner.URL, "runner-secret", time.Second)
-			closeTwinRunnerAll(client, reason, time.Second, discardSlog())
-			if calls.Load() != 1 {
-				t.Fatalf("close-all calls = %d, want 1", calls.Load())
-			}
-		})
-	}
-}
-
-func TestCloseTwinRunnerAllFailureLogsWarning(t *testing.T) {
-	runner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"ok":false,"error":"open_failed"}`))
-	}))
-	t.Cleanup(runner.Close)
-
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	client := twinrunner.NewClient(runner.URL, "runner-secret", time.Second)
-	closeTwinRunnerAll(client, "shutdown", time.Second, logger)
-	if !bytes.Contains(logs.Bytes(), []byte("WARN")) || !bytes.Contains(logs.Bytes(), []byte("close-all")) {
-		t.Fatalf("close-all failure warning missing:\n%s", logs.String())
 	}
 }

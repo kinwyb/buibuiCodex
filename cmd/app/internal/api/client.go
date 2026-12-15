@@ -402,7 +402,6 @@ type TwinRunner struct {
 	BaseURL               string `json:"base_url"`
 	Secret                string `json:"secret"`
 	ReadyTimeoutSeconds   int    `json:"ready_timeout_seconds"`
-	IdleCloseMinutes      int    `json:"idle_close_minutes"`
 	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
 }
 

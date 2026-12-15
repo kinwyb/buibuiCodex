@@ -257,9 +257,6 @@ func normalizeRuntimeValue(value api.RuntimeValue) api.RuntimeValue {
 	if twinRunner.ReadyTimeoutSeconds <= 0 {
 		twinRunner.ReadyTimeoutSeconds = 10
 	}
-	if twinRunner.IdleCloseMinutes <= 0 {
-		twinRunner.IdleCloseMinutes = 10
-	}
 	if twinRunner.RequestTimeoutSeconds <= 0 {
 		twinRunner.RequestTimeoutSeconds = 15
 	}

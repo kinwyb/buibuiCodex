@@ -13,7 +13,7 @@
 
 - `twin-runner` 控制面 HTTP API、浏览器与每用户 `BrowserContext` 生命周期、初始化脚本注入、容量与兜底回收。
 - `buibuiCodex` 侧 `twin_runner` 配置进入 DB runtime config（含 Secret 加密、模块序列化、校验），`cmd/app` 管理端同步支持编辑。
-- `core/ws/server` 的执行器查询 / 等待 / 任务观察者能力，`core/twinrunner` 的 HTTP 客户端、token 提供方、空闲管理器与 `runnerExecutor` 包装。
+- `core/ws/server` 的执行器查询 / 等待 / 任务观察者能力，`core/twinrunner` 的 HTTP 客户端、token 提供方、活动上报器与 `runnerExecutor` 包装。
 - 错误语义、安全边界、测试与分阶段实施顺序。
 
 不覆盖范围（与设计文档 Non-Goals 一致）：bodaWay 前端改动、token 签发服务、多 runner 集群调度、数字分身权限模型变更、`codex/jsonRpc/schema/`。
@@ -31,13 +31,13 @@
 | FR-4 | 页面脚本执行前注入 `boda_token`、`buibui.agent.executor-enabled`、`buibui.agent.viewer-id`，必要时注入 `window.__BODA_SETTINGS__` |
 | FR-5 | 页面自动连回 WS 注册 `executor.ready`，后端等待就绪后调用现有 `ws.Server.Delegate` |
 | FR-6 | token 无效 / 页面未就绪 / runner 不可达都在有界时间内失败，自动关闭页面并给出明确提示，下次请求重新取 token |
-| FR-7 | 任务进入终态后按 `idle_close_minutes` 自动关闭页面；任务运行中与等待人工确认中不关闭 |
+| FR-7 | runner 根据 `idle_close_minutes` 与 buibuiCodex 经 API 上报的活动状态自动关闭空闲页面；任务运行中与等待人工确认中不关闭 |
 | FR-8 | 员工浏览器抢先 ready 或新执行器接管时，关闭对应 runner 页面并继续使用在线执行器 |
 | FR-9 | runner 为独立应用 `cmd/twin-runner`，独立 `go.mod`，支持独立机器部署，控制接口内网 HTTP + Bearer secret |
 | FR-10 | 后端 `twin_runner` 配置存 DB runtime config（revision / 字段表 / Secret 加密 / 校验），`cmd/app` 运行参数页可编辑 |
 | FR-11 | runner 自身配置独立（配置文件 / 环境变量），不写入 `buibui.json` 与 DB |
 | FR-12 | bodaWay 前端零改动；token 由外部后台签发，runner 不持久化 token、不打印 token 日志 |
-| FR-13 | 容量与兜底：`max_pages` 满返回 429、`max_page_lifetime_minutes` 回收、浏览器崩溃清理、后端启动 `close-all` |
+| FR-13 | 容量与兜底：`max_pages` 满返回 429、`max_page_lifetime_minutes` 回收、浏览器崩溃清理；后端重启保留 runner 页面并在恢复任务时复用 |
 | FR-14 | 默认可回退：`twin_runner.enabled=false` 时行为与现状完全一致 |
 
 ### 1.3 Design Decisions Summary
@@ -52,7 +52,7 @@
 | 页面隔离 | 每用户 `browser.Incognito()` 独立 context + 独立 Page | 同源 `localStorage` 共享，必须按用户隔离 |
 | 登录态注入 | `page.EvalOnNewDocument` 注入 storage 与可选 `__BODA_SETTINGS__` | 页面脚本前生效，前端零改动 |
 | `viewerID` | `twin-<userID>`，超长时 `twin-<sha256 前 16 位>` | 满足 `validUserID`，作为 runner 与员工浏览器区分标识 |
-| 空闲关闭 | 后端 `IdleManager` 计时并调 `close`；runner 另设最大存活兜底 | 任务终态只在后端可见 |
+| 空闲关闭 | runner 会话表维护 `busy` / `lastActiveAt`，buibuiCodex 仅通过 `POST /v1/sessions/active` 上报任务开始/结束；`reap` 在无活动任务且空闲到期时调 `close(idle)` | runner 负责全部页面状态，buibuiCodex 只做 API 调用方 |
 | 后端配置 | DB runtime config 的 `twin_runner` 段，restart-only | 复用 revision、字段表、Secret 加密和管理端 |
 | 管理端 | `cmd/app` 运行参数页新增「数字分身 Runner」分组 | 与 WebSocket / MCP Server 同入口维护 |
 | 前端改动 | 无 | 注入键与现有读取路径完全重合 |
@@ -70,7 +70,7 @@
                │                       │ 无执行器 ─▶ TokenProvider(edp.GetToken)           │
                │                       │            ─▶ twinrunner.Client ──HTTP──┐         │
                │ ws.Server ◀── WS 注册 executor.ready ────────────────────────────────┐   │
-               │  ▲  DelegationObserver ─▶ IdleManager ─┐                           │   │
+               │  ▲  DelegationObserver ─▶ Observer ──HTTP(active)──▶ runner          │   │
                └──┼─────────────────────────────────────┼───────────────────────────┼───┘
                   │ 页面 WS（?token=&viewerID=twin-<uid>）│                           │
         ┌─────────┴────────────────────────────────────┴───────────────────────────┼──────┐
@@ -91,7 +91,7 @@
 | `core/config` | `core/config/twin_runner.go` 等 | `TwinRunnerConfig` 定义、默认值、校验、DB 字段表映射、Secret 路径、模块序列化 |
 | `core/ws/conn` | `core/ws/conn/hub.go` | 执行器变化通知（供 `WaitExecutor` 唤醒） |
 | `core/ws/server` | `core/ws/server/*.go` | `HasActiveExecutor` / `WaitExecutor` / `HasActiveDelegatedTask` / `DelegationObserver` / `DelegationEnabled` |
-| `core/twinrunner` | `core/twinrunner/*.go` | runner HTTP 客户端、`TokenProvider`、`IdleManager`、`runnerExecutor`、`ViewerID` |
+| `core/twinrunner` | `core/twinrunner/*.go` | runner HTTP 客户端（含 `SetActive` / `Sessions`）、`TokenProvider`、`Observer`、`runnerExecutor`、`ViewerID` |
 | `cmd/app` | `cmd/app/internal/{api,state,views}` | 管理端读取/编辑 `twin_runner` 配置 |
 | `channel` | `channel/delegation.go` | 新错误类型到用户提示文案的映射 |
 
@@ -114,7 +114,7 @@ runnerExecutor.Delegate
   │                   ├─ wsServer.WaitExecutor(readyCtx, userID, readyTimeout)
   │                   └─ 返回 ExecutorBinding
   │ 4. binding.TargetID != ViewerID(userID) → Client.Close(userID, "superseded")（best-effort）
-  │ 5. binding.TargetID == ViewerID(userID) → IdleManager.Track(userID)
+  │ 5. binding.TargetID == ViewerID(userID) → runner 会话表已持有页面（buibuiCodex 不保存状态）
   │ 6. wsServer.Delegate(req)
   ▼
 ws.Server.Delegate（现有逻辑）──▶ Agent ──▶ ui.request / ui.response（现有 UI RPC）
@@ -123,7 +123,8 @@ ws.Server.Delegate（现有逻辑）──▶ Agent ──▶ ui.request / ui.re
 任务终态（finished / terminal error / HITL fallback / CancelLatest）
   │ takeDelegatedTask → observer.TaskEnded(userID)
   ▼
-IdleManager：无活动任务且空闲达到 idleClose → Client.Close(userID, "idle")
+Observer.TaskStarted / TaskEnded → Client.SetActive → runner 维护 busy / lastActiveAt
+runner janitor：无活动任务且空闲达到 idle_close_minutes → close(userID, "idle")
 ```
 
 ### 2.4 File Structure
@@ -157,7 +158,7 @@ core/
 ├── twinrunner/                     [NEW]
 │   ├── client.go                   HTTP 客户端、请求/响应类型、错误哨兵
 │   ├── token.go                    TokenProvider、EDP 默认实现
-│   ├── idle.go                     IdleManager
+│   ├── observer.go                 Observer（任务活动上报，无本地状态）
 │   ├── executor.go                 runnerExecutor
 │   ├── viewer.go                   ViewerID(userID)
 │   └── *_test.go
@@ -169,7 +170,7 @@ core/
         ├── executor.go             [MODIFY] ExecutorRevoked 通知
         └── delegation_results.go   [MODIFY] takeDelegatedTask / CancelLatest 触发 TaskEnded
 channel/delegation.go               [MODIFY] 新错误文案
-main.go                             [MODIFY] runner 装配、启动 close-all、退出 close-all
+main.go                             [MODIFY] runner 装配、recovery gate；启动/退出不 close-all
 ```
 
 ---
@@ -186,7 +187,6 @@ main.go                             [MODIFY] runner 装配、启动 close-all、
 | `twin_runner_base_url` | varchar(512) | 空串 | runner 地址，如 `http://127.0.0.1:8770` |
 | `twin_runner_secret_ciphertext` | text | 空 | Bearer secret 密文（沿用 `encryptOptionalSecret`） |
 | `twin_runner_ready_timeout_seconds` | int | not null, 默认 10 | 等待 `executor.ready` 超时 |
-| `twin_runner_idle_close_minutes` | int | not null, 默认 10 | 任务终态后空闲关闭时间 |
 | `twin_runner_request_timeout_seconds` | int | not null, 默认 15 | 调 runner HTTP 接口超时 |
 
 runner 侧不落库；会话表为进程内存：
@@ -206,14 +206,12 @@ type TwinRunnerConfig struct {
 	BaseURL               string `json:"base_url"`
 	Secret                string `json:"secret"`
 	ReadyTimeoutSeconds   int    `json:"ready_timeout_seconds"`
-	IdleCloseMinutes      int    `json:"idle_close_minutes"`
 	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
 }
 
-func (c *TwinRunnerConfig) SetDefaults() // 10 / 10 / 15
+func (c *TwinRunnerConfig) SetDefaults() // 10 / 15
 func (c *TwinRunnerConfig) IsEnabled() bool
 func (c *TwinRunnerConfig) ReadyTimeout() time.Duration
-func (c *TwinRunnerConfig) IdleClose() time.Duration
 func (c *TwinRunnerConfig) RequestTimeout() time.Duration
 ```
 
@@ -277,30 +275,28 @@ type TokenProviderFunc func(ctx context.Context, userID string) (string, error)
 func (f TokenProviderFunc) Token(ctx context.Context, userID string) (string, error)
 func EDPTokenProvider() TokenProvider // 内部调用 edp.GetToken(userID)
 
-type IdleManagerOptions struct {
-	Client        *Client
-	IdleClose     time.Duration
-	ScanPeriod    time.Duration        // 默认 30s
-	HasActiveTask func(userID string) bool
-	Logger        *slog.Logger
+func (c *Client) SetActive(ctx context.Context, userID string, active bool) error
+func (c *Client) Sessions(ctx context.Context) ([]SessionInfo, error)
+
+type ObserverOptions struct {
+	Client  *Client
+	Timeout time.Duration
+	Logger  *slog.Logger
 }
-func NewIdleManager(opts IdleManagerOptions) *IdleManager
-func (m *IdleManager) Run(ctx context.Context)
-func (m *IdleManager) Track(userID string)
-func (m *IdleManager) TaskStarted(userID string)
-func (m *IdleManager) TaskEnded(userID string)
-func (m *IdleManager) ExecutorRevoked(userID, targetID string)
+func NewObserver(opts ObserverOptions) *Observer
+func (o *Observer) TaskStarted(userID string) // POST /v1/sessions/active {active:true}
+func (o *Observer) TaskEnded(userID string)   // POST /v1/sessions/active {active:false}
+func (o *Observer) ExecutorRevoked(userID, targetID string) // twin target 被接管时 close(revoked)
 
 type ExecutorOptions struct {
 	Web            *server.Server
 	Client         *Client
 	Tokens         TokenProvider
-	Idle           *IdleManager
 	ReadyTimeout   time.Duration
 	RequestTimeout time.Duration
 	Logger         *slog.Logger
 }
-func NewExecutor(opts ExecutorOptions) *Executor // 实现 delegation.Executor
+func NewExecutor(opts ExecutorOptions) *Executor // 实现 delegation.Executor 与 types.DelegationRecovery
 ```
 
 #### 3.2.3 `core/ws/server` 增补
@@ -339,6 +335,7 @@ type Config struct {
 	BrowserPath            string   `json:"browser_path"`              // 可空，rod 自动探测
 	MaxPages               int      `json:"max_pages"`                 // 默认 8
 	MaxPageLifetimeMinutes int      `json:"max_page_lifetime_minutes"` // 默认 240
+	IdleCloseMinutes       int      `json:"idle_close_minutes"`        // 默认 10；<=0 关闭空闲回收
 	Viewport               string   `json:"viewport"`                  // 默认 "1440x900"
 	Locale                 string   `json:"locale"`                    // 默认 "zh-CN"
 	Timezone               string   `json:"timezone"`                  // 默认 "Asia/Shanghai"
@@ -375,6 +372,7 @@ type Config struct {
 | Method | Path | 描述 | Auth | Request | Response |
 | --- | --- | --- | --- | --- | --- |
 | POST | `/v1/sessions/open` | 为用户打开页面（同用户已存在则替换） | Bearer | `OpenRequest` | `200 {"ok":true}` |
+| POST | `/v1/sessions/active` | 上报用户是否有进行中的任务（幂等） | Bearer | `ActiveRequest` | `200 {"ok":true}` |
 | POST | `/v1/sessions/close` | 关闭用户页面（幂等） | Bearer | `CloseRequest` | `200 {"ok":true}` |
 | POST | `/v1/sessions/close-all` | 关闭全部页面 | Bearer | `{"reason":"..."}` | `200 {"ok":true,"closed":N}` |
 | GET | `/v1/sessions` | 查询当前会话 | Bearer | — | `200 {"sessions":[...],"count":N,"maxPages":M}` |
@@ -422,23 +420,27 @@ type Config struct {
 
 `reason` 取值：`idle` / `ready_timeout` / `revoked` / `superseded` / `backend_restart` / `shutdown` / `lifetime`。
 
-#### 4.2.3 `POST /v1/sessions/close-all`
+#### 4.2.3 `POST /v1/sessions/active`
+
+请求：`{"userID":"E001","active":true}`。`active=true` 时 runner 标记 `busy=true` 并刷新 `lastActiveAt`；`active=false` 时清除 `busy` 并刷新 `lastActiveAt`（从此刻开始计算空闲）。用户页面不存在时幂等返回成功。
+
+#### 4.2.4 `POST /v1/sessions/close-all`
 
 请求：`{"reason":"backend_restart"}`；响应：`200 {"ok":true,"closed":3}`。
 
-#### 4.2.4 `GET /v1/sessions`
+#### 4.2.5 `GET /v1/sessions`
 
 ```json
 {
   "sessions": [
-    {"userID": "E001", "viewerID": "twin-E001", "state": "open", "openedAt": "2026-12-15T10:00:00+08:00"}
+    {"userID": "E001", "viewerID": "twin-E001", "state": "open", "openedAt": "2026-12-15T10:00:00+08:00", "lastActiveAt": "2026-12-15T10:05:00+08:00", "busy": false}
   ],
   "count": 1,
   "maxPages": 8
 }
 ```
 
-#### 4.2.5 `GET /v1/health`
+#### 4.2.6 `GET /v1/health`
 
 ```json
 {"ok": true, "browserConnected": true, "sessions": 1, "maxPages": 8}
@@ -446,7 +448,7 @@ type Config struct {
 
 浏览器未连接时 `ok=false`、`browserConnected=false`，HTTP 状态仍为 200。
 
-#### 4.2.6 runtime 模块中的 `twin_runner`
+#### 4.2.7 runtime 模块中的 `twin_runner`
 
 ```json
 {
@@ -455,7 +457,6 @@ type Config struct {
     "base_url": "http://127.0.0.1:8770",
     "secret": "[REDACTED]",
     "ready_timeout_seconds": 10,
-    "idle_close_minutes": 10,
     "request_timeout_seconds": 15
   }
 }
@@ -601,27 +602,26 @@ ensure(ctx, userID, mode):
 - `closeWithTimeout` 使用后台 context + `requestTimeout`，失败只记 warn 日志。
 - `single-flight` 的等待方若 `ctx.Done()` 先到，直接返回 `ctx.Err()`，不取消正在执行的 Ensure。
 
-#### 5.1.6 `IdleManager`
+#### 5.1.6 runner 端会话状态与空闲回收
+
+所有 runner 会话状态（页面、`openedAt`、`lastActiveAt`、`busy`、容量、浏览器连接）只保存在 runner 的 `sessions` map 中，buibuiCodex 不保存任何副本。
 
 ```text
-状态：tracked map[userID]time.Time（lastActiveAt），mutex 保护
-Track(userID):            tracked[userID] = now
-TaskStarted(userID):      若 tracked 含 userID → tracked[userID] = now
-TaskEnded(userID):        若 tracked 含 userID → tracked[userID] = now
-ExecutorRevoked(userID, targetID):
-    若 tracked 含 userID 且 targetID == ViewerID(userID):
-        go closeWithTimeout(userID, "revoked"); delete tracked[userID]
-Run(ctx): 每 ScanPeriod（默认 30s）扫描：
-    对 tracked 中每个 userID：
-      if HasActiveTask(userID): continue
-      if now - lastActiveAt < IdleClose: continue
-      err := client.Close(closeCtx, userID, "idle")
-      if err == nil: delete tracked[userID]
-      else: log warn，下一轮重试
+runner session: {userID, viewerID, page, openedAt, lastActiveAt, busy}
+Open:         lastActiveAt = now, busy = false
+SetActive:    busy = active, lastActiveAt = now（页面不存在时幂等）
+Reap(now):    每 30s janitor 扫描：
+    lifetime > 0 且 now - openedAt >= lifetime    → delete + close("lifetime")
+    idle > 0 且 !busy 且 now - lastActiveAt >= idle → delete + close("idle")
+
+buibuiCodex Observer（无状态）:
+    TaskStarted(userID) → go Client.SetActive(userID, true)
+    TaskEnded(userID)   → go Client.SetActive(userID, false)
+    ExecutorRevoked(userID, targetID) → twin target 被接管时 go Client.Close(userID, "revoked")
 ```
 
-- 启动清理：`main.go` 在 runner 启用时 best-effort 调用 `CloseAll(ctx, "backend_restart")`。
-- 退出清理：服务退出时 best-effort 调用 `CloseAll(ctx, "shutdown")`。
+- 启动与退出都不调用 `CloseAll`；页面生命周期由 runner 自己维护，跨 buibuiCodex 重启保留。
+- buibuiCodex 需要 runner 状态时只调 API：`GET /v1/sessions`（恢复前判断页面是否存在）、`POST /v1/sessions/active`（上报活动）、`POST /v1/sessions/close`（被接管清理）。
 
 #### 5.1.7 `DelegationObserver` 触发点
 
@@ -632,6 +632,32 @@ Run(ctx): 每 ScanPeriod（默认 30s）扫描：
 | `ExecutorRevoked(userID, targetID)` | `handleExecutorReady` 中 `SetExecutor` 替换了其他连接 | 参数为被替换绑定的 `TargetID` |
 
 `dropDelegatedTask`（发布失败）不触发 `TaskStarted` / `TaskEnded`。
+
+#### 5.1.8 后端重启恢复（Delegation 持久化 + runner 会话复用）
+
+职责划分：runner 持有页面运行态（BrowserContext / Page / session 表，不落库）；buibuiCodex 持久化业务态（Codex thread/turn + `SessionTurn.Delegation` JSON）。
+
+```text
+后端重启:
+  main 建 Manager，recovery gate 关闭
+  InitFromConfig 启动 Agent/app-server，recovery 卡在 gate 不扫描
+  不再 close-all(backend_restart)；runner 自己维护会话状态与空闲回收
+  wsServer.Start → uiBridge.SetTransport → channelManager.StartAll → close(gate)
+  turnRecovery 扫出带 Delegation 的旧 turn → buildState 还原 Input.Delegation
+  DelegationRecovery.ResumeDelegation:
+    Executor.Ensure(reuseRunner=true):
+      runner /v1/sessions 命中该用户 → 不调用 open，只等页面 WS 重连并 executor.ready
+      等待就绪超时 → close(ready_timeout) 后重新 token + open
+      runner 无该用户页面 → token + open + WaitExecutor
+    ws.Server.RestoreDelegatedTask 重新登记任务（终态回发跟踪）
+  启动 recovery continuation turn（ui_* 工具使用恢复后的 TargetID / Mode / Origin）
+  终态事件 → handleDelegationResult → DelegationReplies 发回原渠道
+```
+
+- 页面 WS 自动重连并重发 `executor.ready`，`viewerID` 稳定为 `twin-<userID>`，所以无需重新 `open`。
+- `open` 是替换语义，恢复路径必须先查 `GET /v1/sessions`，命中就只等待就绪。
+- 无 continuation 的终态（原 turn 已完成 / 失败 / 恢复失败 / 重试次数超限）通过 `ReplyDelegation` 直接回发来源渠道，避免外部用户收不到结果。
+- 启动与退出都不再调用 `close-all`；页面生命周期完全由 runner（`idle_close_minutes`、`max_page_lifetime_minutes`、页面崩溃清理）维护，`close-all` 仅供运维显式清理。
 
 ### 5.2 Validation Rules
 
@@ -646,23 +672,16 @@ Run(ctx): 每 ScanPeriod（默认 30s）扫描：
 
 ### 5.3 State Machine
 
-runner 单用户会话状态：
+runner 单用户会话状态（唯一状态源，全部在 runner 内存）：
 
 ```text
-absent ──open──▶ opening ──导航成功──▶ open ──close(idle/ready_timeout/revoked/superseded/...)──▶ absent
+absent ──open──▶ opening ──导航成功──▶ open(idle) ──任务开始/结束──▶ open(busy/空闲计时)
                      │                  │
-                     └─导航失败──▶ absent  └─浏览器崩溃/context 丢失──▶ absent
+                     └─导航失败──▶ absent  └─崩溃/context 丢失──▶ absent
 open ──再次 open──▶ 关闭旧 context（superseded）──▶ opening ──▶ open
 open ──超过 max_page_lifetime_minutes──▶ absent（reason=lifetime）
-```
-
-后端 `runnerExecutor` / `IdleManager` 的跟踪状态：
-
-```text
-untracked ──WaitExecutor 返回 twin 绑定──▶ tracked(lastActiveAt=now)
-tracked ──TaskStarted / TaskEnded──▶ tracked(lastActiveAt=now)
-tracked ──ExecutorRevoked(twin targetID)──▶ untracked（close revoked）
-tracked ──空闲到期且无活动任务──▶ close(idle) 成功 → untracked
+open(idle, !busy) ──空闲达到 idle_close_minutes──▶ absent（reason=idle）
+open ──人工页面接管 twin 执行器──▶ buibuiCodex 调 close(revoked)──▶ absent
 ```
 
 ### 5.4 Edge Cases
@@ -675,10 +694,11 @@ tracked ──空闲到期且无活动任务──▶ close(idle) 成功 → unt
 | runner 已有该用户页面 | `open` 替换语义：关闭旧 context 后用新 token 重开 |
 | 页面达到 `max_pages` | 返回 429 → `ErrRunnerCapacityExhausted` → 渠道提示启动失败 |
 | 页面中途崩溃 / WS 断开 | Hub 清除执行器；runner 清理会话；后端下次请求重新 `open` |
-| 任务进行中 / 等待审批 | `HasActiveDelegatedTask=true`，IdleManager 不关闭 |
+| 任务进行中 / 等待审批 | buibuiCodex `HasActiveDelegatedTask=true`，Observer 上报 `active=true`，runner `busy=true` 不空闲回收 |
 | `open` 后 `WaitExecutor` 超时 | 必调 `close(ready_timeout)`，避免残留页面 |
-| 后端重启 | 启动 `close-all(backend_restart)` 清理孤儿页面；内存任务已丢失 |
-| runner 重启 | 页面全部丢失；后端下次请求重新 `open` 并等待 ready |
+| 后端重启（runner 存活） | runner 页面与 `busy`/`lastActiveAt` 全部保留；页面 WS 自动重连重发 `executor.ready`；恢复任务通过 `GET /v1/sessions` 复用 runner 会话，不调用 `open`；结果按持久化 `Delegation.Origin` 回发 |
+| 后端重启（runner 也重启） | runner session 表为空；恢复时走 token + `open` 新页面，Codex thread/turn 续跑 |
+| 恢复时等待页面重连超时 | `close(ready_timeout)` 后重新 `open`；仍失败则标记 `failed` 并回发失败原因 |
 | runner 返回 401（secret 不一致） | 归为 `ErrRunnerUnavailable` / `ErrRunnerOpenFailed`，日志记录配置不一致提示（不含 secret） |
 | `userID` 过长 / 含非法字符 | runner 返回 400 `invalid_user_id`；后端侧 `validUserID` 本就不会放行 |
 
@@ -708,7 +728,7 @@ tracked ──空闲到期且无活动任务──▶ close(idle) 成功 → unt
 ### 6.2 Retry Strategy
 
 - `TokenProvider`、`runner.Open`、`WaitExecutor` 在单次请求内**不重试**：失败即返回，由用户下一条消息触发重新申请 token 和重新打开页面。
-- `Close` 失败由 `IdleManager` 下一轮扫描重试；`CloseAll`、`superseded`、`revoked` 的关闭为 best-effort，只记 warn 日志。
+- runner `Reap` 的 `close(idle)` 失败只记 warn 日志，会话已从 map 移除；`CloseAll`、`superseded`、`revoked` 同理为 best-effort。
 - `edp.GetToken` 内部自带 token 缓存与 `/login/userInfo` 校验；runner 不感知其重试细节。
 
 ### 6.3 Failure Modes
@@ -760,7 +780,7 @@ tracked ──空闲到期且无活动任务──▶ close(idle) 成功 → unt
 ### 8.2 Optimization Strategy
 
 - 空闲窗口内复用页面，避免重复启动 Chromium / 登录 / 加载前端。
-- `WaitExecutor` 使用 Hub 通知，不轮询；`IdleManager` 固定 30s 扫描，不做每用户独立 timer。
+- `WaitExecutor` 使用 Hub 通知，不轮询；runner janitor 固定 30s 扫描空闲与存活时间，不做每用户独立 timer。
 - 浏览器进程常驻，`open` 只创建 incognito context 与 page。
 
 ### 8.3 Database Considerations
@@ -781,7 +801,7 @@ tracked ──空闲到期且无活动任务──▶ close(idle) 成功 → unt
 - `Client`：用 `httptest.Server` 覆盖 open 成功 / 429 / 400 / 401 / 500 / 超时；close 幂等；close-all；health；鉴权头正确。
 - `TokenProvider`：fake provider 覆盖成功、返回空串、返回错误 → `ErrTokenUnavailable`；`EDPTokenProvider` 用可替换函数测试包装逻辑。
 - `ViewerID`：测试向量（普通、长 userID、非法字符由调用方拦截）。
-- `IdleManager`：任务中不关、空闲到点关（fake clock 或短周期）、新任务重置计时、close 失败下轮重试、`ExecutorRevoked` 只关 twin targetID、非 tracked 用户不关。
+- runner idle：`SetActive(true)` 时 busy 不关、`SetActive(false)` 重置空闲计时、空闲到点 close(idle)、`ExecutorRevoked` 只关 twin targetID；buibuiCodex `Observer` 只上报活动、不保存状态。
 - `runnerExecutor`：有执行器直通不调 runner；无执行器 open + wait + delegate；ready 超时调用 close 并返回 `ErrRunnerReadyTimeout`；token 失败不调 runner；等待期间员工上线时 close(superseded) 并复用现有执行器；并发 single-flight 只 open 一次；`CancelLatest` 透传。
 
 **`core/ws/server`**
@@ -830,13 +850,13 @@ tracked ──空闲到期且无活动任务──▶ close(idle) 成功 → unt
 | FR-4 | `TestInitScriptInjectedBeforeDocument` | unit/integration | 页面脚本前注入 storage 与 settings |
 | FR-5 | `TestWaitExecutorThenDelegate` | integration | `executor.ready` 后完成委派 |
 | FR-6 | `TestReadyTimeoutClosesSession`、`TestTokenFailureSkipsRunner` | unit | 超时关闭、token 失败不调 runner、文案正确 |
-| FR-7 | `TestIdleManagerClosesIdleUser`、`TestIdleManagerKeepsActiveTask` | unit | 空闲关闭、任务中不关 |
+| FR-7 | `TestReapClosesIdleSessionUnlessBusy`、`TestObserverReportsTaskActivity` | unit | runner 空闲关闭、任务中不关 |
 | FR-8 | `TestExecutorRevokedClosesTwinSession`、`TestExecutorSupersededDuringWait` | unit | 接管 / 抢先上线处理 |
 | FR-9 | `TestRunnerAuthRequiresBearerSecret`、`TestRunnerConfigRequiresSecret` | unit | 鉴权与启动校验 |
 | FR-10 | `TestTwinRunnerConfigRoundTrip`、`TestRuntimeModuleContainsTwinRunner`、`TestAppRuntimeValueSanitizesTwinRunnerSecret` | unit | DB / 模块 / 管理端 |
 | FR-11 | `TestRunnerConfigFileAndEnv` | unit | runner 自身配置加载 |
 | FR-12 | `TestInitScriptDoesNotLogToken` / 代码审查项 | unit/manual | token 不入日志、前端零改动 |
-| FR-13 | `TestRunnerCapacityExhausted`、`TestRunnerLifetimeRecycle`、`TestBackendStartupCloseAll` | unit | 容量、兜底回收、启动清理 |
+| FR-13 | `TestRunnerCapacityExhausted`、`TestRunnerLifetimeRecycle`、`TestResumeDelegationReusesRunnerSession` | unit | 容量、兜底回收、重启恢复复用 |
 | FR-14 | `TestDelegationDisabledBehaviorUnchanged` | unit | 关闭配置时走原逻辑 |
 
 ---
@@ -851,8 +871,8 @@ tracked ──空闲到期且无活动任务──▶ close(idle) 成功 → unt
 | 2 | `core/config` + `core/db`：`TwinRunnerConfig`、字段表、Secret 路径、模块序列化、校验、默认值 | — | `go test ./core/config ./core/db` |
 | 3 | `cmd/app`：`RuntimeValue.TwinRunner`、store 克隆/脱敏、运行参数页分组与测试 | Phase 2 字段 | `cd cmd/app && go test ./...` |
 | 4 | `core/ws/conn` + `core/ws/server`：Hub 通知、`WaitExecutor`、`HasActiveExecutor`、`HasActiveDelegatedTask`、`DelegationEnabled`、`DelegationObserver`、`ValidateDelegationRequest` | — | `go test ./core/ws/...` |
-| 5 | `core/twinrunner`：Client、TokenProvider、ViewerID、IdleManager、runnerExecutor | Phase 4 | `go test ./core/twinrunner/...` |
-| 6 | `main.go` 装配、启动/退出 `close-all`、`channel/delegation.go` 文案、联调与文档更新 | Phase 1/2/4/5 | `go build $(go list ./... \| grep -v '/jsonRpc/schema')`、`go vet ...`、`go test ./core/twinrunner/... ./core/ws/... ./core/config/... ./channel/...` |
+| 5 | `core/twinrunner`：Client（含 SetActive/Sessions）、TokenProvider、ViewerID、Observer、runnerExecutor | Phase 4 | `go test ./core/twinrunner/...` |
+| 6 | `main.go` 装配与恢复门闩、页面跨重启保留、`channel/delegation.go` 文案、联调与文档更新 | Phase 1/2/4/5 | `go build $(go list ./... \| grep -v '/jsonRpc/schema')`、`go vet ...`、`go test ./core/twinrunner/... ./core/ws/... ./core/config/... ./channel/...` |
 
 ### 10.2 Issue Mapping
 
@@ -881,7 +901,7 @@ tracked ──空闲到期且无活动任务──▶ close(idle) 成功 → unt
 
 ### 11.1 Unresolved Questions
 
-无。设计评审中的技术选型、token 来源、部署形态、默认值与启动清理均已确认（见 `docs/design/twin-runner.md` 的 Confirmed Decisions）。
+无。设计评审中的技术选型、token 来源、部署形态、默认值与重启恢复策略均已确认（见 `docs/design/twin-runner.md` 的 Confirmed Decisions）。
 
 ### 11.2 Technical Risks
 

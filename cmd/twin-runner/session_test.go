@@ -342,6 +342,63 @@ func TestReapExpiresPagesByLifetime(t *testing.T) {
 	}
 }
 
+func TestReapClosesIdleSessionUnlessBusy(t *testing.T) {
+	cfg := testRunnerConfig()
+	cfg.MaxPageLifetimeMinutes = 0
+	cfg.IdleCloseMinutes = 10
+	fake := newFakeBrowser()
+	var logs bytes.Buffer
+	manager := newSessionManager(cfg, fake, slog.New(slog.NewTextHandler(&logs, nil)))
+	current := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	manager.now = func() time.Time { return current }
+
+	if err := manager.Open(context.Background(), OpenRequest{UserID: "A001", Token: "tok-A"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 任务进行中：超过 idle_close 也不能关闭页面。
+	if err := manager.SetActive("A001", true); err != nil {
+		t.Fatal(err)
+	}
+	current = current.Add(15 * time.Minute)
+	manager.Reap(current)
+	if len(manager.Sessions()) != 1 || fake.page(1).isClosed() {
+		t.Fatalf("busy 页面不应被空闲回收: %+v", manager.Sessions())
+	}
+
+	// 任务结束：重置活跃时间，未到 idle_close 不关闭。
+	if err := manager.SetActive("A001", false); err != nil {
+		t.Fatal(err)
+	}
+	current = current.Add(9 * time.Minute)
+	manager.Reap(current)
+	if len(manager.Sessions()) != 1 || fake.page(1).isClosed() {
+		t.Fatalf("未到空闲时间不应关闭: %+v", manager.Sessions())
+	}
+
+	current = current.Add(2 * time.Minute)
+	manager.Reap(current)
+	if len(manager.Sessions()) != 0 || !fake.page(1).isClosed() {
+		t.Fatal("空闲到期后应关闭页面")
+	}
+	if !strings.Contains(logs.String(), "reason=idle") {
+		t.Fatalf("空闲关闭日志缺少 idle 原因:\n%s", logs.String())
+	}
+}
+
+func TestSetActiveMissingSessionIsIdempotent(t *testing.T) {
+	manager := newSessionManager(testRunnerConfig(), newFakeBrowser(), discardLogger())
+	if err := manager.SetActive("A001", true); err != nil {
+		t.Fatalf("missing session SetActive error = %v", err)
+	}
+	if err := manager.SetActive("A001", false); err != nil {
+		t.Fatalf("missing session SetActive error = %v", err)
+	}
+	if err := manager.SetActive("bad_id", true); !errors.Is(err, ErrInvalidUserID) {
+		t.Fatalf("invalid userID error = %v, want ErrInvalidUserID", err)
+	}
+}
+
 func TestRunJanitorReapsExpiredSession(t *testing.T) {
 	cfg := testRunnerConfig()
 	cfg.MaxPageLifetimeMinutes = 1

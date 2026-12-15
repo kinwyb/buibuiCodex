@@ -155,8 +155,13 @@ func (s *Server) DelegationEnabled() bool {
 
 // HasActiveExecutor 返回用户当前是否有在线 Web 执行器。
 func (s *Server) HasActiveExecutor(userID string) bool {
-	_, ok := s.hub.ActiveExecutor(userID)
+	_, ok := s.ActiveExecutor(userID)
 	return ok
+}
+
+// ActiveExecutor 返回用户当前在线的 Web 执行器绑定。
+func (s *Server) ActiveExecutor(userID string) (conn.ExecutorBinding, bool) {
+	return s.hub.ActiveExecutor(userID)
 }
 
 // ErrWaitExecutorTimeout 等待 Web 执行器就绪超时。

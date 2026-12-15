@@ -1378,7 +1378,6 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 				BaseURL:               "http://127.0.0.1:8770",
 				Secret:                "[REDACTED]",
 				ReadyTimeoutSeconds:   12,
-				IdleCloseMinutes:      13,
 				RequestTimeoutSeconds: 14,
 			},
 			MCPServer: &api.MCPServerConfig{
@@ -1402,7 +1401,7 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 1400)
 	for _, text := range []string{
 		"运行参数", "WebSocket", "基础配置", "Docker 镜像", "数字分身", "页面路由", "MCP Server",
-		"数字分身 Runner", "Base URL", "Secret", "Ready 超时（秒）", "空闲关闭（分钟）", "请求超时（秒）",
+		"数字分身 Runner", "Base URL", "Secret", "Ready 超时（秒）", "请求超时（秒）",
 		"单文件上限（MB）", "最大连接数", "最大动作数", "客户端 ID", "SSO客户端密钥", "已配置", "待重启",
 	} {
 		if !tt.HasText(text) {
@@ -1420,7 +1419,6 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 		page.Draft.Value.TwinRunner.BaseURL != "http://127.0.0.1:8770" ||
 		page.Draft.Value.TwinRunner.Secret != "" ||
 		page.Draft.Value.TwinRunner.ReadyTimeoutSeconds != 12 ||
-		page.Draft.Value.TwinRunner.IdleCloseMinutes != 13 ||
 		page.Draft.Value.TwinRunner.RequestTimeoutSeconds != 14 ||
 		page.Draft.Value.MCPServer.ClientSecret != "" {
 		t.Fatalf("runtime draft retained redacted secrets or lost twin runner: %+v", page.Draft.Value)
@@ -1439,7 +1437,6 @@ func TestRuntimeValueWritesSecretsAndClears(t *testing.T) {
 					BaseURL:               "http://127.0.0.1:8770",
 					Secret:                "new-runner-secret",
 					ReadyTimeoutSeconds:   10,
-					IdleCloseMinutes:      10,
 					RequestTimeoutSeconds: 15,
 				},
 				MCPServer: &api.MCPServerConfig{ClientSecret: "new-client-secret"},
@@ -1612,7 +1609,7 @@ func TestRuntimeFormEditsReachStore(t *testing.T) {
 		RunningRevision: 23,
 		Value: api.RuntimeValue{
 			WebSocket:  &api.WebSocket{PageRouter: &api.PageRouter{Model: "decision-model-preview"}},
-			TwinRunner: &api.TwinRunner{ReadyTimeoutSeconds: 10, IdleCloseMinutes: 10, RequestTimeoutSeconds: 15},
+			TwinRunner: &api.TwinRunner{ReadyTimeoutSeconds: 10, RequestTimeoutSeconds: 15},
 			MCPServer:  &api.MCPServerConfig{},
 		},
 	})
@@ -1686,7 +1683,6 @@ func TestRuntimeViewSavesTwinRunnerSecretAndClears(t *testing.T) {
 				BaseURL:               "http://127.0.0.1:8770",
 				Secret:                "[REDACTED]",
 				ReadyTimeoutSeconds:   10,
-				IdleCloseMinutes:      10,
 				RequestTimeoutSeconds: 15,
 			},
 			MCPServer: &api.MCPServerConfig{},
@@ -1703,7 +1699,6 @@ func TestRuntimeViewSavesTwinRunnerSecretAndClears(t *testing.T) {
 	draft.Value.TwinRunner.BaseURL = "http://runner.internal:8770"
 	draft.Value.TwinRunner.Secret = "runner-secret-ui"
 	draft.Value.TwinRunner.ReadyTimeoutSeconds = 11
-	draft.Value.TwinRunner.IdleCloseMinutes = 12
 	draft.Value.TwinRunner.RequestTimeoutSeconds = 13
 	a.store.UpdateRuntimeDraft(draft)
 	tt.Frame()
@@ -1721,7 +1716,6 @@ func TestRuntimeViewSavesTwinRunnerSecretAndClears(t *testing.T) {
 		first.Value.TwinRunner.Secret != "" ||
 		first.Value.TwinRunner.BaseURL != "http://runner.internal:8770" ||
 		first.Value.TwinRunner.ReadyTimeoutSeconds != 11 ||
-		first.Value.TwinRunner.IdleCloseMinutes != 12 ||
 		first.Value.TwinRunner.RequestTimeoutSeconds != 13 ||
 		first.Secrets["twin_runner.secret"] != "runner-secret-ui" ||
 		len(first.ClearSecrets) != 0 {

@@ -151,3 +151,47 @@ func TestClientNetworkAndTimeoutErrors(t *testing.T) {
 		t.Fatalf("error leaked token: %v", err)
 	}
 }
+
+func TestClientSessions(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/sessions" {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer secret-3" {
+			t.Errorf("Authorization = %q", r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write([]byte(`{"sessions":[{"userID":"E001","viewerID":"twin-E001","state":"open","openedAt":"2026-12-15T10:00:00Z"}],"count":1,"maxPages":4}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	client := NewClient(srv.URL, "secret-3", time.Second)
+	sessions, err := client.Sessions(context.Background())
+	if err != nil {
+		t.Fatalf("Sessions error = %v", err)
+	}
+	if len(sessions) != 1 || sessions[0].UserID != "E001" || sessions[0].ViewerID != "twin-E001" || sessions[0].State != "open" {
+		t.Fatalf("Sessions = %+v", sessions)
+	}
+}
+
+func TestClientSetActive(t *testing.T) {
+	var got ActiveRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/sessions/active" || r.Header.Get("Authorization") != "Bearer secret-4" {
+			t.Errorf("request = %s %s auth=%q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode active: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	client := NewClient(srv.URL, "secret-4", time.Second)
+	if err := client.SetActive(context.Background(), "E001", true); err != nil {
+		t.Fatalf("SetActive error = %v", err)
+	}
+	if got.UserID != "E001" || !got.Active {
+		t.Fatalf("ActiveRequest = %+v", got)
+	}
+}

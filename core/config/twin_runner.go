@@ -4,7 +4,6 @@ import "time"
 
 const (
 	DefaultTwinRunnerReadyTimeoutSeconds   = 10
-	DefaultTwinRunnerIdleCloseMinutes      = 10
 	DefaultTwinRunnerRequestTimeoutSeconds = 15
 )
 
@@ -14,7 +13,6 @@ type TwinRunnerConfig struct {
 	BaseURL               string `json:"base_url"`
 	Secret                string `json:"secret"`
 	ReadyTimeoutSeconds   int    `json:"ready_timeout_seconds"`
-	IdleCloseMinutes      int    `json:"idle_close_minutes"`
 	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
 }
 
@@ -25,9 +23,6 @@ func (c *TwinRunnerConfig) SetDefaults() {
 	}
 	if c.ReadyTimeoutSeconds <= 0 {
 		c.ReadyTimeoutSeconds = DefaultTwinRunnerReadyTimeoutSeconds
-	}
-	if c.IdleCloseMinutes <= 0 {
-		c.IdleCloseMinutes = DefaultTwinRunnerIdleCloseMinutes
 	}
 	if c.RequestTimeoutSeconds <= 0 {
 		c.RequestTimeoutSeconds = DefaultTwinRunnerRequestTimeoutSeconds
@@ -45,14 +40,6 @@ func (c *TwinRunnerConfig) ReadyTimeout() time.Duration {
 		return DefaultTwinRunnerReadyTimeoutSeconds * time.Second
 	}
 	return time.Duration(c.ReadyTimeoutSeconds) * time.Second
-}
-
-// IdleClose 返回任务结束后的页面空闲关闭时间。
-func (c *TwinRunnerConfig) IdleClose() time.Duration {
-	if c == nil || c.IdleCloseMinutes <= 0 {
-		return DefaultTwinRunnerIdleCloseMinutes * time.Minute
-	}
-	return time.Duration(c.IdleCloseMinutes) * time.Minute
 }
 
 // RequestTimeout 返回调用 runner HTTP 接口的超时时间。

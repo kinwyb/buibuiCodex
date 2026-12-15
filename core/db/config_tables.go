@@ -56,7 +56,6 @@ type ConfigRuntime struct {
 	TwinRunnerBaseURL               string `gorm:"size:512"`
 	TwinRunnerSecretCiphertext      string `gorm:"type:text"`
 	TwinRunnerReadyTimeoutSeconds   int    `gorm:"not null;default:10"`
-	TwinRunnerIdleCloseMinutes      int    `gorm:"not null;default:10"`
 	TwinRunnerRequestTimeoutSeconds int    `gorm:"not null;default:15"`
 
 	WebSocketEnabled                bool   `gorm:"not null"`

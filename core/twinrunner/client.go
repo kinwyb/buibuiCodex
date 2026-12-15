@@ -24,6 +24,12 @@ type CloseRequest struct {
 	Reason string `json:"reason"`
 }
 
+// ActiveRequest 是通知 runner 用户任务开始/结束的请求。
+type ActiveRequest struct {
+	UserID string `json:"userID"`
+	Active bool   `json:"active"`
+}
+
 // CloseAllRequest 是 runner 关闭全部页面的请求。
 type CloseAllRequest struct {
 	Reason string `json:"reason"`
@@ -31,10 +37,18 @@ type CloseAllRequest struct {
 
 // SessionInfo 是 runner 返回的会话摘要。
 type SessionInfo struct {
-	UserID   string    `json:"userID"`
-	ViewerID string    `json:"viewerID"`
-	State    string    `json:"state"`
-	OpenedAt time.Time `json:"openedAt"`
+	UserID       string    `json:"userID"`
+	ViewerID     string    `json:"viewerID"`
+	State        string    `json:"state"`
+	OpenedAt     time.Time `json:"openedAt"`
+	LastActiveAt time.Time `json:"lastActiveAt"`
+	Busy         bool      `json:"busy"`
+}
+
+type sessionsResponse struct {
+	Sessions []SessionInfo `json:"sessions"`
+	Count    int           `json:"count"`
+	MaxPages int           `json:"maxPages"`
 }
 
 // Health 是 runner 健康检查响应。
@@ -85,6 +99,18 @@ func (c *Client) Close(ctx context.Context, userID, reason string) error {
 	return nil
 }
 
+// SetActive 通知 runner 用户是否有进行中的数字分身任务，空闲回收由 runner 维护。
+func (c *Client) SetActive(ctx context.Context, userID string, active bool) error {
+	var out okResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/sessions/active", ActiveRequest{UserID: userID, Active: active}, &out); err != nil {
+		return err
+	}
+	if !out.OK {
+		return fmt.Errorf("%w: response ok=false", ErrRunnerUnavailable)
+	}
+	return nil
+}
+
 // CloseAll 请求 runner 关闭全部页面。
 func (c *Client) CloseAll(ctx context.Context, reason string) error {
 	var out okResponse
@@ -104,6 +130,15 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 		return Health{}, err
 	}
 	return out, nil
+}
+
+// Sessions 查询 runner 当前打开的页面会话。
+func (c *Client) Sessions(ctx context.Context) ([]SessionInfo, error) {
+	var out sessionsResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/sessions", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Sessions, nil
 }
 
 type okResponse struct {

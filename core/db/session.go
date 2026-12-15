@@ -49,13 +49,15 @@ type SessionTurn struct {
 	IsCompleted bool   `json:"is_completed" gorm:"default:false"` // 是否已完整回答
 	// RecoveryStatus 表示执行层的恢复状态，与 IsCompleted 不同：
 	// 事件补录完成不代表对话已经恢复完成，只有 TurnID 对应的整个逻辑对话结束才算完成。
-	RecoveryStatus     string     `json:"recovery_status" gorm:"index;type:varchar(32);default:''"`
-	RecoveryAttempt    int        `json:"recovery_attempt" gorm:"default:0"`
-	RecoveryError      string     `json:"recovery_error" gorm:"type:text"`
-	CreatedAt          time.Time  `json:"created_at" gorm:"index;not null"` // 创建时间
-	CompletedAt        *time.Time `json:"completed_at"`                     // 完成时间
-	SourceChannel      string     `json:"source_channel,omitempty" gorm:"index;type:varchar(64)"`
-	SourceAccountID    string     `json:"source_account_id,omitempty" gorm:"type:varchar(64)"`
+	RecoveryStatus  string     `json:"recovery_status" gorm:"index;type:varchar(32);default:''"`
+	RecoveryAttempt int        `json:"recovery_attempt" gorm:"default:0"`
+	RecoveryError   string     `json:"recovery_error" gorm:"type:text"`
+	CreatedAt       time.Time  `json:"created_at" gorm:"index;not null"` // 创建时间
+	CompletedAt     *time.Time `json:"completed_at"`                     // 完成时间
+	SourceChannel   string     `json:"source_channel,omitempty" gorm:"index;type:varchar(64)"`
+	SourceAccountID string     `json:"source_account_id,omitempty" gorm:"type:varchar(64)"`
+	// Delegation 数字分身委派上下文 JSON，普通对话为空。
+	Delegation         string     `json:"delegation,omitempty" gorm:"type:text"`
 	ModelContextWindow int64      `json:"modelContextWindow"`   // 模型最大上下文窗口
 	TokenUsage         TokenUsage `json:"last" gorm:"embedded"` // 本轮交互用量
 }
@@ -266,7 +268,7 @@ type ISession interface {
 	// LastThread 查询session对应的最后thread
 	LastThread(ctx context.Context, sessionID string, agent string) *SessionThread
 	// RequestSave 请求保存
-	RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string, sourceChannel string, sourceAccountID string) error
+	RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string, sourceChannel string, sourceAccountID string, delegation string) error
 	// TurnSave 会话信息保存
 	TurnSave(ctx context.Context, turn *SessionTurn) error
 	// TurnQueryByID 会话信息查询
@@ -346,7 +348,7 @@ func (s *sessionDefautStorage) LastThread(ctx context.Context, sessionID string,
 	return nil
 }
 
-func (s *sessionDefautStorage) RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string, sourceChannel string, sourceAccountID string) error {
+func (s *sessionDefautStorage) RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string, sourceChannel string, sourceAccountID string, delegation string) error {
 	return nil
 }
 
@@ -540,7 +542,7 @@ func (s *sessionStorage) LastThread(ctx context.Context, sessionID string, agent
 	return thread
 }
 
-func (s *sessionStorage) RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string, sourceChannel string, sourceAccountID string) error {
+func (s *sessionStorage) RequestSave(ctx context.Context, sessionID string, reqID string, quest string, agent string, sourceChannel string, sourceAccountID string, delegation string) error {
 	req := &SessionTurn{
 		SessionID:       sessionID,
 		ReqID:           reqID,
@@ -549,6 +551,7 @@ func (s *sessionStorage) RequestSave(ctx context.Context, sessionID string, reqI
 		Agent:           agent,
 		SourceChannel:   sourceChannel,
 		SourceAccountID: sourceAccountID,
+		Delegation:      delegation,
 		RecoveryStatus:  RecoveryStatusRunning,
 	}
 	return s.db.WithContext(ctx).Save(req).Error

@@ -152,9 +152,6 @@ func (cfg *RuntimeConfig) validateTwinRunner() error {
 	if runner.ReadyTimeoutSeconds <= 0 {
 		return newValidationError("twin_runner.ready_timeout_seconds", "must be greater than 0")
 	}
-	if runner.IdleCloseMinutes <= 0 {
-		return newValidationError("twin_runner.idle_close_minutes", "must be greater than 0")
-	}
 	if runner.RequestTimeoutSeconds <= 0 {
 		return newValidationError("twin_runner.request_timeout_seconds", "must be greater than 0")
 	}

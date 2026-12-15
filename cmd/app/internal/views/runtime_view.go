@@ -201,9 +201,6 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 				ui.Field(c, "Ready 超时（秒）", func() {
 					intNumber(c, &twinRunner.ReadyTimeoutSeconds, 1, 3600, 1, update)
 				})
-				ui.Field(c, "空闲关闭（分钟）", func() {
-					intNumber(c, &twinRunner.IdleCloseMinutes, 1, 10080, 1, update)
-				})
 				ui.Field(c, "请求超时（秒）", func() {
 					intNumber(c, &twinRunner.RequestTimeoutSeconds, 1, 3600, 1, update)
 				})

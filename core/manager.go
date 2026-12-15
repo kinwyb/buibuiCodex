@@ -46,6 +46,9 @@ type Manager struct {
 	// interactiveChannels 具备结构化作答能力的渠道（ws 前端），mu 保护。
 	// 其余渠道收到 user_input 时自动以空答案落掉，避免 turn 挂死。
 	interactiveChannels map[string]bool
+	// recoveryGate 关闭前各 Agent 不扫描待恢复对话，等 ws/runner 链路就绪后由 main 放行。
+	recoveryGate       <-chan struct{}
+	delegationRecovery types.DelegationRecovery
 }
 
 // NewManager 创建 Agent 管理器
@@ -78,6 +81,29 @@ func (m *Manager) MarkInteractive(channel string) {
 // MessageBus 消息总线
 func (m *Manager) MessageBus() *bus.MessageBus {
 	return m.bus
+}
+
+// SetRecoveryGate 设置所有 Agent 的恢复扫描门闩，必须在 InitFromConfig 之前调用。
+func (m *Manager) SetRecoveryGate(gate <-chan struct{}) {
+	m.mu.Lock()
+	m.recoveryGate = gate
+	m.mu.Unlock()
+}
+
+// SetDelegationRecovery 注入数字分身恢复协调器，必须在放行恢复门闩之前调用。
+func (m *Manager) SetDelegationRecovery(rec types.DelegationRecovery) {
+	m.mu.Lock()
+	m.delegationRecovery = rec
+	agents := make([]*cdm.Agent, 0, len(m.agents))
+	for _, ag := range m.agents {
+		if a, ok := ag.(*cdm.Agent); ok {
+			agents = append(agents, a)
+		}
+	}
+	m.mu.Unlock()
+	for _, a := range agents {
+		a.SetDelegationRecovery(rec)
+	}
 }
 
 // CronManager 返回定时任务管理器，供管理端配置任务。
@@ -183,6 +209,22 @@ func (m *Manager) InitFromConfig(ctx context.Context, cfg *config.ManagerConfig)
 		m.pathMapper[resolved.Name] = agentPathMapper
 		// 创建 Agent
 		ag := cdm.NewAgent(resolved, 5)
+		// 恢复扫描与数字分身恢复依赖 ws/runner 链路先就绪，由 main 在启动完成后放行。
+		m.mu.RLock()
+		recoveryGate := m.recoveryGate
+		delegationRecovery := m.delegationRecovery
+		m.mu.RUnlock()
+		ag.SetRecoveryGate(recoveryGate)
+		ag.SetDelegationRecovery(delegationRecovery)
+		ag.SetRecoverySessionTracker(func(sessionID, agentID string, active bool) {
+			m.sessionAgentMux.Lock()
+			if active {
+				m.sessionAgent[sessionID] = agentID
+			} else if m.sessionAgent[sessionID] == agentID {
+				delete(m.sessionAgent, sessionID)
+			}
+			m.sessionAgentMux.Unlock()
+		})
 		// 恢复 turn 没有原始 Prompt 调用栈，需要把事件重新接回 Manager 的出口。
 		recoverySeq := 0
 		ag.SetRecoveryNotifier(func(event *types.Event) {
@@ -641,9 +683,15 @@ func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.A
 	}
 	sourceChannel := ""
 	sourceAccountID := ""
+	delegationJSON := ""
 	if state.Input.Delegation != nil {
 		sourceChannel = state.Input.Delegation.Origin.Channel
 		sourceAccountID = state.Input.Delegation.Origin.AccountID
+		if data, err := json.Marshal(state.Input.Delegation); err == nil {
+			delegationJSON = string(data)
+		} else {
+			slog.Warn("序列化委派上下文失败", "sessionID", state.SessionID, "error", err.Error())
+		}
 	}
 	dbErr := m.dataStorage.Session().RequestSave(
 		ctx,
@@ -653,6 +701,7 @@ func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.A
 		agent.AgentID(),
 		sourceChannel,
 		sourceAccountID,
+		delegationJSON,
 	)
 	if dbErr != nil {
 		slog.Error("failed to save request", "error", dbErr)

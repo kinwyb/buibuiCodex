@@ -220,7 +220,7 @@ func TestThreadDeleteScopesSession(t *testing.T) {
 
 func TestRequestSaveKeepsSessionID(t *testing.T) {
 	s := newTestSessionStorage(t)
-	if err := s.RequestSave(context.Background(), "s9", "r9", "问题", "codex", "", ""); err != nil {
+	if err := s.RequestSave(context.Background(), "s9", "r9", "问题", "codex", "", "", ""); err != nil {
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	list, err := s.TurnList(context.Background(), TurnQuery{SessionID: "s9"})
@@ -234,7 +234,7 @@ func TestRequestSaveKeepsSessionID(t *testing.T) {
 
 func TestRequestSavePersistsTaskSource(t *testing.T) {
 	s := newTestSessionStorage(t)
-	if err := s.RequestSave(context.Background(), "s1", "r1", "问题", "codex", "wxcom:work", "bot-1"); err != nil {
+	if err := s.RequestSave(context.Background(), "s1", "r1", "问题", "codex", "wxcom:work", "bot-1", ""); err != nil {
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	list, err := s.TurnList(context.Background(), TurnQuery{SessionID: "s1"})
@@ -246,6 +246,32 @@ func TestRequestSavePersistsTaskSource(t *testing.T) {
 	}
 }
 
+func TestRequestSavePersistsDelegation(t *testing.T) {
+	s := newTestSessionStorage(t)
+	delegation := `{"taskID":"r1","executor":"web","targetID":"twin-u1","mode":"action","origin":{"channel":"wxcom:bot","chatID":"wx-u1","senderID":"u1"}}`
+	if err := s.RequestSave(context.Background(), "s1", "r1", "问题", "codex", "", "", delegation); err != nil {
+		t.Fatalf("保存请求失败: %v", err)
+	}
+	list, err := s.TurnList(context.Background(), TurnQuery{SessionID: "s1"})
+	if err != nil {
+		t.Fatalf("查询失败: %v", err)
+	}
+	if len(list) != 1 || list[0].Delegation != delegation {
+		t.Fatalf("数字分身委派上下文未持久化: %+v", list)
+	}
+	// 补写回答不应清空委派上下文
+	if err := s.TurnSave(context.Background(), &SessionTurn{ReqID: "r1", Answer: "回答", IsCompleted: true}); err != nil {
+		t.Fatalf("补写回答失败: %v", err)
+	}
+	list, err = s.TurnList(context.Background(), TurnQuery{SessionID: "s1"})
+	if err != nil {
+		t.Fatalf("查询失败: %v", err)
+	}
+	if len(list) != 1 || list[0].Delegation != delegation || list[0].Answer != "回答" {
+		t.Fatalf("补写回答不应清空委派上下文: %+v", list)
+	}
+}
+
 // TestTurnSaveKeepsExistingSessionID 锁定语义：
 // manager 完成时只补 Answer，不应把 cdm 建 turn 时写入的 SessionID/ThreadID 清空。
 // 实现依赖 gorm 的 Updates(struct) 跳过零值字段；若改成 Save 会整行覆盖，此用例会失败。
@@ -253,7 +279,7 @@ func TestTurnSaveKeepsExistingSessionID(t *testing.T) {
 	s := newTestSessionStorage(t)
 	ctx := context.Background()
 
-	if err := s.RequestSave(ctx, "s1", "r1", "问题", "codex", "", ""); err != nil {
+	if err := s.RequestSave(ctx, "s1", "r1", "问题", "codex", "", "", ""); err != nil {
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	// 模拟 cdm 建 turn：写入 thread/session 关联

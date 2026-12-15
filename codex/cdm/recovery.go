@@ -37,6 +37,11 @@ type turnRecovery struct {
 	store  db.ISession
 	notify func(*types.Event)
 
+	// gate 关闭前不扫描待恢复对话：数字分身恢复依赖 ws/runner 链路先就绪。
+	gate          <-chan struct{}
+	delegationRec types.DelegationRecovery
+	trackSession  func(sessionID, agentID string, active bool)
+
 	// resumeThread/reconcileRun 做成函数依赖，便于单测在不启动 Docker 和
 	// app-server 的情况下覆盖“已完成/失败/中断”三种恢复决策。
 	resumeThread func(context.Context, string) (*codex.Thread, *jsonRpc.Thread, error)
@@ -85,6 +90,36 @@ func (r *turnRecovery) SetNotifier(notify func(*types.Event)) {
 	}
 	r.mu.Lock()
 	r.notify = notify
+	r.mu.Unlock()
+}
+
+// SetGate 设置恢复扫描门闩；门闩关闭前不扫描待恢复对话。
+func (r *turnRecovery) SetGate(gate <-chan struct{}) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.gate = gate
+	r.mu.Unlock()
+}
+
+// SetDelegationRecovery 注入数字分身恢复协调器，必须在放行 gate 之前调用。
+func (r *turnRecovery) SetDelegationRecovery(rec types.DelegationRecovery) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.delegationRec = rec
+	r.mu.Unlock()
+}
+
+// SetSessionTracker 注入恢复 turn 的 session→agent 登记回调。
+func (r *turnRecovery) SetSessionTracker(track func(sessionID, agentID string, active bool)) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.trackSession = track
 	r.mu.Unlock()
 }
 
@@ -189,6 +224,9 @@ func (r *turnRecovery) clearSession(sessionID string, ch chan struct{}) {
 func (r *turnRecovery) loop() {
 	defer r.wg.Done()
 	defer r.markReady()
+	if !r.waitGate() {
+		return
+	}
 	since := r.now().Add(-r.scanAge)
 	rows, err := r.store.TurnListRecoverableByAgent(r.ctx, r.agent.AgentID(), since, 200)
 	if err != nil {
@@ -243,6 +281,22 @@ func (r *turnRecovery) markReady() {
 	}
 }
 
+// waitGate 等待恢复扫描放行；未设置门闩或 ctx 取消时立即返回。
+func (r *turnRecovery) waitGate() bool {
+	r.mu.Lock()
+	gate := r.gate
+	r.mu.Unlock()
+	if gate == nil {
+		return true
+	}
+	select {
+	case <-gate:
+		return true
+	case <-r.ctx.Done():
+		return false
+	}
+}
+
 func (r *turnRecovery) recoverOne(row db.SessionTurn) {
 	r.mu.Lock()
 	ch := r.sessions[row.SessionID]
@@ -250,8 +304,7 @@ func (r *turnRecovery) recoverOne(row db.SessionTurn) {
 	defer r.clearSession(row.SessionID, ch)
 
 	if row.RecoveryAttempt >= r.maxAttempts {
-		_ = r.store.TurnRecoveryUpdate(context.Background(), row.ReqID, row.RunTurnID, db.RecoveryStatusFailed,
-			fmt.Sprintf("recovery attempts exceeded: %d", row.RecoveryAttempt), row.RecoveryAttempt)
+		r.failRecovery(row, fmt.Errorf("recovery attempts exceeded: %d", row.RecoveryAttempt), row.RecoveryAttempt)
 		return
 	}
 	// 恢复 continuation 也计入 Agent 的活跃任务，Stop 才会等待或中断它。
@@ -295,7 +348,7 @@ func (r *turnRecovery) recoverOne(row db.SessionTurn) {
 		if _, err := r.reconcileRun(context.Background(), row.ThreadID, logicalTurnID, runTurnID); err != nil {
 			slog.Warn("补全失败 run 事件失败", "threadID", row.ThreadID, "runTurnID", runTurnID, "error", err.Error())
 		}
-		r.markRecoveryError(row, db.RecoveryStatusFailed, turnError(lastTurn), attempt)
+		r.failRecovery(row, turnError(lastTurn), attempt)
 		return
 	case "inProgress":
 		if resumed.Status.Type == "active" {
@@ -319,17 +372,25 @@ func (r *turnRecovery) finalizeWithoutContinuation(row db.SessionTurn, logicalTu
 	if _, err := r.reconcileRun(context.Background(), row.ThreadID, logicalTurnID, runTurnID); err != nil {
 		slog.Warn("补全已完成 turn 事件失败", "threadID", row.ThreadID, "runTurnID", runTurnID, "error", err.Error())
 	}
+	answer := answerFromTurn(turn)
 	completedAt := time.Now()
 	if err := r.store.TurnSave(context.Background(), &db.SessionTurn{
 		ReqID:       row.ReqID,
 		RunTurnID:   runTurnID,
-		Answer:      answerFromTurn(turn),
+		Answer:      answer,
 		IsCompleted: true,
 		CompletedAt: &completedAt,
 	}); err != nil {
 		slog.Warn("补写恢复完成状态失败", "reqID", row.ReqID, "error", err.Error())
 	}
 	_ = r.store.TurnRecoveryUpdate(context.Background(), row.ReqID, runTurnID, db.RecoveryStatusCompleted, "", row.RecoveryAttempt)
+	// 原 turn 已完成但进程在回发前中断：补发最终结果，避免外部渠道收不到回复。
+	if d := delegationOfRow(row); d != nil {
+		if answer == "" {
+			answer = "任务已完成，但系统未返回文本结果"
+		}
+		r.replyDelegation(d.Origin, answer)
+	}
 }
 
 func (r *turnRecovery) startContinuation(row db.SessionTurn, thread *codex.Thread, attempt int) {
@@ -338,6 +399,10 @@ func (r *turnRecovery) startContinuation(row db.SessionTurn, thread *codex.Threa
 		logicalTurnID = row.RunTurnID
 	}
 	state := r.buildState(row)
+	if err := r.resumeDelegation(state, row); err != nil {
+		r.failRecovery(row, fmt.Errorf("恢复数字分身执行器失败: %w", err), attempt)
+		return
+	}
 	turn, err := thread.Turn()
 	if err != nil {
 		r.markRecoveryError(row, db.RecoveryStatusInterrupted, fmt.Errorf("构建恢复 turn 失败: %w", err), attempt)
@@ -362,6 +427,10 @@ func (r *turnRecovery) startContinuation(row db.SessionTurn, thread *codex.Threa
 	if err != nil {
 		r.markRecoveryError(row, db.RecoveryStatusInterrupted, fmt.Errorf("启动恢复 turn 失败: %w", err), attempt)
 		return
+	}
+	if track := r.sessionTracker(); track != nil {
+		track(row.SessionID, r.agent.AgentID(), true)
+		defer track(row.SessionID, r.agent.AgentID(), false)
 	}
 
 	runTurnID := turn.TurnID()
@@ -416,6 +485,14 @@ func (r *turnRecovery) startContinuation(row db.SessionTurn, thread *codex.Threa
 			slog.Warn("保存恢复结果失败", "reqID", row.ReqID, "error", err.Error())
 		}
 		_ = r.store.TurnRecoveryUpdate(context.Background(), row.ReqID, runTurnID, db.RecoveryStatusCompleted, "", attempt)
+		// 与普通 Prompt 收尾保持一致：恢复 turn 成功也要发布 finished，
+		// 数字分身结果回发依赖它把任务从活动集合收敛并回复来源渠道。
+		if state.EventHandler != nil {
+			out := state.BuildEvent()
+			out.Type = types.EventFinished
+			out.Message = &types.Message{Role: types.RoleSystem}
+			state.EventHandler(out)
+		}
 		return
 	}
 
@@ -453,6 +530,9 @@ func (r *turnRecovery) buildState(row db.SessionTurn) *types.State {
 		input.ChatID = session.ChatID
 		input.SenderID = session.UserID
 	}
+	if d := delegationOfRow(row); d != nil {
+		input.Delegation = d
+	}
 	state := types.NewState(input)
 	r.mu.Lock()
 	notify := r.notify
@@ -471,6 +551,89 @@ func (r *turnRecovery) markRecoveryError(row db.SessionTurn, status string, err 
 	if updateErr := r.store.TurnRecoveryUpdate(context.Background(), row.ReqID, row.RunTurnID, status, message, attempt); updateErr != nil {
 		slog.Warn("更新恢复失败状态失败", "reqID", row.ReqID, "error", updateErr.Error())
 	}
+}
+
+// failRecovery 把恢复标记为终态失败，并在数字分身任务时回发失败原因。
+func (r *turnRecovery) failRecovery(row db.SessionTurn, err error, attempt int) {
+	message := ""
+	if err != nil {
+		message = err.Error()
+	}
+	if updateErr := r.store.TurnRecoveryUpdate(context.Background(), row.ReqID, row.RunTurnID, db.RecoveryStatusFailed, message, attempt); updateErr != nil {
+		slog.Warn("更新恢复失败状态失败", "reqID", row.ReqID, "error", updateErr.Error())
+	}
+	if d := delegationOfRow(row); d != nil {
+		r.replyDelegation(d.Origin, "数字分身任务恢复失败："+message)
+	}
+}
+
+// delegationOfRow 解析持久化的数字分身委派上下文，普通对话返回 nil。
+func delegationOfRow(row db.SessionTurn) *types.DelegationContext {
+	if row.Delegation == "" {
+		return nil
+	}
+	var d types.DelegationContext
+	if err := json.Unmarshal([]byte(row.Delegation), &d); err != nil {
+		slog.Warn("解析数字分身委派上下文失败", "reqID", row.ReqID, "error", err.Error())
+		return nil
+	}
+	return &d
+}
+
+// resumeDelegation 在启动恢复 continuation 前确保数字分身执行器在线并恢复结果回发跟踪。
+func (r *turnRecovery) resumeDelegation(state *types.State, row db.SessionTurn) error {
+	d := state.Input.Delegation
+	if d == nil {
+		return nil
+	}
+	if d.Executor != "" && d.Executor != types.ExecutorWeb {
+		return fmt.Errorf("不支持的委派执行器 %s", d.Executor)
+	}
+	r.mu.Lock()
+	rec := r.delegationRec
+	r.mu.Unlock()
+	if rec == nil {
+		return errors.New("数字分身恢复未启用")
+	}
+	userID := state.Input.AccountID
+	if userID == "" {
+		userID = state.Input.SenderID
+	}
+	ctx, cancel := r.operationContext(2 * time.Minute)
+	defer cancel()
+	updated, err := rec.ResumeDelegation(ctx, types.DelegationResumeRequest{
+		ReqID:      row.ReqID,
+		SessionID:  row.SessionID,
+		UserID:     userID,
+		CreatedAt:  row.CreatedAt,
+		Delegation: *d,
+	})
+	if err != nil {
+		return err
+	}
+	state.Input.Delegation = &updated
+	return nil
+}
+
+// replyDelegation 把恢复结果或失败原因回发数字分身来源渠道。
+func (r *turnRecovery) replyDelegation(origin types.DelegationOrigin, content string) {
+	r.mu.Lock()
+	rec := r.delegationRec
+	r.mu.Unlock()
+	if rec == nil || origin.Channel == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := rec.ReplyDelegation(ctx, origin, content); err != nil {
+		slog.Warn("回发数字分身恢复结果失败", "channel", origin.Channel, "error", err.Error())
+	}
+}
+
+func (r *turnRecovery) sessionTracker() func(sessionID, agentID string, active bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.trackSession
 }
 
 // operationContext 在 Agent 进入强制停止时取消恢复侧的 app-server 调用，

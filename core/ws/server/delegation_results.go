@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/types"
@@ -39,6 +40,32 @@ func (s *Server) startDelegatedTask(task *delegatedTask) {
 	if s.opts.DelegationObserver != nil {
 		s.opts.DelegationObserver.TaskStarted(task.UserID)
 	}
+}
+
+// RestoreDelegatedTask 服务重启后把恢复中的数字分身任务重新纳入跟踪，
+// 使恢复 turn 的终态仍能按 ReqID 回发原始渠道。
+func (s *Server) RestoreDelegatedTask(taskID, userID, sessionID, targetID string, origin types.DelegationOrigin, createdAt time.Time) {
+	if taskID == "" {
+		return
+	}
+	task := &delegatedTask{
+		ReqID:     taskID,
+		UserID:    userID,
+		SessionID: sessionID,
+		TargetID:  targetID,
+		Origin:    origin,
+		CreatedAt: createdAt,
+	}
+	s.trackDelegatedTask(task)
+	s.startDelegatedTask(task)
+}
+
+// SendDelegationReply 把文本直接发回数字分身来源渠道，用于无法继续执行或补发已完成结果。
+func (s *Server) SendDelegationReply(ctx context.Context, origin types.DelegationOrigin, content string) error {
+	if s.opts.DelegationReplies == nil {
+		return errors.New("delegation reply sink unavailable")
+	}
+	return s.opts.DelegationReplies.SendDelegatedText(ctx, origin.Channel, origin.ChatID, content)
 }
 
 func (s *Server) notifyTaskEnded(task *delegatedTask) {

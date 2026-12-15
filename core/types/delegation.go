@@ -1,5 +1,10 @@
 package types
 
+import (
+	"context"
+	"time"
+)
+
 // ExecutorType 数字分身执行器类型。
 type ExecutorType string
 
@@ -59,4 +64,22 @@ type DelegationResult struct {
 	TaskID    string `json:"taskID"`
 	SessionID string `json:"sessionID"`
 	AckText   string `json:"ackText,omitempty"`
+}
+
+// DelegationResumeRequest 是服务重启后恢复数字分身任务所需的上下文。
+type DelegationResumeRequest struct {
+	ReqID      string
+	SessionID  string
+	UserID     string
+	CreatedAt  time.Time
+	Delegation DelegationContext
+}
+
+// DelegationRecovery 恢复重启前中断的数字分身任务。
+type DelegationRecovery interface {
+	// ResumeDelegation 确保执行器可用并把任务重新纳入结果回发跟踪，
+	// 返回实际使用的委派上下文（TargetID 可能被在线执行器更新）。
+	ResumeDelegation(ctx context.Context, req DelegationResumeRequest) (DelegationContext, error)
+	// ReplyDelegation 把无需继续执行的任务结果或失败原因回发来源渠道。
+	ReplyDelegation(ctx context.Context, origin DelegationOrigin, content string) error
 }

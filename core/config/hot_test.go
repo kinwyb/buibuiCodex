@@ -66,7 +66,6 @@ func TestRestartOnlyDigestDetectsRestartFields(t *testing.T) {
 				BaseURL:               "http://127.0.0.1:8770",
 				Secret:                "runner-secret",
 				ReadyTimeoutSeconds:   10,
-				IdleCloseMinutes:      10,
 				RequestTimeoutSeconds: 15,
 			}
 		},
@@ -123,7 +122,6 @@ func TestHotOnlyDigestDetectsHotFields(t *testing.T) {
 		BaseURL:               "http://127.0.0.1:8770",
 		Secret:                "runner-secret",
 		ReadyTimeoutSeconds:   10,
-		IdleCloseMinutes:      10,
 		RequestTimeoutSeconds: 15,
 	}
 	twinHotDigest, err := HotOnlyDigest(twinChange)

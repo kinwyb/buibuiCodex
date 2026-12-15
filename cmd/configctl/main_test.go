@@ -182,7 +182,6 @@ func writeCLIConfig(t *testing.T, workspace string) string {
 			"base_url": "http://127.0.0.1:8770",
 			"secret": "runner-cli-secret",
 			"ready_timeout_seconds": 10,
-			"idle_close_minutes": 10,
 			"request_timeout_seconds": 15
 		}
 	}`, workspace)

@@ -49,6 +49,12 @@ type CloseRequest struct {
 	Reason string `json:"reason"`
 }
 
+// ActiveRequest 是通知 runner 用户任务开始/结束的请求。
+type ActiveRequest struct {
+	UserID string `json:"userID"`
+	Active bool   `json:"active"`
+}
+
 // CloseAllRequest 是关闭全部页面的控制请求。
 type CloseAllRequest struct {
 	Reason string `json:"reason"`
@@ -56,10 +62,12 @@ type CloseAllRequest struct {
 
 // SessionInfo 是控制接口返回的会话摘要。
 type SessionInfo struct {
-	UserID   string    `json:"userID"`
-	ViewerID string    `json:"viewerID"`
-	State    string    `json:"state"`
-	OpenedAt time.Time `json:"openedAt"`
+	UserID       string    `json:"userID"`
+	ViewerID     string    `json:"viewerID"`
+	State        string    `json:"state"`
+	OpenedAt     time.Time `json:"openedAt"`
+	LastActiveAt time.Time `json:"lastActiveAt"`
+	Busy         bool      `json:"busy"`
 }
 
 // Health 是健康检查响应。
@@ -71,10 +79,12 @@ type Health struct {
 }
 
 type session struct {
-	userID   string
-	viewerID string
-	page     pageHandle
-	openedAt time.Time
+	userID       string
+	viewerID     string
+	page         pageHandle
+	openedAt     time.Time
+	lastActiveAt time.Time
+	busy         bool
 }
 
 type sessionManager struct {
@@ -208,11 +218,13 @@ func (s *sessionManager) Open(ctx context.Context, req OpenRequest) error {
 		return err
 	}
 
+	openedAt := s.now()
 	sess := &session{
-		userID:   req.UserID,
-		viewerID: viewerID,
-		page:     page,
-		openedAt: s.now(),
+		userID:       req.UserID,
+		viewerID:     viewerID,
+		page:         page,
+		openedAt:     openedAt,
+		lastActiveAt: openedAt,
 	}
 	s.mu.Lock()
 	s.sessions[req.UserID] = sess
@@ -270,6 +282,21 @@ func (s *sessionManager) Close(userID, reason string) error {
 	return nil
 }
 
+// SetActive 记录用户是否有进行中的数字分身任务；空闲回收只关闭无活动任务的页面。
+// 用户页面不存在时保持幂等，避免恢复/收尾与空闲关闭并发时报错。
+func (s *sessionManager) SetActive(userID string, active bool) error {
+	if err := validateUserID(userID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if sess := s.sessions[userID]; sess != nil {
+		sess.busy = active
+		sess.lastActiveAt = s.now()
+	}
+	s.mu.Unlock()
+	return nil
+}
+
 // CloseAll 关闭全部页面并返回关闭数量。
 func (s *sessionManager) CloseAll(reason string) (int, error) {
 	if err := validateReason(reason); err != nil {
@@ -301,10 +328,12 @@ func (s *sessionManager) Sessions() []SessionInfo {
 	out := make([]SessionInfo, 0, len(s.sessions))
 	for _, sess := range s.sessions {
 		out = append(out, SessionInfo{
-			UserID:   sess.userID,
-			ViewerID: sess.viewerID,
-			State:    "open",
-			OpenedAt: sess.openedAt,
+			UserID:       sess.userID,
+			ViewerID:     sess.viewerID,
+			State:        "open",
+			OpenedAt:     sess.openedAt,
+			LastActiveAt: sess.lastActiveAt,
+			Busy:         sess.busy,
 		})
 	}
 	s.mu.Unlock()
@@ -333,7 +362,7 @@ func (s *sessionManager) Health(ctx context.Context) Health {
 	}
 }
 
-// Reap 清理断连浏览器留下的会话与超过最大存活时间的页面。
+// Reap 清理断连浏览器留下的会话、超过最大存活时间的页面与空闲页面。
 func (s *sessionManager) Reap(now time.Time) {
 	if !s.browser.Connected(context.Background()) {
 		s.mu.Lock()
@@ -341,22 +370,31 @@ func (s *sessionManager) Reap(now time.Time) {
 		s.mu.Unlock()
 		return
 	}
-	if s.cfg.MaxPageLifetimeMinutes <= 0 {
+	lifetime := time.Duration(s.cfg.MaxPageLifetimeMinutes) * time.Minute
+	idleClose := time.Duration(s.cfg.IdleCloseMinutes) * time.Minute
+	if lifetime <= 0 && idleClose <= 0 {
 		return
 	}
-	lifetime := time.Duration(s.cfg.MaxPageLifetimeMinutes) * time.Minute
 
-	var expired []*session
+	var expired, idle []*session
 	s.mu.Lock()
 	for userID, sess := range s.sessions {
-		if now.Sub(sess.openedAt) >= lifetime {
+		switch {
+		case lifetime > 0 && now.Sub(sess.openedAt) >= lifetime:
 			expired = append(expired, sess)
-			delete(s.sessions, userID)
+		case idleClose > 0 && !sess.busy && now.Sub(sess.lastActiveAt) >= idleClose:
+			idle = append(idle, sess)
+		default:
+			continue
 		}
+		delete(s.sessions, userID)
 	}
 	s.mu.Unlock()
 	for _, sess := range expired {
 		s.closeSession(sess, "lifetime")
+	}
+	for _, sess := range idle {
+		s.closeSession(sess, "idle")
 	}
 }
 

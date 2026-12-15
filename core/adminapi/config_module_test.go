@@ -367,7 +367,6 @@ func TestAdminAPIConfigRuntimeTwinRunnerSecretFlow(t *testing.T) {
 	if runtimeValue.TwinRunner == nil ||
 		runtimeValue.TwinRunner.Enabled ||
 		runtimeValue.TwinRunner.ReadyTimeoutSeconds != 10 ||
-		runtimeValue.TwinRunner.IdleCloseMinutes != 10 ||
 		runtimeValue.TwinRunner.RequestTimeoutSeconds != 15 {
 		t.Fatalf("default twin_runner = %+v", runtimeValue.TwinRunner)
 	}
@@ -380,7 +379,6 @@ func TestAdminAPIConfigRuntimeTwinRunnerSecretFlow(t *testing.T) {
 	invalid.TwinRunner = &config.TwinRunnerConfig{
 		Enabled:               true,
 		ReadyTimeoutSeconds:   10,
-		IdleCloseMinutes:      10,
 		RequestTimeoutSeconds: 15,
 	}
 	resp := doSignedJSONRequest(
@@ -431,7 +429,6 @@ func TestAdminAPIConfigRuntimeTwinRunnerSecretFlow(t *testing.T) {
 		Enabled:               true,
 		BaseURL:               "http://127.0.0.1:8770",
 		ReadyTimeoutSeconds:   12,
-		IdleCloseMinutes:      13,
 		RequestTimeoutSeconds: 14,
 	}
 	putResp := doSignedJSONRequest(
@@ -460,7 +457,6 @@ func TestAdminAPIConfigRuntimeTwinRunnerSecretFlow(t *testing.T) {
 		candidateRuntime.TwinRunner.Secret != "runner-api-secret" ||
 		candidateRuntime.TwinRunner.BaseURL != "http://127.0.0.1:8770" ||
 		candidateRuntime.TwinRunner.ReadyTimeoutSeconds != 12 ||
-		candidateRuntime.TwinRunner.IdleCloseMinutes != 13 ||
 		candidateRuntime.TwinRunner.RequestTimeoutSeconds != 14 {
 		t.Fatalf("candidate twin_runner = %+v", candidateRuntime.TwinRunner)
 	}
@@ -474,7 +470,6 @@ func TestAdminAPIConfigRuntimeTwinRunnerSecretFlow(t *testing.T) {
 		!strings.HasPrefix(runtimeRow.TwinRunnerSecretCiphertext, "v1:") ||
 		strings.Contains(runtimeRow.TwinRunnerSecretCiphertext, "runner-api-secret") ||
 		runtimeRow.TwinRunnerReadyTimeoutSeconds != 12 ||
-		runtimeRow.TwinRunnerIdleCloseMinutes != 13 ||
 		runtimeRow.TwinRunnerRequestTimeoutSeconds != 14 {
 		t.Fatalf("config_runtime twin runner row = %+v", runtimeRow)
 	}
@@ -1126,7 +1121,6 @@ func moduleAdminRuntime(workspace string) *config.RuntimeConfig {
 			BaseURL:               "http://127.0.0.1:8770",
 			Secret:                "twin-runner-fixture-secret",
 			ReadyTimeoutSeconds:   10,
-			IdleCloseMinutes:      10,
 			RequestTimeoutSeconds: 15,
 		},
 	}

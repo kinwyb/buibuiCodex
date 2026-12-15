@@ -94,6 +94,27 @@ func (a *Agent) SetRecoveryNotifier(notify func(*types.Event)) {
 	}
 }
 
+// SetRecoveryGate 设置恢复扫描门闩；门闩关闭前不扫描待恢复对话。
+func (a *Agent) SetRecoveryGate(gate <-chan struct{}) {
+	if a.recovery != nil {
+		a.recovery.SetGate(gate)
+	}
+}
+
+// SetDelegationRecovery 注入数字分身恢复协调器，必须在放行恢复门闩之前调用。
+func (a *Agent) SetDelegationRecovery(rec types.DelegationRecovery) {
+	if a.recovery != nil {
+		a.recovery.SetDelegationRecovery(rec)
+	}
+}
+
+// SetRecoverySessionTracker 注入恢复 turn 的 session→agent 登记回调。
+func (a *Agent) SetRecoverySessionTracker(track func(sessionID, agentID string, active bool)) {
+	if a.recovery != nil {
+		a.recovery.SetSessionTracker(track)
+	}
+}
+
 func (a *Agent) resetStopSignal() {
 	a.stopSignal, a.stopSignalClose = context.WithCancel(context.Background())
 }

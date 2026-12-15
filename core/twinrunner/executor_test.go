@@ -692,7 +692,7 @@ func TestEnsureReusesActiveExecutorInsideSingleflight(t *testing.T) {
 		RequestTimeout: time.Second,
 	})
 
-	_, err := exec.ensure(context.Background(), "u1", types.DelegationModeRead)
+	_, err := exec.ensure(context.Background(), "u1", types.DelegationModeRead, false)
 	if !errors.Is(err, errActiveExecutor) {
 		t.Fatalf("ensure error = %v, want errActiveExecutor", err)
 	}
@@ -895,4 +895,163 @@ func dialExecutorPage(t *testing.T, port int, viewerID, mode string) *websocket.
 		t.Fatalf("ack data = %+v err=%v", ack, err)
 	}
 	return conn
+}
+
+func TestResumeDelegationReusesRunnerSession(t *testing.T) {
+	wsServer, port, _ := startTwinRunnerWSServer(t, true)
+	sessionsCalled := make(chan struct{}, 1)
+	var tokenCalls, openCalls atomic.Int32
+	runner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/sessions":
+			select {
+			case sessionsCalled <- struct{}{}:
+			default:
+			}
+			_, _ = w.Write([]byte(`{"sessions":[{"userID":"u1","viewerID":"twin-u1","state":"open"}],"count":1,"maxPages":4}`))
+		case "/v1/sessions/open":
+			openCalls.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			t.Errorf("unexpected runner path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(runner.Close)
+
+	exec := NewExecutor(ExecutorOptions{
+		Web:    wsServer,
+		Client: NewClient(runner.URL, "secret", 2*time.Second),
+		Tokens: TokenProviderFunc(func(context.Context, string) (string, error) {
+			tokenCalls.Add(1)
+			return "token-u1", nil
+		}),
+		ReadyTimeout:   2 * time.Second,
+		RequestTimeout: 2 * time.Second,
+	})
+
+	type resumeResult struct {
+		d   types.DelegationContext
+		err error
+	}
+	resultCh := make(chan resumeResult, 1)
+	go func() {
+		d, err := exec.ResumeDelegation(context.Background(), types.DelegationResumeRequest{
+			ReqID:     "req-1",
+			SessionID: "ws_u1_twin_twin-u1",
+			UserID:    "u1",
+			Delegation: types.DelegationContext{
+				TaskID:   "req-1",
+				Executor: types.ExecutorWeb,
+				TargetID: ViewerID("u1"),
+				Mode:     types.DelegationModeRead,
+				Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
+			},
+		})
+		resultCh <- resumeResult{d: d, err: err}
+	}()
+
+	select {
+	case <-sessionsCalled:
+	case <-time.After(time.Second):
+		t.Fatal("runner /v1/sessions 未被查询")
+	}
+	// 模拟页面 WS 自动重连并重新发送 executor.ready
+	_ = dialExecutorPage(t, port, ViewerID("u1"), "read")
+
+	select {
+	case res := <-resultCh:
+		if res.err != nil {
+			t.Fatalf("ResumeDelegation error = %v", res.err)
+		}
+		if res.d.TargetID != ViewerID("u1") {
+			t.Fatalf("恢复委派目标 = %q", res.d.TargetID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("ResumeDelegation 未返回")
+	}
+	if tokenCalls.Load() != 0 || openCalls.Load() != 0 {
+		t.Fatalf("复用 runner 会话不应取 token/重新 open: token=%d open=%d", tokenCalls.Load(), openCalls.Load())
+	}
+	if !wsServer.HasActiveDelegatedTask("u1") {
+		t.Fatal("恢复后应重新登记委派任务")
+	}
+}
+
+func TestResumeDelegationOpensWhenRunnerSessionMissing(t *testing.T) {
+	wsServer, port, _ := startTwinRunnerWSServer(t, true)
+	openCalled := make(chan OpenRequest, 1)
+	runner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/sessions":
+			_, _ = w.Write([]byte(`{"sessions":[],"count":0,"maxPages":4}`))
+		case "/v1/sessions/open":
+			var req OpenRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode open: %v", err)
+			}
+			openCalled <- req
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			t.Errorf("unexpected runner path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(runner.Close)
+
+	exec := NewExecutor(ExecutorOptions{
+		Web:    wsServer,
+		Client: NewClient(runner.URL, "secret", 2*time.Second),
+		Tokens: TokenProviderFunc(func(context.Context, string) (string, error) {
+			return "token-u1", nil
+		}),
+		ReadyTimeout:   2 * time.Second,
+		RequestTimeout: 2 * time.Second,
+	})
+
+	type resumeResult struct {
+		d   types.DelegationContext
+		err error
+	}
+	resultCh := make(chan resumeResult, 1)
+	go func() {
+		d, err := exec.ResumeDelegation(context.Background(), types.DelegationResumeRequest{
+			ReqID:     "req-2",
+			SessionID: "ws_u1_twin_twin-u1",
+			UserID:    "u1",
+			Delegation: types.DelegationContext{
+				TaskID:   "req-2",
+				Executor: types.ExecutorWeb,
+				TargetID: ViewerID("u1"),
+				Mode:     types.DelegationModeAction,
+				Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
+			},
+		})
+		resultCh <- resumeResult{d: d, err: err}
+	}()
+
+	select {
+	case req := <-openCalled:
+		if req.UserID != "u1" || req.Token != "token-u1" || req.Mode != "action" {
+			t.Fatalf("OpenRequest = %+v", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runner 无会话时应重新 open")
+	}
+	_ = dialExecutorPage(t, port, ViewerID("u1"), "action")
+
+	select {
+	case res := <-resultCh:
+		if res.err != nil {
+			t.Fatalf("ResumeDelegation error = %v", res.err)
+		}
+		if res.d.TargetID != ViewerID("u1") || res.d.Mode != types.DelegationModeAction {
+			t.Fatalf("恢复委派上下文 = %+v", res.d)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("ResumeDelegation 未返回")
+	}
+	if !wsServer.HasActiveDelegatedTask("u1") {
+		t.Fatal("恢复后应重新登记委派任务")
+	}
 }

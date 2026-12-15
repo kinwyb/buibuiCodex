@@ -95,6 +95,58 @@ func TestDelegationResultSendsLastTextOnce(t *testing.T) {
 	}
 }
 
+func TestRestoreDelegatedTaskDeliversResult(t *testing.T) {
+	replies := &fakeDelegationReplies{items: make(chan delegatedReply, 2)}
+	observer := &recordingDelegationObserver{}
+	s := resultTestServer(t, replies)
+	s.opts.DelegationObserver = observer
+	origin := types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"}
+
+	s.RestoreDelegatedTask("req-restored", "u1", "ws_u1_twin_twin-u1", "twin-u1", origin, time.Now())
+	if !s.HasActiveDelegatedTask("u1") {
+		t.Fatal("恢复后应视为活动任务")
+	}
+	if started, _ := observer.counts(); started != 1 {
+		t.Fatalf("恢复任务应触发 TaskStarted 一次，实际 %d", started)
+	}
+
+	s.handleDelegationResult(&types.Event{
+		ReqID:   "req-restored",
+		Type:    types.EventMessageCompleted,
+		Message: &types.Message{Content: "恢复结果"},
+	})
+	s.handleDelegationResult(&types.Event{ReqID: "req-restored", Type: types.EventFinished})
+
+	select {
+	case got := <-replies.items:
+		if got.channel != "wxcom:bot" || got.chatID != "wx-u1" || got.text != "恢复结果" {
+			t.Fatalf("恢复任务结果回发不正确: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("恢复任务结果未回发")
+	}
+	if s.HasActiveDelegatedTask("u1") {
+		t.Fatal("结果回发后任务应结束")
+	}
+}
+
+func TestSendDelegationReplyDirect(t *testing.T) {
+	replies := &fakeDelegationReplies{items: make(chan delegatedReply, 1)}
+	s := resultTestServer(t, replies)
+	origin := types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"}
+	if err := s.SendDelegationReply(context.Background(), origin, "数字分身任务恢复失败：boom"); err != nil {
+		t.Fatalf("SendDelegationReply error = %v", err)
+	}
+	select {
+	case got := <-replies.items:
+		if got.channel != "wxcom:bot" || got.chatID != "wx-u1" || got.text != "数字分身任务恢复失败：boom" {
+			t.Fatalf("直接回发不正确: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("直接回发未发送")
+	}
+}
+
 func TestDelegationResultTerminalErrorAndEmptyFallback(t *testing.T) {
 	replies := &fakeDelegationReplies{items: make(chan delegatedReply, 2)}
 	s := resultTestServer(t, replies)

@@ -31,7 +31,6 @@ func TestServiceImportEncryptsValidatedRuntime(t *testing.T) {
 		BaseURL:               "http://127.0.0.1:8770",
 		Secret:                "runner-database-secret",
 		ReadyTimeoutSeconds:   10,
-		IdleCloseMinutes:      10,
 		RequestTimeoutSeconds: 15,
 	}
 
@@ -169,7 +168,6 @@ func TestServiceStoresReadableFieldTablesAndEncryptedSecrets(t *testing.T) {
 		BaseURL:               "http://127.0.0.1:8770",
 		Secret:                "twin-runner-table-secret",
 		ReadyTimeoutSeconds:   11,
-		IdleCloseMinutes:      12,
 		RequestTimeoutSeconds: 13,
 	}
 	runtime.UserMappings = []UserMappingConfig{
@@ -277,7 +275,6 @@ func TestServiceStoresReadableFieldTablesAndEncryptedSecrets(t *testing.T) {
 		!strings.HasPrefix(runtimeRow.TwinRunnerSecretCiphertext, "v1:") ||
 		strings.Contains(runtimeRow.TwinRunnerSecretCiphertext, "twin-runner-table-secret") ||
 		runtimeRow.TwinRunnerReadyTimeoutSeconds != 11 ||
-		runtimeRow.TwinRunnerIdleCloseMinutes != 12 ||
 		runtimeRow.TwinRunnerRequestTimeoutSeconds != 13 {
 		t.Fatalf("runtime row = %#v", runtimeRow)
 	}
@@ -389,7 +386,6 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 		BaseURL:               "http://127.0.0.1:8770",
 		Secret:                "twin-runner-roundtrip-secret",
 		ReadyTimeoutSeconds:   12,
-		IdleCloseMinutes:      13,
 		RequestTimeoutSeconds: 14,
 	}
 	runtime.MCP[0].Auth = "mcp-auth"
@@ -568,7 +564,6 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 		got.TwinRunner.BaseURL != "http://127.0.0.1:8770" ||
 		got.TwinRunner.Secret != "twin-runner-roundtrip-secret" ||
 		got.TwinRunner.ReadyTimeoutSeconds != 12 ||
-		got.TwinRunner.IdleCloseMinutes != 13 ||
 		got.TwinRunner.RequestTimeoutSeconds != 14 ||
 		got.McpServer.ClientSecret != "client-secret" ||
 		got.McpServer.UserMap["u1"] != "mapped" {

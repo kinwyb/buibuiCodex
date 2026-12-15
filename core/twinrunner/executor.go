@@ -20,7 +20,6 @@ type ExecutorOptions struct {
 	Web            *server.Server
 	Client         *Client
 	Tokens         TokenProvider
-	Idle           *IdleManager
 	ReadyTimeout   time.Duration
 	RequestTimeout time.Duration
 	Logger         *slog.Logger
@@ -59,22 +58,19 @@ func (e *Executor) Delegate(ctx context.Context, req types.DelegationRequest) (*
 	if err := server.ValidateDelegationRequest(req); err != nil {
 		return nil, err
 	}
-	if e.opts.Web.HasActiveExecutor(req.UserID) {
-		return e.opts.Web.Delegate(ctx, req)
-	}
-
-	_, err := e.ensure(ctx, req.UserID, req.Mode)
-	if errors.Is(err, errActiveExecutor) {
-		return e.opts.Web.Delegate(ctx, req)
-	}
-	if err != nil {
-		return nil, err
+	if !e.opts.Web.HasActiveExecutor(req.UserID) {
+		_, err := e.ensure(ctx, req.UserID, req.Mode, false)
+		if err != nil && !errors.Is(err, errActiveExecutor) {
+			return nil, err
+		}
 	}
 	return e.opts.Web.Delegate(ctx, req)
 }
 
 // ensure 按用户合并并发的拉起流程，等待方按自身 ctx 退出。
-func (e *Executor) ensure(ctx context.Context, userID string, mode types.DelegationMode) (conn.ExecutorBinding, error) {
+// reuseRunner 为 true 时优先复用 runner 里已存在的页面（恢复场景），
+// 否则直接打开新页面刷新 token 与模式（新委派场景）。
+func (e *Executor) ensure(ctx context.Context, userID string, mode types.DelegationMode, reuseRunner bool) (conn.ExecutorBinding, error) {
 	e.ensureMu.Lock()
 	call, ok := e.ensuring[userID]
 	if !ok {
@@ -87,7 +83,7 @@ func (e *Executor) ensure(ctx context.Context, userID string, mode types.Delegat
 		}
 		call = &ensureCall{done: make(chan struct{})}
 		e.ensuring[userID] = call
-		go e.runEnsure(ctx, userID, mode, call)
+		go e.runEnsure(ctx, userID, mode, reuseRunner, call)
 	}
 	e.ensureMu.Unlock()
 
@@ -99,8 +95,8 @@ func (e *Executor) ensure(ctx context.Context, userID string, mode types.Delegat
 	}
 }
 
-func (e *Executor) runEnsure(ctx context.Context, userID string, mode types.DelegationMode, call *ensureCall) {
-	binding, err := e.openAndWait(ctx, userID, mode)
+func (e *Executor) runEnsure(ctx context.Context, userID string, mode types.DelegationMode, reuseRunner bool, call *ensureCall) {
+	binding, err := e.openOrReuse(ctx, userID, mode, reuseRunner)
 
 	e.ensureMu.Lock()
 	call.binding = binding
@@ -110,8 +106,25 @@ func (e *Executor) runEnsure(ctx context.Context, userID string, mode types.Dele
 	e.ensureMu.Unlock()
 }
 
-func (e *Executor) openAndWait(ctx context.Context, userID string, mode types.DelegationMode) (conn.ExecutorBinding, error) {
+func (e *Executor) openOrReuse(ctx context.Context, userID string, mode types.DelegationMode, reuseRunner bool) (conn.ExecutorBinding, error) {
 	ctx = context.WithoutCancel(ctx)
+	if reuseRunner {
+		sessions, err := e.opts.Client.Sessions(ctx)
+		if err != nil {
+			return conn.ExecutorBinding{}, err
+		}
+		if hasRunnerSession(sessions, userID) {
+			binding, waitErr := e.opts.Web.WaitExecutor(ctx, userID, e.opts.ReadyTimeout)
+			if waitErr == nil {
+				return e.acceptBinding(userID, binding), nil
+			}
+			if !errors.Is(waitErr, server.ErrWaitExecutorTimeout) {
+				return conn.ExecutorBinding{}, waitErr
+			}
+			e.closeWithTimeout(userID, "ready_timeout")
+		}
+	}
+
 	tokenCtx, cancel := context.WithTimeout(ctx, e.opts.RequestTimeout)
 	token, err := e.opts.Tokens.Token(tokenCtx, userID)
 	cancel()
@@ -142,12 +155,58 @@ func (e *Executor) openAndWait(ctx context.Context, userID string, mode types.De
 		}
 		return conn.ExecutorBinding{}, err
 	}
+	return e.acceptBinding(userID, binding), nil
+}
+
+// acceptBinding 在 runner 页面被人工浏览器抢先时关闭 runner 页面，否则开始空闲计时。
+func (e *Executor) acceptBinding(userID string, binding conn.ExecutorBinding) conn.ExecutorBinding {
 	if binding.TargetID != ViewerID(userID) {
 		go e.closeWithTimeout(userID, "superseded")
-	} else if e.opts.Idle != nil {
-		e.opts.Idle.Track(userID)
 	}
-	return binding, nil
+	return binding
+}
+
+func hasRunnerSession(sessions []SessionInfo, userID string) bool {
+	for _, sess := range sessions {
+		if sess.UserID == userID {
+			return true
+		}
+	}
+	return false
+}
+
+// ResumeDelegation 在服务重启后恢复数字分身任务：确保执行器在线（优先复用 runner 已有页面），
+// 并把任务重新纳入结果回发跟踪。
+func (e *Executor) ResumeDelegation(ctx context.Context, req types.DelegationResumeRequest) (types.DelegationContext, error) {
+	if !e.opts.Web.DelegationEnabled() {
+		return types.DelegationContext{}, delegation.ErrDelegationDisabled
+	}
+	if req.Delegation.Executor != "" && req.Delegation.Executor != types.ExecutorWeb {
+		return types.DelegationContext{}, delegation.ErrExecutorUnavailable
+	}
+	binding, err := e.ensure(ctx, req.UserID, req.Delegation.Mode, true)
+	if errors.Is(err, errActiveExecutor) {
+		if active, ok := e.opts.Web.ActiveExecutor(req.UserID); ok {
+			binding, err = active, nil
+		}
+	}
+	if err != nil {
+		return types.DelegationContext{}, err
+	}
+	if req.Delegation.Mode == types.DelegationModeAction && types.DelegationMode(binding.Mode) != types.DelegationModeAction {
+		return types.DelegationContext{}, delegation.ErrExecutorModeUnsupported
+	}
+	d := req.Delegation
+	d.TargetID = binding.TargetID
+	e.opts.Web.RestoreDelegatedTask(req.ReqID, req.UserID, req.SessionID, binding.TargetID, d.Origin, req.CreatedAt)
+	return d, nil
+}
+
+// ReplyDelegation 把无需继续执行的任务结果或失败原因回发来源渠道。
+func (e *Executor) ReplyDelegation(ctx context.Context, origin types.DelegationOrigin, content string) error {
+	replyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.opts.RequestTimeout)
+	defer cancel()
+	return e.opts.Web.SendDelegationReply(replyCtx, origin, content)
 }
 
 // closeWithTimeout 用后台超时上下文关闭 runner 页面，失败只记日志。
