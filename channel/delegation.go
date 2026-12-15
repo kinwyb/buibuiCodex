@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kinwyb/buibuiCodex/core/delegation"
+	"github.com/kinwyb/buibuiCodex/core/twinrunner"
 	"github.com/kinwyb/buibuiCodex/core/types"
 )
 
@@ -71,6 +72,13 @@ func digitalTwinErrorText(err error) string {
 		return "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"
 	case errors.Is(err, delegation.ErrExecutorModeUnsupported):
 		return "当前在线数字分身不支持可操作模式，请刷新 Web 系统后重试"
+	case errors.Is(err, twinrunner.ErrTokenUnavailable):
+		return "数字分身暂时不可用，请稍后再试"
+	case errors.Is(err, twinrunner.ErrRunnerUnavailable),
+		errors.Is(err, twinrunner.ErrRunnerOpenFailed),
+		errors.Is(err, twinrunner.ErrRunnerCapacityExhausted),
+		errors.Is(err, twinrunner.ErrRunnerReadyTimeout):
+		return "数字分身启动失败，请稍后再试"
 	default:
 		return "数字分身暂时不可用，请稍后再试"
 	}

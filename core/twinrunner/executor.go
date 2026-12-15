@@ -2,13 +2,16 @@ package twinrunner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/server"
 )
 
@@ -25,7 +28,19 @@ type ExecutorOptions struct {
 // Executor 在无在线执行器时拉起 runner 页面并复用现有 Web 委派链路。
 type Executor struct {
 	opts ExecutorOptions
+
+	ensureMu sync.Mutex
+	ensuring map[string]*ensureCall
 }
+
+type ensureCall struct {
+	done    chan struct{}
+	binding conn.ExecutorBinding
+	err     error
+}
+
+// errActiveExecutor 表示单飞槽位重检时已有在线执行器，无需再拉起 runner。
+var errActiveExecutor = errors.New("active executor available")
 
 // NewExecutor 创建数字分身 runner 执行器包装。
 func NewExecutor(opts ExecutorOptions) *Executor {
@@ -47,32 +62,98 @@ func (e *Executor) Delegate(ctx context.Context, req types.DelegationRequest) (*
 		return e.opts.Web.Delegate(ctx, req)
 	}
 
+	binding, err := e.ensure(ctx, req.UserID, req.Mode)
+	if errors.Is(err, errActiveExecutor) {
+		return e.opts.Web.Delegate(ctx, req)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if binding.TargetID != ViewerID(req.UserID) {
+		go e.closeWithTimeout(req.UserID, "superseded")
+	}
+	return e.opts.Web.Delegate(ctx, req)
+}
+
+// ensure 按用户合并并发的拉起流程，等待方按自身 ctx 退出。
+func (e *Executor) ensure(ctx context.Context, userID string, mode types.DelegationMode) (conn.ExecutorBinding, error) {
+	e.ensureMu.Lock()
+	call, ok := e.ensuring[userID]
+	if !ok {
+		if e.opts.Web.HasActiveExecutor(userID) {
+			e.ensureMu.Unlock()
+			return conn.ExecutorBinding{}, errActiveExecutor
+		}
+		if e.ensuring == nil {
+			e.ensuring = make(map[string]*ensureCall)
+		}
+		call = &ensureCall{done: make(chan struct{})}
+		e.ensuring[userID] = call
+		go e.runEnsure(ctx, userID, mode, call)
+	}
+	e.ensureMu.Unlock()
+
+	select {
+	case <-call.done:
+		return call.binding, call.err
+	case <-ctx.Done():
+		return conn.ExecutorBinding{}, ctx.Err()
+	}
+}
+
+func (e *Executor) runEnsure(ctx context.Context, userID string, mode types.DelegationMode, call *ensureCall) {
+	binding, err := e.openAndWait(ctx, userID, mode)
+
+	e.ensureMu.Lock()
+	call.binding = binding
+	call.err = err
+	delete(e.ensuring, userID)
+	close(call.done)
+	e.ensureMu.Unlock()
+}
+
+func (e *Executor) openAndWait(ctx context.Context, userID string, mode types.DelegationMode) (conn.ExecutorBinding, error) {
+	ctx = context.WithoutCancel(ctx)
 	tokenCtx, cancel := context.WithTimeout(ctx, e.opts.RequestTimeout)
-	token, err := e.opts.Tokens.Token(tokenCtx, req.UserID)
+	token, err := e.opts.Tokens.Token(tokenCtx, userID)
 	cancel()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrTokenUnavailable, err)
+		return conn.ExecutorBinding{}, fmt.Errorf("%w: %w", ErrTokenUnavailable, err)
 	}
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return nil, ErrTokenUnavailable
+		return conn.ExecutorBinding{}, ErrTokenUnavailable
 	}
 
 	openCtx, cancel := context.WithTimeout(ctx, e.opts.RequestTimeout)
 	err = e.opts.Client.Open(openCtx, OpenRequest{
-		UserID: req.UserID,
+		UserID: userID,
 		Token:  token,
-		Mode:   string(req.Mode),
+		Mode:   string(mode),
 	})
 	cancel()
 	if err != nil {
-		return nil, err
+		return conn.ExecutorBinding{}, err
 	}
 
-	if _, err := e.opts.Web.WaitExecutor(ctx, req.UserID, e.opts.ReadyTimeout); err != nil {
-		return nil, err
+	binding, err := e.opts.Web.WaitExecutor(ctx, userID, e.opts.ReadyTimeout)
+	if err != nil {
+		e.closeWithTimeout(userID, "ready_timeout")
+		if errors.Is(err, server.ErrWaitExecutorTimeout) {
+			return conn.ExecutorBinding{}, fmt.Errorf("%w: %w", ErrRunnerReadyTimeout, err)
+		}
+		return conn.ExecutorBinding{}, err
 	}
-	return e.opts.Web.Delegate(ctx, req)
+	return binding, nil
+}
+
+// closeWithTimeout 用后台超时上下文关闭 runner 页面，失败只记日志。
+func (e *Executor) closeWithTimeout(userID, reason string) {
+	ctx, cancel := context.WithTimeout(context.Background(), e.opts.RequestTimeout)
+	defer cancel()
+	if err := e.opts.Client.Close(ctx, userID, reason); err != nil {
+		e.opts.Logger.Warn("close twin runner page failed", "userID", userID, "reason", reason, "error", err)
+	}
 }
 
 // CancelLatest 透传到现有 Web 委派链路。

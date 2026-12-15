@@ -3,12 +3,14 @@ package channel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/delegation"
+	"github.com/kinwyb/buibuiCodex/core/twinrunner"
 	"github.com/kinwyb/buibuiCodex/core/types"
 )
 
@@ -413,16 +415,27 @@ func TestBaseChannelStopFallsBackToNormalSession(t *testing.T) {
 }
 
 func TestDigitalTwinErrorText(t *testing.T) {
-	cases := []error{
-		delegation.ErrDelegationDisabled,
-		delegation.ErrIdentityInvalid,
-		delegation.ErrTargetUnavailable,
-		delegation.ErrExecutorModeUnsupported,
-		errors.New("boom"),
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"delegation disabled", delegation.ErrDelegationDisabled, "数字分身未启用"},
+		{"identity invalid", delegation.ErrIdentityInvalid, "未找到你的 Web 账号绑定，请联系管理员"},
+		{"target unavailable", delegation.ErrTargetUnavailable, "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"},
+		{"mode unsupported", delegation.ErrExecutorModeUnsupported, "当前在线数字分身不支持可操作模式，请刷新 Web 系统后重试"},
+		{"token unavailable", twinrunner.ErrTokenUnavailable, "数字分身暂时不可用，请稍后再试"},
+		{"runner unavailable wrapped", fmt.Errorf("open: %w", twinrunner.ErrRunnerUnavailable), "数字分身启动失败，请稍后再试"},
+		{"runner open failed", twinrunner.ErrRunnerOpenFailed, "数字分身启动失败，请稍后再试"},
+		{"runner capacity", twinrunner.ErrRunnerCapacityExhausted, "数字分身启动失败，请稍后再试"},
+		{"runner ready timeout", twinrunner.ErrRunnerReadyTimeout, "数字分身启动失败，请稍后再试"},
+		{"unknown", errors.New("boom"), "数字分身暂时不可用，请稍后再试"},
 	}
-	for _, err := range cases {
-		if got := digitalTwinErrorText(err); got == "" {
-			t.Fatalf("%v 应生成用户提示", err)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := digitalTwinErrorText(tt.err); got != tt.want {
+				t.Fatalf("digitalTwinErrorText(%v) = %q, want %q", tt.err, got, tt.want)
+			}
+		})
 	}
 }
