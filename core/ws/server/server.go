@@ -139,6 +139,52 @@ func (s *Server) SetDelegationEnabled(enabled bool) {
 	s.delegationEnabled.Store(enabled)
 }
 
+// DelegationEnabled 返回数字分身总开关是否开启。
+func (s *Server) DelegationEnabled() bool {
+	return s.delegationEnabled.Load()
+}
+
+// HasActiveExecutor 返回用户当前是否有在线 Web 执行器。
+func (s *Server) HasActiveExecutor(userID string) bool {
+	_, ok := s.hub.ActiveExecutor(userID)
+	return ok
+}
+
+// ErrWaitExecutorTimeout 等待 Web 执行器就绪超时。
+var ErrWaitExecutorTimeout = errors.New("wait executor timeout")
+
+// WaitExecutor 等待用户的 Web 执行器就绪，基于 Hub 通知唤醒而不是轮询。
+func (s *Server) WaitExecutor(ctx context.Context, userID string, timeout time.Duration) (conn.ExecutorBinding, error) {
+	if binding, ok := s.hub.ActiveExecutor(userID); ok {
+		return binding, nil
+	}
+	ch, stop := s.hub.WatchExecutor(userID)
+	defer stop()
+	if binding, ok := s.hub.ActiveExecutor(userID); ok {
+		return binding, nil
+	}
+
+	var timer *time.Timer
+	var timeoutCh <-chan time.Time
+	if timeout > 0 {
+		timer = time.NewTimer(timeout)
+		defer timer.Stop()
+		timeoutCh = timer.C
+	}
+	for {
+		select {
+		case <-ch:
+			if binding, ok := s.hub.ActiveExecutor(userID); ok {
+				return binding, nil
+			}
+		case <-timeoutCh:
+			return conn.ExecutorBinding{}, ErrWaitExecutorTimeout
+		case <-ctx.Done():
+			return conn.ExecutorBinding{}, ctx.Err()
+		}
+	}
+}
+
 // New 创建 WebSocket 服务
 func New(opts Options) *Server {
 	if opts.Config == nil {

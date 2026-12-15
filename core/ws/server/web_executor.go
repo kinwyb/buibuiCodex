@@ -16,18 +16,33 @@ const (
 	digitalTwinResponseSkillPath = "/root/.codex/skills/digital-twin-response/SKILL.md"
 )
 
+// ValidateDelegationRequest 校验委派请求的公共入参。
+func ValidateDelegationRequest(req types.DelegationRequest) error {
+	if strings.TrimSpace(req.UserID) == "" {
+		return delegation.ErrIdentityInvalid
+	}
+	if strings.TrimSpace(req.Content) == "" {
+		return delegation.ErrContentRequired
+	}
+	mode := req.Mode
+	if mode == "" {
+		mode = types.DelegationModeRead
+	}
+	if !mode.Valid() {
+		return delegation.ErrExecutorModeUnsupported
+	}
+	return nil
+}
+
 // Delegate 将一个通用委派任务投递给在线 Web 执行器并进入 Manager 输入流程。
 func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*types.DelegationResult, error) {
 	if !s.delegationEnabled.Load() {
 		return nil, delegation.ErrDelegationDisabled
 	}
-	if strings.TrimSpace(req.UserID) == "" {
-		return nil, delegation.ErrIdentityInvalid
+	if err := ValidateDelegationRequest(req); err != nil {
+		return nil, err
 	}
 	content := strings.TrimSpace(req.Content)
-	if content == "" {
-		return nil, delegation.ErrContentRequired
-	}
 	executor, ok := s.hub.ActiveExecutor(req.UserID)
 	if !ok {
 		return nil, delegation.ErrTargetUnavailable
@@ -35,9 +50,6 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 	mode := req.Mode
 	if mode == "" {
 		mode = types.DelegationModeRead
-	}
-	if !mode.Valid() {
-		return nil, delegation.ErrExecutorModeUnsupported
 	}
 	if mode == types.DelegationModeAction && types.DelegationMode(executor.Mode) != types.DelegationModeAction {
 		return nil, delegation.ErrExecutorModeUnsupported

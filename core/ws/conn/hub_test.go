@@ -2,6 +2,7 @@ package conn
 
 import (
 	"testing"
+	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
@@ -193,6 +194,69 @@ func TestHubClearExecutorOnlyByOwner(t *testing.T) {
 	}
 	if _, ok := h.ClearExecutor(owner); !ok {
 		t.Fatal("执行器应能清除自己")
+	}
+}
+
+func TestHubNotifiesExecutorWatchers(t *testing.T) {
+	h := NewHub()
+	ch, stop := h.WatchExecutor("web")
+	defer stop()
+
+	c := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{UserID: "web", ViewerID: "a"})
+	h.Add(c)
+	h.SetExecutor(c, ExecutorBinding{TargetID: "a", SessionID: "s1", Mode: "read"})
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal("SetExecutor 未唤醒等待者")
+	}
+
+	h.ClearExecutor(c)
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal("ClearExecutor 未唤醒等待者")
+	}
+
+	h.SetExecutor(c, ExecutorBinding{TargetID: "a", SessionID: "s1", Mode: "read"})
+	<-ch
+	h.Remove(c)
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal("Remove 清理执行器后未唤醒等待者")
+	}
+}
+
+func TestHubExecutorNotifyDoesNotBlockWhenUnread(t *testing.T) {
+	h := NewHub()
+	ch, stop := h.WatchExecutor("web")
+	defer stop()
+	c := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{UserID: "web"})
+	h.Add(c)
+
+	h.SetExecutor(c, ExecutorBinding{TargetID: "a", SessionID: "s1"})
+	h.SetExecutor(c, ExecutorBinding{TargetID: "a", SessionID: "s1"})
+	h.ClearExecutor(c)
+	select {
+	case <-ch:
+	default:
+		t.Fatal("应保留至少一次待处理通知")
+	}
+}
+
+func TestHubWatchExecutorStopRemovesListener(t *testing.T) {
+	h := NewHub()
+	ch, stop := h.WatchExecutor("web")
+	stop()
+
+	c := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{UserID: "web"})
+	h.Add(c)
+	h.SetExecutor(c, ExecutorBinding{TargetID: "a", SessionID: "s1"})
+	select {
+	case <-ch:
+		t.Fatal("取消监听后不应再收到通知")
+	default:
 	}
 }
 

@@ -9,12 +9,13 @@ import (
 
 // Hub 维护所有 WebSocket 连接，并按会话把消息路由给订阅者。
 type Hub struct {
-	mu             sync.RWMutex
-	clients        map[string]*Client            // clientID -> Client
-	sessions       map[string]map[string]*Client // sessionID -> clientID -> Client
-	primaryViewers map[string]string             // userID -> viewerID
-	executors      map[string]ExecutorBinding    // userID -> active executor
-	seq            atomic.Int64                  // 全局单调序号
+	mu                sync.RWMutex
+	clients           map[string]*Client                    // clientID -> Client
+	sessions          map[string]map[string]*Client         // sessionID -> clientID -> Client
+	primaryViewers    map[string]string                     // userID -> viewerID
+	executors         map[string]ExecutorBinding            // userID -> active executor
+	executorListeners map[string]map[chan struct{}]struct{} // userID -> waiters
+	seq               atomic.Int64                          // 全局单调序号
 }
 
 // ExecutorBinding 一个用户的当前 Web 数字分身执行器。
@@ -30,10 +31,11 @@ type ExecutorBinding struct {
 // NewHub 创建连接集合
 func NewHub() *Hub {
 	return &Hub{
-		clients:        make(map[string]*Client),
-		sessions:       make(map[string]map[string]*Client),
-		primaryViewers: make(map[string]string),
-		executors:      make(map[string]ExecutorBinding),
+		clients:           make(map[string]*Client),
+		sessions:          make(map[string]map[string]*Client),
+		primaryViewers:    make(map[string]string),
+		executors:         make(map[string]ExecutorBinding),
+		executorListeners: make(map[string]map[chan struct{}]struct{}),
 	}
 }
 
@@ -69,6 +71,7 @@ func (h *Hub) Remove(c *Client) {
 	}
 	if binding, ok := h.executors[c.userID]; ok && binding.ClientID == c.id {
 		delete(h.executors, c.userID)
+		h.notifyExecutorLocked(c.userID)
 	}
 
 	hasUserClient := false
@@ -91,6 +94,7 @@ func (h *Hub) SetExecutor(c *Client, binding ExecutorBinding) (ExecutorBinding, 
 	binding.UserID = c.userID
 	binding.ClientID = c.id
 	h.executors[c.userID] = binding
+	h.notifyExecutorLocked(c.userID)
 	return previous, replaced
 }
 
@@ -111,7 +115,40 @@ func (h *Hub) ClearExecutor(c *Client) (ExecutorBinding, bool) {
 		return ExecutorBinding{}, false
 	}
 	delete(h.executors, c.userID)
+	h.notifyExecutorLocked(c.userID)
 	return binding, true
+}
+
+// WatchExecutor 订阅用户执行器变化，返回的取消函数用于移除监听。
+func (h *Hub) WatchExecutor(userID string) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	h.mu.Lock()
+	listeners := h.executorListeners[userID]
+	if listeners == nil {
+		listeners = make(map[chan struct{}]struct{})
+		h.executorListeners[userID] = listeners
+	}
+	listeners[ch] = struct{}{}
+	h.mu.Unlock()
+
+	return ch, func() {
+		h.mu.Lock()
+		listeners := h.executorListeners[userID]
+		delete(listeners, ch)
+		if len(listeners) == 0 {
+			delete(h.executorListeners, userID)
+		}
+		h.mu.Unlock()
+	}
+}
+
+func (h *Hub) notifyExecutorLocked(userID string) {
+	for ch := range h.executorListeners[userID] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // Subscribe 让连接订阅指定会话

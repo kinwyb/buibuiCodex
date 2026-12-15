@@ -17,6 +17,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/delegation"
+	"github.com/kinwyb/buibuiCodex/core/twinrunner"
 	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws"
 	"github.com/kinwyb/buibuiCodex/mcp"
@@ -149,9 +150,10 @@ func main() {
 		})
 	}
 
+	syncTwinRunnerOnStartup(runtimeCfg.TwinRunner, slog.Default())
 	delegationBus := delegation.NewBus()
 	if wsServer != nil {
-		if err = delegationBus.Register(types.ExecutorWeb, wsServer); err != nil {
+		if err = registerWebDelegation(delegationBus, wsServer, runtimeCfg.TwinRunner, twinrunner.EDPTokenProvider(), slog.Default()); err != nil {
 			slog.Error("register web delegation executor failed", "error", err)
 			return
 		}
