@@ -17,6 +17,7 @@ type RuntimeConfig struct {
 	Channels     *ChannelsConfig     `json:"channels"`
 	WebSocket    *WebSocketConfig    `json:"websocket"`  // WebSocket 服务配置
 	Delegation   *DelegationConfig   `json:"delegation"` // 数字分身总开关
+	TwinRunner   *TwinRunnerConfig   `json:"twin_runner"`
 	McpServer    *MCPServerConfig    `json:"mcp_server"`
 	UserMappings []UserMappingConfig `json:"user_mappings,omitempty"`
 }

@@ -13,7 +13,7 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c, "运行参数").FontSize(26).Bold()
-			ui.Text(c, "维护 WebSocket、页面路由、数字分身、Docker 和 MCP Server").TextColor(t.TextMuted)
+			ui.Text(c, "维护 WebSocket、页面路由、数字分身、数字分身 Runner、Docker 和 MCP Server").TextColor(t.TextMuted)
 		})
 		ui.Spacer(c)
 		if page.Dirty {
@@ -71,9 +71,13 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 	if draft.Value.MCPServer == nil {
 		draft.Value.MCPServer = &api.MCPServerConfig{}
 	}
+	if draft.Value.TwinRunner == nil {
+		draft.Value.TwinRunner = &api.TwinRunner{}
+	}
 	router := ws.PageRouter
 	delegation := draft.Value.Delegation
 	server := draft.Value.MCPServer
+	twinRunner := draft.Value.TwinRunner
 
 	ui.Column(c).FillWidth().Disabled(page.Busy).Children(func() {
 		runtimeSection(c, "基础配置", func() ui.Element {
@@ -175,6 +179,33 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 					secretEditor(c, &router.APIKey,
 						page.ConfiguredSecrets["websocket.page_router.api_key"], draft.ClearSecrets,
 						"websocket.page_router.api_key", "输入新 API Key，留空表示不修改", update)
+				})
+			})
+		})
+
+		runtimeSection(c, "数字分身 Runner", func() ui.Element {
+			return ui.Form(c, func() {
+				ui.Field(c, "启用", func() {
+					ui.Switch(c, &twinRunner.Enabled).OnChange(update)
+				})
+				ui.Field(c, "Base URL", func() {
+					ui.TextInput(c, &twinRunner.BaseURL).
+						Placeholder("http://127.0.0.1:8770").
+						OnChange(update)
+				})
+				ui.Field(c, "Secret", func() {
+					secretEditor(c, &twinRunner.Secret,
+						page.ConfiguredSecrets["twin_runner.secret"], draft.ClearSecrets,
+						"twin_runner.secret", "输入 Runner Secret，留空表示不修改", update)
+				})
+				ui.Field(c, "Ready 超时（秒）", func() {
+					intNumber(c, &twinRunner.ReadyTimeoutSeconds, 1, 3600, 1, update)
+				})
+				ui.Field(c, "空闲关闭（分钟）", func() {
+					intNumber(c, &twinRunner.IdleCloseMinutes, 1, 10080, 1, update)
+				})
+				ui.Field(c, "请求超时（秒）", func() {
+					intNumber(c, &twinRunner.RequestTimeoutSeconds, 1, 3600, 1, update)
 				})
 			})
 		})

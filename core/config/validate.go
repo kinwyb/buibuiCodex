@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -121,7 +122,43 @@ func (cfg *RuntimeConfig) ValidateRuntime() error {
 	if err := cfg.normalizeUserMappings(); err != nil {
 		return err
 	}
-	return cfg.validateChannels(agentNames)
+	if err := cfg.validateChannels(agentNames); err != nil {
+		return err
+	}
+	return cfg.validateTwinRunner()
+}
+
+func (cfg *RuntimeConfig) validateTwinRunner() error {
+	if cfg.TwinRunner == nil {
+		cfg.TwinRunner = &TwinRunnerConfig{}
+	}
+	runner := cfg.TwinRunner
+	if !runner.Enabled {
+		runner.SetDefaults()
+		return nil
+	}
+
+	baseURL := strings.TrimSpace(runner.BaseURL)
+	if baseURL == "" {
+		return newValidationError("twin_runner.base_url", "base_url is required")
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return newValidationError("twin_runner.base_url", "base_url must be an http(s) URL")
+	}
+	if strings.TrimSpace(runner.Secret) == "" {
+		return newValidationError("twin_runner.secret", "secret is required")
+	}
+	if runner.ReadyTimeoutSeconds <= 0 {
+		return newValidationError("twin_runner.ready_timeout_seconds", "must be greater than 0")
+	}
+	if runner.IdleCloseMinutes <= 0 {
+		return newValidationError("twin_runner.idle_close_minutes", "must be greater than 0")
+	}
+	if runner.RequestTimeoutSeconds <= 0 {
+		return newValidationError("twin_runner.request_timeout_seconds", "must be greater than 0")
+	}
+	return nil
 }
 
 func (cfg *RuntimeConfig) validateChannels(agentNames map[string]struct{}) error {

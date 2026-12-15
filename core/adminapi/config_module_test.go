@@ -35,6 +35,7 @@ type moduleAdminFixture struct {
 	admin          *Server
 	service        *config.Service
 	store          db.IConfig
+	storage        db.IStorage
 	authKey        []byte
 	activeRevision uint64
 	workspace      string
@@ -329,6 +330,241 @@ func TestAdminAPIConfigRevisionHistoryOmitsPayloadAndMarksRunning(t *testing.T) 
 	}
 }
 
+func TestAdminAPIConfigRuntimeTwinRunnerSecretFlow(t *testing.T) {
+	fixture := newModuleAdminFixture(t, 1, func(runtime *config.RuntimeConfig) {
+		runtime.TwinRunner = &config.TwinRunnerConfig{Enabled: false}
+	})
+	ifMatch := fmt.Sprintf("%q", fmt.Sprint(fixture.activeRevision))
+
+	getRuntimeModule := func() (config.RuntimeModule, []string, string) {
+		t.Helper()
+		resp := doSignedHandlerRequest(
+			t,
+			fixture.handler,
+			http.MethodGet,
+			"/admin/v1/config/runtime",
+			nil,
+			fixture.authKey,
+			"",
+		)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET runtime status = %d", resp.StatusCode)
+		}
+		raw := readResponseBody(t, resp)
+		var body struct {
+			Data struct {
+				Value             config.RuntimeModule `json:"value"`
+				ConfiguredSecrets []string             `json:"configuredSecrets"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(raw), &body); err != nil {
+			t.Fatalf("decode runtime module: %v", err)
+		}
+		return body.Data.Value, body.Data.ConfiguredSecrets, raw
+	}
+
+	runtimeValue, secrets, _ := getRuntimeModule()
+	if runtimeValue.TwinRunner == nil ||
+		runtimeValue.TwinRunner.Enabled ||
+		runtimeValue.TwinRunner.ReadyTimeoutSeconds != 10 ||
+		runtimeValue.TwinRunner.IdleCloseMinutes != 10 ||
+		runtimeValue.TwinRunner.RequestTimeoutSeconds != 15 {
+		t.Fatalf("default twin_runner = %+v", runtimeValue.TwinRunner)
+	}
+	if containsString(secrets, "twin_runner.secret") {
+		t.Fatalf("unexpected initial twin_runner secret: %#v", secrets)
+	}
+
+	// enabled=true 时缺少 base_url 返回字段级校验错误。
+	invalid := runtimeValue
+	invalid.TwinRunner = &config.TwinRunnerConfig{
+		Enabled:               true,
+		ReadyTimeoutSeconds:   10,
+		IdleCloseMinutes:      10,
+		RequestTimeoutSeconds: 15,
+	}
+	resp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/runtime",
+		map[string]any{"value": invalid, "note": "missing base url"},
+		fixture.authKey,
+		ifMatch,
+	)
+	assertTwinRunnerFieldError(t, resp, "twin_runner.base_url")
+
+	// enabled=true 时缺少 secret 返回字段级校验错误。
+	invalid.TwinRunner.BaseURL = "http://127.0.0.1:8770"
+	resp = doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/runtime",
+		map[string]any{"value": invalid, "note": "missing secret"},
+		fixture.authKey,
+		ifMatch,
+	)
+	assertTwinRunnerFieldError(t, resp, "twin_runner.secret")
+
+	// 时长非正同样返回字段级校验错误。
+	invalid.TwinRunner.ReadyTimeoutSeconds = 0
+	resp = doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/runtime",
+		map[string]any{
+			"value": invalid,
+			"secrets": map[string]string{
+				"twin_runner.secret": "runner-api-secret",
+			},
+			"note": "invalid timeout",
+		},
+		fixture.authKey,
+		ifMatch,
+	)
+	assertTwinRunnerFieldError(t, resp, "twin_runner.ready_timeout_seconds")
+
+	// 合法配置：通过 secrets 写入 secret，候选与字段表同步落库。
+	runtimeValue.TwinRunner = &config.TwinRunnerConfig{
+		Enabled:               true,
+		BaseURL:               "http://127.0.0.1:8770",
+		ReadyTimeoutSeconds:   12,
+		IdleCloseMinutes:      13,
+		RequestTimeoutSeconds: 14,
+	}
+	putResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/runtime",
+		map[string]any{
+			"value": runtimeValue,
+			"secrets": map[string]string{
+				"twin_runner.secret": "runner-api-secret",
+			},
+			"note": "enable twin runner",
+		},
+		fixture.authKey,
+		ifMatch,
+	)
+	candidate := revisionFromPut(t, putResp)
+
+	candidateRuntime, err := fixture.service.Load(t.Context(), candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidateRuntime.TwinRunner == nil ||
+		!candidateRuntime.TwinRunner.Enabled ||
+		candidateRuntime.TwinRunner.Secret != "runner-api-secret" ||
+		candidateRuntime.TwinRunner.BaseURL != "http://127.0.0.1:8770" ||
+		candidateRuntime.TwinRunner.ReadyTimeoutSeconds != 12 ||
+		candidateRuntime.TwinRunner.IdleCloseMinutes != 13 ||
+		candidateRuntime.TwinRunner.RequestTimeoutSeconds != 14 {
+		t.Fatalf("candidate twin_runner = %+v", candidateRuntime.TwinRunner)
+	}
+
+	var runtimeRow db.ConfigRuntime
+	if err := fixture.storage.GetDB().First(&runtimeRow, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !runtimeRow.TwinRunnerEnabled ||
+		runtimeRow.TwinRunnerBaseURL != "http://127.0.0.1:8770" ||
+		!strings.HasPrefix(runtimeRow.TwinRunnerSecretCiphertext, "v1:") ||
+		strings.Contains(runtimeRow.TwinRunnerSecretCiphertext, "runner-api-secret") ||
+		runtimeRow.TwinRunnerReadyTimeoutSeconds != 12 ||
+		runtimeRow.TwinRunnerIdleCloseMinutes != 13 ||
+		runtimeRow.TwinRunnerRequestTimeoutSeconds != 14 {
+		t.Fatalf("config_runtime twin runner row = %+v", runtimeRow)
+	}
+
+	runtimeValue, secrets, raw := getRuntimeModule()
+	if runtimeValue.TwinRunner == nil ||
+		runtimeValue.TwinRunner.Secret != config.RedactedSecret ||
+		!containsString(secrets, "twin_runner.secret") {
+		t.Fatalf("GET runtime twin_runner = %+v, secrets = %#v", runtimeValue.TwinRunner, secrets)
+	}
+	if strings.Contains(raw, "runner-api-secret") {
+		t.Fatalf("GET runtime leaked twin runner secret: %s", raw)
+	}
+
+	// 激活并重新读取，字段保留且 Secret 仍脱敏。
+	activateResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPost,
+		fmt.Sprintf("/admin/v1/config/revisions/%d/activate", candidate),
+		map[string]any{"note": "activate twin runner"},
+		fixture.authKey,
+		ifMatch,
+	)
+	if activateResp.StatusCode != http.StatusOK {
+		t.Fatalf("activate status = %d", activateResp.StatusCode)
+	}
+	ifMatch = fmt.Sprintf("%q", fmt.Sprint(candidate))
+	runtimeValue, secrets, _ = getRuntimeModule()
+	if runtimeValue.TwinRunner == nil ||
+		!runtimeValue.TwinRunner.Enabled ||
+		runtimeValue.TwinRunner.BaseURL != "http://127.0.0.1:8770" ||
+		runtimeValue.TwinRunner.Secret != config.RedactedSecret ||
+		!containsString(secrets, "twin_runner.secret") {
+		t.Fatalf("reloaded twin_runner = %+v, secrets = %#v", runtimeValue.TwinRunner, secrets)
+	}
+
+	// 关闭 runner 并清除 secret。
+	runtimeValue.TwinRunner.Enabled = false
+	runtimeValue.TwinRunner.Secret = ""
+	clearResp := doSignedJSONRequest(
+		t,
+		fixture.handler,
+		http.MethodPut,
+		"/admin/v1/config/runtime",
+		map[string]any{
+			"value":         runtimeValue,
+			"clear_secrets": []string{"twin_runner.secret"},
+			"note":          "clear twin runner secret",
+		},
+		fixture.authKey,
+		ifMatch,
+	)
+	clearedRevision := revisionFromPut(t, clearResp)
+	cleared, err := fixture.service.Load(t.Context(), clearedRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.TwinRunner.Secret != "" {
+		t.Fatalf("cleared twin runner secret = %q", cleared.TwinRunner.Secret)
+	}
+	runtimeValue, secrets, _ = getRuntimeModule()
+	if containsString(secrets, "twin_runner.secret") || runtimeValue.TwinRunner.Secret != "" {
+		t.Fatalf("configured secrets after clear = %#v, twin_runner = %+v", secrets, runtimeValue.TwinRunner)
+	}
+	if err := fixture.storage.GetDB().First(&runtimeRow, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if runtimeRow.TwinRunnerSecretCiphertext != "" {
+		t.Fatalf("cleared database secret = %q", runtimeRow.TwinRunnerSecretCiphertext)
+	}
+}
+
+func assertTwinRunnerFieldError(t *testing.T, resp *http.Response, wantPath string) {
+	t.Helper()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		body := readResponseBody(t, resp)
+		t.Fatalf("status = %d, want 422; body=%s", resp.StatusCode, body)
+	}
+	var body errorResponse
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.Code != "config_invalid" ||
+		len(body.Error.Fields) != 1 ||
+		body.Error.Fields[0].Path != wantPath {
+		t.Fatalf("error = %+v, want field %q", body.Error, wantPath)
+	}
+}
+
 func TestAdminAPIConfigModuleSecretsInheritOverrideClear(t *testing.T) {
 	fixture := newModuleAdminFixture(t, 1)
 	const updatedSecret = "sk-admin-api-updated"
@@ -566,6 +802,10 @@ func TestAdminAPIConfigModulesRoundTripAllModules(t *testing.T) {
 			}
 			if candidate.Providers["openai"].APIKey != testProviderSecret {
 				t.Fatalf("module %s did not inherit provider secret", moduleName)
+			}
+			if candidate.TwinRunner == nil ||
+				candidate.TwinRunner.Secret != "twin-runner-fixture-secret" {
+				t.Fatalf("module %s did not inherit twin runner secret: %+v", moduleName, candidate.TwinRunner)
 			}
 		})
 	}
@@ -847,6 +1087,7 @@ func newModuleAdminFixture(
 		admin:          admin,
 		service:        service,
 		store:          data.Config(),
+		storage:        storage,
 		authKey:        authKey,
 		activeRevision: revisionID,
 		workspace:      workspace,
@@ -879,6 +1120,14 @@ func moduleAdminRuntime(workspace string) *config.RuntimeConfig {
 		WebSocket: &config.WebSocketConfig{
 			Enabled:      true,
 			DefaultAgent: "main",
+		},
+		TwinRunner: &config.TwinRunnerConfig{
+			Enabled:               true,
+			BaseURL:               "http://127.0.0.1:8770",
+			Secret:                "twin-runner-fixture-secret",
+			ReadyTimeoutSeconds:   10,
+			IdleCloseMinutes:      10,
+			RequestTimeoutSeconds: 15,
 		},
 	}
 }

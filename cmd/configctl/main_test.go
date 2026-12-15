@@ -75,10 +75,12 @@ func TestConfigctlImportActivateExport(t *testing.T) {
 	}, &stdout, &stderr, getenv); err != nil {
 		t.Fatalf("export error = %v, stderr = %s", err, stderr.String())
 	}
-	if strings.Contains(stdout.String(), "sk-cli-secret") {
+	if strings.Contains(stdout.String(), "sk-cli-secret") ||
+		strings.Contains(stdout.String(), "runner-cli-secret") {
 		t.Fatalf("export leaked secret: %s", stdout.String())
 	}
-	if !strings.Contains(stdout.String(), config.RedactedSecret) {
+	if !strings.Contains(stdout.String(), `"twin_runner"`) ||
+		!strings.Contains(stdout.String(), config.RedactedSecret) {
 		t.Fatalf("export did not show redaction placeholder: %s", stdout.String())
 	}
 
@@ -92,7 +94,9 @@ func TestConfigctlImportActivateExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(revision.Payload, "v1:") || strings.Contains(revision.Payload, "sk-cli-secret") {
+	if !strings.HasPrefix(revision.Payload, "v1:") ||
+		strings.Contains(revision.Payload, "sk-cli-secret") ||
+		strings.Contains(revision.Payload, "runner-cli-secret") {
 		t.Fatalf("stored payload is not encrypted: %q", revision.Payload)
 	}
 }
@@ -172,7 +176,15 @@ func writeCLIConfig(t *testing.T, workspace string) string {
 		"agents": [{
 			"name": "main",
 			"provider": "openai"
-		}]
+		}],
+		"twin_runner": {
+			"enabled": true,
+			"base_url": "http://127.0.0.1:8770",
+			"secret": "runner-cli-secret",
+			"ready_timeout_seconds": 10,
+			"idle_close_minutes": 10,
+			"request_timeout_seconds": 15
+		}
 	}`, workspace)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)

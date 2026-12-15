@@ -60,6 +60,16 @@ func TestRestartOnlyDigestDetectsRestartFields(t *testing.T) {
 		"websocket port": func(cfg *RuntimeConfig) {
 			cfg.WebSocket.Port = 9000
 		},
+		"twin runner": func(cfg *RuntimeConfig) {
+			cfg.TwinRunner = &TwinRunnerConfig{
+				Enabled:               true,
+				BaseURL:               "http://127.0.0.1:8770",
+				Secret:                "runner-secret",
+				ReadyTimeoutSeconds:   10,
+				IdleCloseMinutes:      10,
+				RequestTimeoutSeconds: 15,
+			}
+		},
 	}
 	baseDigest, err := RestartOnlyDigest(base)
 	if err != nil {
@@ -106,6 +116,34 @@ func TestHotOnlyDigestDetectsHotFields(t *testing.T) {
 	if !bytes.Equal(baseDigest, restartDigest) {
 		t.Fatal("restart-only change affected hot digest")
 	}
+
+	twinChange := cloneRuntimeConfig(t, base)
+	twinChange.TwinRunner = &TwinRunnerConfig{
+		Enabled:               true,
+		BaseURL:               "http://127.0.0.1:8770",
+		Secret:                "runner-secret",
+		ReadyTimeoutSeconds:   10,
+		IdleCloseMinutes:      10,
+		RequestTimeoutSeconds: 15,
+	}
+	twinHotDigest, err := HotOnlyDigest(twinChange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(baseDigest, twinHotDigest) {
+		t.Fatal("twin_runner change affected hot digest")
+	}
+	baseRestartDigest, err := RestartOnlyDigest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	twinRestartDigest, err := RestartOnlyDigest(twinChange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(baseRestartDigest, twinRestartDigest) {
+		t.Fatal("twin_runner change was ignored by restart digest")
+	}
 }
 
 func TestServiceRestartOnlyDigestUsesStorageNormalizedConfig(t *testing.T) {
@@ -150,8 +188,10 @@ func TestServiceRestartOnlyDigestAppliesRuntimeDefaults(t *testing.T) {
 	base := validRuntimeConfig(backend.workspace)
 	base.WebSocket = &WebSocketConfig{Enabled: true, DefaultAgent: "main"}
 	base.McpServer = nil
+	base.TwinRunner = nil
 
 	next := cloneRuntimeConfig(t, base)
+	next.TwinRunner = &TwinRunnerConfig{}
 	account := next.Channels.WxCom.Accounts["work"]
 	account.DigitalTwin = &DigitalTwinConfig{
 		Enabled: true,
@@ -188,6 +228,17 @@ func TestServiceRestartOnlyDigestAppliesRuntimeDefaults(t *testing.T) {
 	}
 	if bytes.Equal(before, after) {
 		t.Fatal("websocket port change was ignored after default normalization")
+	}
+
+	next.TwinRunner.Enabled = true
+	next.TwinRunner.BaseURL = "http://127.0.0.1:8770"
+	next.TwinRunner.Secret = "runner-secret"
+	after, err = backend.service.RestartOnlyDigest(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(before, after) {
+		t.Fatal("twin_runner change was ignored after default normalization")
 	}
 }
 

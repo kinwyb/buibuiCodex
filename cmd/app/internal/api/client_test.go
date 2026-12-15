@@ -426,10 +426,11 @@ func TestClientLoadsChannelsAndRuntimeModules(t *testing.T) {
 				"value":{
 					"websocket":{"enabled":true,"host":"127.0.0.1","port":8765,"page_router":{"enabled":true,"api_key":"[REDACTED]","model":"decision-model-preview","timeout":8,"max_actions":40}},
 					"delegation":{"enabled":true},
+					"twin_runner":{"enabled":true,"base_url":"http://127.0.0.1:8770","secret":"[REDACTED]","ready_timeout_seconds":10,"idle_close_minutes":10,"request_timeout_seconds":15},
 					"mcp_server":{"name":"buibui","port":9090,"baseURL":"http://localhost","clientSecret":"[REDACTED]"},
 					"docker_image":"codex:latest"
 				},
-				"configuredSecrets":["websocket.page_router.api_key","mcp_server.clientSecret"],
+				"configuredSecrets":["websocket.page_router.api_key","twin_runner.secret","mcp_server.clientSecret"],
 				"activeRevision":23,
 				"runningRevision":22,
 				"pendingRestart":true
@@ -493,10 +494,17 @@ func TestClientLoadsChannelsAndRuntimeModules(t *testing.T) {
 		runtime.Value.WebSocket.PageRouter.APIKey != "[REDACTED]" ||
 		runtime.Value.Delegation == nil ||
 		!runtime.Value.Delegation.Enabled ||
+		runtime.Value.TwinRunner == nil ||
+		!runtime.Value.TwinRunner.Enabled ||
+		runtime.Value.TwinRunner.BaseURL != "http://127.0.0.1:8770" ||
+		runtime.Value.TwinRunner.Secret != "[REDACTED]" ||
+		runtime.Value.TwinRunner.ReadyTimeoutSeconds != 10 ||
+		runtime.Value.TwinRunner.IdleCloseMinutes != 10 ||
+		runtime.Value.TwinRunner.RequestTimeoutSeconds != 15 ||
 		runtime.Value.MCPServer == nil ||
 		runtime.Value.MCPServer.Port != 9090 ||
 		runtime.Value.DockerImage != "codex:latest" ||
-		len(runtime.ConfiguredSecrets) != 2 {
+		len(runtime.ConfiguredSecrets) != 3 {
 		t.Fatalf("runtime = %+v", runtime)
 	}
 

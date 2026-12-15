@@ -54,6 +54,7 @@ type ChannelsModule struct {
 type RuntimeModule struct {
 	WebSocket   *WebSocketConfig  `json:"websocket"`
 	Delegation  *DelegationConfig `json:"delegation"`
+	TwinRunner  *TwinRunnerConfig `json:"twin_runner"`
 	MCPServer   *MCPServerConfig  `json:"mcp_server"`
 	DockerImage string            `json:"docker_image"`
 }
@@ -215,6 +216,7 @@ func moduleValue(name string, runtime *RuntimeConfig) (any, error) {
 		return RuntimeModule{
 			WebSocket:   runtime.WebSocket,
 			Delegation:  runtime.Delegation,
+			TwinRunner:  runtime.TwinRunner,
 			MCPServer:   runtime.McpServer,
 			DockerImage: runtime.DockerImage,
 		}, nil
@@ -262,6 +264,10 @@ func replaceModule(runtime *RuntimeConfig, name string, raw json.RawMessage) err
 		}
 		runtime.WebSocket = value.WebSocket
 		runtime.Delegation = value.Delegation
+		runtime.TwinRunner = value.TwinRunner
+		if runtime.TwinRunner == nil {
+			runtime.TwinRunner = &TwinRunnerConfig{}
+		}
 		runtime.McpServer = value.MCPServer
 		runtime.DockerImage = value.DockerImage
 	case ModuleMappings:

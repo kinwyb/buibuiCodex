@@ -26,6 +26,14 @@ func TestServiceImportEncryptsValidatedRuntime(t *testing.T) {
 	account := runtime.Channels.WxCom.Accounts["work"]
 	account.Secret = "wxcom-database-secret"
 	runtime.Channels.WxCom.Accounts["work"] = account
+	runtime.TwinRunner = &TwinRunnerConfig{
+		Enabled:               true,
+		BaseURL:               "http://127.0.0.1:8770",
+		Secret:                "runner-database-secret",
+		ReadyTimeoutSeconds:   10,
+		IdleCloseMinutes:      10,
+		RequestTimeoutSeconds: 15,
+	}
 
 	revisionID, err := backend.service.Import(t.Context(), runtime, "initial import")
 	if err != nil {
@@ -39,7 +47,8 @@ func TestServiceImportEncryptsValidatedRuntime(t *testing.T) {
 		t.Fatalf("payload = %q", revision.Payload)
 	}
 	if strings.Contains(revision.Payload, "sk-database-secret") ||
-		strings.Contains(revision.Payload, "wxcom-database-secret") {
+		strings.Contains(revision.Payload, "wxcom-database-secret") ||
+		strings.Contains(revision.Payload, "runner-database-secret") {
 		t.Fatal("encrypted database payload contains secret plaintext")
 	}
 	if len(revision.Checksum) != 64 {
@@ -155,6 +164,14 @@ func TestServiceStoresReadableFieldTablesAndEncryptedSecrets(t *testing.T) {
 		DefaultAgent: "main",
 	}
 	runtime.McpServer = &MCPServerConfig{Name: "buibui", Port: 9090}
+	runtime.TwinRunner = &TwinRunnerConfig{
+		Enabled:               true,
+		BaseURL:               "http://127.0.0.1:8770",
+		Secret:                "twin-runner-table-secret",
+		ReadyTimeoutSeconds:   11,
+		IdleCloseMinutes:      12,
+		RequestTimeoutSeconds: 13,
+	}
 	runtime.UserMappings = []UserMappingConfig{
 		{Type: UserMappingTypeMCP, Scope: UserMappingScopeMCPServer, Source: "mcp-ext", Target: "mcp-web"},
 		{Type: UserMappingTypeDigitalTwin, Scope: "work", Source: "wx-user", Target: "web-user"},
@@ -254,7 +271,14 @@ func TestServiceStoresReadableFieldTablesAndEncryptedSecrets(t *testing.T) {
 	if !runtimeRow.WebSocketEnabled ||
 		runtimeRow.WebSocketChannel != "ws" ||
 		!runtimeRow.DelegationEnabled ||
-		runtimeRow.MCPServerName == "" {
+		runtimeRow.MCPServerName == "" ||
+		!runtimeRow.TwinRunnerEnabled ||
+		runtimeRow.TwinRunnerBaseURL != "http://127.0.0.1:8770" ||
+		!strings.HasPrefix(runtimeRow.TwinRunnerSecretCiphertext, "v1:") ||
+		strings.Contains(runtimeRow.TwinRunnerSecretCiphertext, "twin-runner-table-secret") ||
+		runtimeRow.TwinRunnerReadyTimeoutSeconds != 11 ||
+		runtimeRow.TwinRunnerIdleCloseMinutes != 12 ||
+		runtimeRow.TwinRunnerRequestTimeoutSeconds != 13 {
 		t.Fatalf("runtime row = %#v", runtimeRow)
 	}
 	var work db.ConfigWork
@@ -359,6 +383,14 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 			Auth:    "override-auth",
 			Headers: map[string]string{"X-Override": "override-header"},
 		},
+	}
+	runtime.TwinRunner = &TwinRunnerConfig{
+		Enabled:               true,
+		BaseURL:               "http://127.0.0.1:8770",
+		Secret:                "twin-runner-roundtrip-secret",
+		ReadyTimeoutSeconds:   12,
+		IdleCloseMinutes:      13,
+		RequestTimeoutSeconds: 14,
 	}
 	runtime.MCP[0].Auth = "mcp-auth"
 	runtime.MCP[0].Args = []string{"--stdio"}
@@ -532,9 +564,15 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 		t.Fatalf("websocket roundtrip = %#v", got.WebSocket)
 	}
 	if !got.Delegation.Enabled ||
+		got.TwinRunner.Enabled != true ||
+		got.TwinRunner.BaseURL != "http://127.0.0.1:8770" ||
+		got.TwinRunner.Secret != "twin-runner-roundtrip-secret" ||
+		got.TwinRunner.ReadyTimeoutSeconds != 12 ||
+		got.TwinRunner.IdleCloseMinutes != 13 ||
+		got.TwinRunner.RequestTimeoutSeconds != 14 ||
 		got.McpServer.ClientSecret != "client-secret" ||
 		got.McpServer.UserMap["u1"] != "mapped" {
-		t.Fatalf("runtime roundtrip = %#v %#v", got.Delegation, got.McpServer)
+		t.Fatalf("runtime roundtrip = %#v %#v %#v", got.TwinRunner, got.Delegation, got.McpServer)
 	}
 	if len(got.UserMappings) != 2 {
 		t.Fatalf("user mappings roundtrip = %+v", got.UserMappings)

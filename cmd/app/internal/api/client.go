@@ -396,6 +396,16 @@ type Delegation struct {
 	Enabled bool `json:"enabled"`
 }
 
+// TwinRunner 是数字分身 Runner 配置。
+type TwinRunner struct {
+	Enabled               bool   `json:"enabled"`
+	BaseURL               string `json:"base_url"`
+	Secret                string `json:"secret"`
+	ReadyTimeoutSeconds   int    `json:"ready_timeout_seconds"`
+	IdleCloseMinutes      int    `json:"idle_close_minutes"`
+	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
+}
+
 // MCPServerConfig 是 MCP Server 配置。
 type MCPServerConfig struct {
 	Name         string            `json:"name"`
@@ -415,6 +425,7 @@ type MCPServerConfig struct {
 type RuntimeValue struct {
 	WebSocket   *WebSocket       `json:"websocket"`
 	Delegation  *Delegation      `json:"delegation"`
+	TwinRunner  *TwinRunner      `json:"twin_runner"`
 	MCPServer   *MCPServerConfig `json:"mcp_server"`
 	DockerImage string           `json:"docker_image"`
 }

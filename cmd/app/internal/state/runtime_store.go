@@ -250,6 +250,19 @@ func normalizeRuntimeValue(value api.RuntimeValue) api.RuntimeValue {
 	if value.Delegation == nil {
 		value.Delegation = &api.Delegation{}
 	}
+	if value.TwinRunner == nil {
+		value.TwinRunner = &api.TwinRunner{}
+	}
+	twinRunner := value.TwinRunner
+	if twinRunner.ReadyTimeoutSeconds <= 0 {
+		twinRunner.ReadyTimeoutSeconds = 10
+	}
+	if twinRunner.IdleCloseMinutes <= 0 {
+		twinRunner.IdleCloseMinutes = 10
+	}
+	if twinRunner.RequestTimeoutSeconds <= 0 {
+		twinRunner.RequestTimeoutSeconds = 15
+	}
 	if value.MCPServer == nil {
 		value.MCPServer = &api.MCPServerConfig{}
 	}
@@ -286,6 +299,9 @@ func sanitizeRuntimeValue(value api.RuntimeValue) api.RuntimeValue {
 	if value.WebSocket != nil && value.WebSocket.PageRouter != nil {
 		value.WebSocket.PageRouter.APIKey = ""
 	}
+	if value.TwinRunner != nil {
+		value.TwinRunner.Secret = ""
+	}
 	if value.MCPServer != nil {
 		value.MCPServer.ClientSecret = ""
 	}
@@ -299,6 +315,9 @@ func sameRuntimeValue(left, right api.RuntimeValue) bool {
 func runtimeSecretDraftPresent(value api.RuntimeValue) bool {
 	if value.WebSocket != nil && value.WebSocket.PageRouter != nil &&
 		value.WebSocket.PageRouter.APIKey != "" {
+		return true
+	}
+	if value.TwinRunner != nil && value.TwinRunner.Secret != "" {
 		return true
 	}
 	return value.MCPServer != nil && value.MCPServer.ClientSecret != ""
@@ -337,6 +356,10 @@ func cloneRuntimeValue(value api.RuntimeValue) api.RuntimeValue {
 	if value.Delegation != nil {
 		delegation := *value.Delegation
 		value.Delegation = &delegation
+	}
+	if value.TwinRunner != nil {
+		twinRunner := *value.TwinRunner
+		value.TwinRunner = &twinRunner
 	}
 	if value.MCPServer != nil {
 		server := *value.MCPServer

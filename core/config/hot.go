@@ -47,14 +47,18 @@ func (s *Service) canonicalRuntime(cfg *RuntimeConfig) (*RuntimeConfig, error) {
 	if runtime.McpServer != nil {
 		runtime.McpServer.SetDefaults()
 	}
+	if runtime.TwinRunner != nil {
+		runtime.TwinRunner.SetDefaults()
+	}
 	return runtime, nil
 }
 
 type restartOnlyRuntime struct {
 	ManagerConfig
-	Channels  *ChannelsConfig  `json:"channels"`
-	WebSocket *WebSocketConfig `json:"websocket"`
-	McpServer *MCPServerConfig `json:"mcp_server"`
+	Channels   *ChannelsConfig   `json:"channels"`
+	WebSocket  *WebSocketConfig  `json:"websocket"`
+	TwinRunner *TwinRunnerConfig `json:"twin_runner"`
+	McpServer  *MCPServerConfig  `json:"mcp_server"`
 }
 
 func restartOnlyView(cfg *RuntimeConfig) restartOnlyRuntime {
@@ -64,6 +68,7 @@ func restartOnlyView(cfg *RuntimeConfig) restartOnlyRuntime {
 	}
 	view.ManagerConfig = cfg.ManagerConfig
 	view.WebSocket = cfg.WebSocket
+	view.TwinRunner = cfg.TwinRunner
 	if cfg.McpServer != nil {
 		server := *cfg.McpServer
 		server.UserMap = nil
