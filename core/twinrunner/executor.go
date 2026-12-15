@@ -20,6 +20,7 @@ type ExecutorOptions struct {
 	Web            *server.Server
 	Client         *Client
 	Tokens         TokenProvider
+	Idle           *IdleManager
 	ReadyTimeout   time.Duration
 	RequestTimeout time.Duration
 	Logger         *slog.Logger
@@ -62,15 +63,12 @@ func (e *Executor) Delegate(ctx context.Context, req types.DelegationRequest) (*
 		return e.opts.Web.Delegate(ctx, req)
 	}
 
-	binding, err := e.ensure(ctx, req.UserID, req.Mode)
+	_, err := e.ensure(ctx, req.UserID, req.Mode)
 	if errors.Is(err, errActiveExecutor) {
 		return e.opts.Web.Delegate(ctx, req)
 	}
 	if err != nil {
 		return nil, err
-	}
-	if binding.TargetID != ViewerID(req.UserID) {
-		go e.closeWithTimeout(req.UserID, "superseded")
 	}
 	return e.opts.Web.Delegate(ctx, req)
 }
@@ -143,6 +141,11 @@ func (e *Executor) openAndWait(ctx context.Context, userID string, mode types.De
 			return conn.ExecutorBinding{}, fmt.Errorf("%w: %w", ErrRunnerReadyTimeout, err)
 		}
 		return conn.ExecutorBinding{}, err
+	}
+	if binding.TargetID != ViewerID(userID) {
+		go e.closeWithTimeout(userID, "superseded")
+	} else if e.opts.Idle != nil {
+		e.opts.Idle.Track(userID)
 	}
 	return binding, nil
 }

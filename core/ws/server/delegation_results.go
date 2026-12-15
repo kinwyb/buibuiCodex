@@ -17,6 +17,7 @@ type delegatedTask struct {
 	Origin    types.DelegationOrigin
 	LastText  string
 	CreatedAt time.Time
+	started   bool
 }
 
 func (s *Server) trackDelegatedTask(task *delegatedTask) {
@@ -26,6 +27,24 @@ func (s *Server) trackDelegatedTask(task *delegatedTask) {
 	s.delegationMu.Lock()
 	s.delegatedTasks[task.ReqID] = task
 	s.delegationMu.Unlock()
+}
+
+func (s *Server) startDelegatedTask(task *delegatedTask) {
+	s.delegationMu.Lock()
+	defer s.delegationMu.Unlock()
+	if current, ok := s.delegatedTasks[task.ReqID]; !ok || current != task {
+		return
+	}
+	task.started = true
+	if s.opts.DelegationObserver != nil {
+		s.opts.DelegationObserver.TaskStarted(task.UserID)
+	}
+}
+
+func (s *Server) notifyTaskEnded(task *delegatedTask) {
+	if task.started && s.opts.DelegationObserver != nil {
+		s.opts.DelegationObserver.TaskEnded(task.UserID)
+	}
 }
 
 // CancelLatest 取消来源会话最近创建的活动委派任务。
@@ -46,6 +65,7 @@ func (s *Server) CancelLatest(_ context.Context, origin types.DelegationOrigin) 
 	}
 	delete(s.delegatedTasks, latest.ReqID)
 	s.delegationMu.Unlock()
+	s.notifyTaskEnded(latest)
 
 	if s.opts.Canceller != nil {
 		s.opts.Canceller.Cancel(latest.SessionID)
@@ -70,15 +90,19 @@ func (s *Server) dropDelegatedTask(reqID string) {
 
 func (s *Server) takeDelegatedTask(reqID string) (*delegatedTask, bool) {
 	s.delegationMu.Lock()
-	defer s.delegationMu.Unlock()
 	task, ok := s.delegatedTasks[reqID]
-	if ok {
-		delete(s.delegatedTasks, reqID)
+	if !ok {
+		s.delegationMu.Unlock()
+		return nil, false
 	}
+	delete(s.delegatedTasks, reqID)
+	s.delegationMu.Unlock()
+	s.notifyTaskEnded(task)
 	return task, ok
 }
 
-func (s *Server) hasActiveDelegatedTask(userID string) bool {
+// HasActiveDelegatedTask 返回用户是否有尚未结束的数字分身任务。
+func (s *Server) HasActiveDelegatedTask(userID string) bool {
 	s.delegationMu.Lock()
 	defer s.delegationMu.Unlock()
 	for _, task := range s.delegatedTasks {

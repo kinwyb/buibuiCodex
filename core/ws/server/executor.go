@@ -40,7 +40,7 @@ func (s *Server) handleExecutorReady(_ context.Context, c *conn.Client, env *pro
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeExecutorNotReady, Message: "页面桥尚未就绪"})
 		return
 	}
-	if active, ok := s.hub.ActiveExecutor(c.UserID()); ok && active.ClientID != c.ID() && s.hasActiveDelegatedTask(c.UserID()) {
+	if active, ok := s.hub.ActiveExecutor(c.UserID()); ok && active.ClientID != c.ID() && s.HasActiveDelegatedTask(c.UserID()) {
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeExecutorBusy, Message: "数字分身正在执行任务"})
 		return
 	}
@@ -60,13 +60,16 @@ func (s *Server) handleExecutorReady(_ context.Context, c *conn.Client, env *pro
 		s.hub.UnsubscribeClient(previous.ClientID, previous.SessionID)
 		s.hub.DispatchClient(previous.ClientID, protocol.NewEnvelope(protocol.KindSystem, protocol.TypeExecutorRevoked).
 			WithData(&protocol.ExecutorRevokedData{Reason: "another_tab_ready"}))
+		if s.opts.DelegationObserver != nil && previous.TargetID != data.TargetID {
+			s.opts.DelegationObserver.ExecutorRevoked(c.UserID(), previous.TargetID)
+		}
 	}
 	c.ReplyAck(env, &protocol.AckData{OK: true, SessionID: sessionID, Message: "执行器已就绪"})
 }
 
 // handleExecutorUnready 取消当前连接的执行器身份。
 func (s *Server) handleExecutorUnready(_ context.Context, c *conn.Client, env *protocol.Envelope) {
-	if active, ok := s.hub.ActiveExecutor(c.UserID()); ok && active.ClientID == c.ID() && s.hasActiveDelegatedTask(c.UserID()) {
+	if active, ok := s.hub.ActiveExecutor(c.UserID()); ok && active.ClientID == c.ID() && s.HasActiveDelegatedTask(c.UserID()) {
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeExecutorBusy, Message: "数字分身正在执行任务"})
 		return
 	}

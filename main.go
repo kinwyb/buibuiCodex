@@ -134,8 +134,22 @@ func main() {
 	// channel.Manager.SetDelegator 在 StartAll 之前注入。
 	channelManager := channel.NewManager(msgBus)
 	var wsServer *ws.Server
+	var runnerClient *twinrunner.Client
+	var idleManager *twinrunner.IdleManager
+	if runtimeCfg.TwinRunner.IsEnabled() {
+		runnerClient = twinrunner.NewClient(runtimeCfg.TwinRunner.BaseURL, runtimeCfg.TwinRunner.Secret, runtimeCfg.TwinRunner.RequestTimeout())
+		closeTwinRunnerAll(runnerClient, "backend_restart", runtimeCfg.TwinRunner.RequestTimeout(), slog.Default())
+		idleManager = twinrunner.NewIdleManager(twinrunner.IdleManagerOptions{
+			Client:    runnerClient,
+			IdleClose: runtimeCfg.TwinRunner.IdleClose(),
+			HasActiveTask: func(userID string) bool {
+				return wsServer != nil && wsServer.HasActiveDelegatedTask(userID)
+			},
+			Logger: slog.Default(),
+		})
+	}
 	if runtimeCfg.WebSocket != nil && runtimeCfg.WebSocket.Enabled {
-		wsServer = ws.New(ws.Options{
+		wsOpts := ws.Options{
 			Config:            runtimeCfg.WebSocket,
 			Delegation:        runtimeCfg.Delegation,
 			Bus:               msgBus,
@@ -147,13 +161,24 @@ func main() {
 			// agent 工作区浏览（配置 websocket.agent_files 才生效）
 			AgentFiles: manager,
 			Logger:     slog.Default(),
-		})
+		}
+		if idleManager != nil {
+			wsOpts.DelegationObserver = idleManager
+		}
+		wsServer = ws.New(wsOpts)
 	}
 
-	syncTwinRunnerOnStartup(runtimeCfg.TwinRunner, slog.Default())
+	if runnerClient != nil {
+		defer closeTwinRunnerAll(runnerClient, "shutdown", runtimeCfg.TwinRunner.RequestTimeout(), slog.Default())
+	}
+	if idleManager != nil {
+		idleCtx, stopIdle := context.WithCancel(context.Background())
+		defer stopIdle()
+		go idleManager.Run(idleCtx)
+	}
 	delegationBus := delegation.NewBus()
 	if wsServer != nil {
-		if err = registerWebDelegation(delegationBus, wsServer, runtimeCfg.TwinRunner, twinrunner.EDPTokenProvider(), slog.Default()); err != nil {
+		if err = registerWebDelegation(delegationBus, wsServer, runtimeCfg.TwinRunner, runnerClient, twinrunner.EDPTokenProvider(), idleManager, slog.Default()); err != nil {
 			slog.Error("register web delegation executor failed", "error", err)
 			return
 		}

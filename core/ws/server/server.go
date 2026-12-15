@@ -51,6 +51,13 @@ func DefaultAuthenticator(token string) (string, string, bool) {
 	return user.EmpID, "", true
 }
 
+// DelegationObserver 数字分身任务与执行器状态变化回调，可为空。
+type DelegationObserver interface {
+	TaskStarted(userID string)
+	TaskEnded(userID string)
+	ExecutorRevoked(userID, targetID string)
+}
+
 // Options 服务启动参数
 type Options struct {
 	Config        *config.WebSocketConfig  // 服务配置
@@ -78,6 +85,8 @@ type Options struct {
 	AgentFiles AgentFileSource
 	// DelegationReplies 把数字分身最终结果发回来源渠道，正常传 *channel.Manager。
 	DelegationReplies DelegationReplySink
+	// DelegationObserver 接收数字分身任务开始/结束与执行器接管事件，可为空。
+	DelegationObserver DelegationObserver
 }
 
 // DelegationReplySink 把数字分身最终文本发送回来源渠道。

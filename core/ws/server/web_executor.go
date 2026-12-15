@@ -96,6 +96,7 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 		s.dropDelegatedTask(taskID)
 		return nil, fmt.Errorf("publish delegated input: %w", err)
 	}
+	s.startDelegatedTask(task)
 	return &types.DelegationResult{
 		TaskID:    taskID,
 		SessionID: executor.SessionID,

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/delegation"
@@ -16,7 +17,9 @@ func registerWebDelegation(
 	bus *delegation.Bus,
 	web *ws.Server,
 	cfg *config.TwinRunnerConfig,
+	client *twinrunner.Client,
 	tokens twinrunner.TokenProvider,
+	idle *twinrunner.IdleManager,
 	logger *slog.Logger,
 ) error {
 	if logger == nil {
@@ -26,33 +29,26 @@ func registerWebDelegation(
 		return bus.Register(types.ExecutorWeb, web)
 	}
 
-	client := twinrunner.NewClient(cfg.BaseURL, cfg.Secret, cfg.RequestTimeout())
 	executor := twinrunner.NewExecutor(twinrunner.ExecutorOptions{
 		Web:            web,
 		Client:         client,
 		Tokens:         tokens,
+		Idle:           idle,
 		ReadyTimeout:   cfg.ReadyTimeout(),
 		RequestTimeout: cfg.RequestTimeout(),
 		Logger:         logger,
 	})
-	if err := bus.Register(types.ExecutorWeb, executor); err != nil {
-		return err
-	}
-	return nil
+	return bus.Register(types.ExecutorWeb, executor)
 }
 
-// syncTwinRunnerOnStartup 清理上次进程遗留的 runner 页面，失败只记录警告。
-func syncTwinRunnerOnStartup(cfg *config.TwinRunnerConfig, logger *slog.Logger) {
-	if !cfg.IsEnabled() {
-		return
-	}
+// closeTwinRunnerAll 关闭 runner 全部页面，失败只记录警告。
+func closeTwinRunnerAll(client *twinrunner.Client, reason string, timeout time.Duration, logger *slog.Logger) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	client := twinrunner.NewClient(cfg.BaseURL, cfg.Secret, cfg.RequestTimeout())
-	closeCtx, cancel := context.WithTimeout(context.Background(), cfg.RequestTimeout())
+	closeCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if err := client.CloseAll(closeCtx, "backend_restart"); err != nil {
-		logger.Warn("twin runner close-all on startup failed", "error", err)
+	if err := client.CloseAll(closeCtx, reason); err != nil {
+		logger.Warn("twin runner close-all failed", "reason", reason, "error", err)
 	}
 }
