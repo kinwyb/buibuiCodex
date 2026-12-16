@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,15 +11,8 @@ import (
 	"strings"
 )
 
-const (
-	defaultListen                 = "0.0.0.0:8770"
-	defaultMaxPages               = 8
-	defaultMaxPageLifetimeMinutes = 240
-	defaultIdleCloseMinutes       = 10
-	defaultViewport               = "1440x900"
-	defaultLocale                 = "zh-CN"
-	defaultTimezone               = "Asia/Shanghai"
-)
+//go:embed twin-runner.default.json
+var defaultConfigJSON []byte
 
 // Config 是 twin-runner 的独立启动配置。
 type Config struct {
@@ -37,24 +31,13 @@ type Config struct {
 	ChromiumFlags          []string `json:"chromium_flags"`
 }
 
-// DefaultConfig 返回服务的内建默认配置。
+// DefaultConfig 返回内嵌 twin-runner.default.json 定义的服务默认配置。
 func DefaultConfig() Config {
-	return Config{
-		Listen:                 defaultListen,
-		MaxPages:               defaultMaxPages,
-		MaxPageLifetimeMinutes: defaultMaxPageLifetimeMinutes,
-		IdleCloseMinutes:       defaultIdleCloseMinutes,
-		Viewport:               defaultViewport,
-		Locale:                 defaultLocale,
-		Timezone:               defaultTimezone,
-		ChromiumFlags: []string{
-			"--disable-dev-shm-usage",
-			"--disable-gpu",
-			"--disable-background-timer-throttling",
-			"--disable-renderer-backgrounding",
-			"--disable-backgrounding-occluded-windows",
-		},
+	var cfg Config
+	if err := json.Unmarshal(defaultConfigJSON, &cfg); err != nil {
+		panic(fmt.Sprintf("解析内嵌 twin-runner.default.json 失败: %v", err))
 	}
+	return cfg
 }
 
 // LoadConfig 按默认值、JSON 文件、环境变量的顺序加载并校验配置。

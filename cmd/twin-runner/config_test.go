@@ -9,20 +9,24 @@ import (
 
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
-	if cfg.Listen != defaultListen {
-		t.Fatalf("Listen = %q, want %q", cfg.Listen, defaultListen)
+	if cfg.Listen != "0.0.0.0:8770" {
+		t.Fatalf("Listen = %q, want %q", cfg.Listen, "0.0.0.0:8770")
 	}
-	if cfg.MaxPages != defaultMaxPages || cfg.MaxPageLifetimeMinutes != defaultMaxPageLifetimeMinutes {
+	if cfg.MaxPages != 8 || cfg.MaxPageLifetimeMinutes != 240 {
 		t.Fatalf("capacity defaults = %d/%d", cfg.MaxPages, cfg.MaxPageLifetimeMinutes)
 	}
-	if cfg.IdleCloseMinutes != defaultIdleCloseMinutes {
-		t.Fatalf("IdleCloseMinutes = %d, want %d", cfg.IdleCloseMinutes, defaultIdleCloseMinutes)
+	if cfg.IdleCloseMinutes != 10 {
+		t.Fatalf("IdleCloseMinutes = %d, want 10", cfg.IdleCloseMinutes)
 	}
-	if cfg.Viewport != defaultViewport || cfg.Locale != defaultLocale || cfg.Timezone != defaultTimezone {
+	if cfg.Viewport != "1440x900" || cfg.Locale != "zh-CN" || cfg.Timezone != "Asia/Shanghai" {
 		t.Fatalf("page defaults = %q/%q/%q", cfg.Viewport, cfg.Locale, cfg.Timezone)
 	}
 	if len(cfg.ChromiumFlags) != 5 {
 		t.Fatalf("ChromiumFlags len = %d, want 5", len(cfg.ChromiumFlags))
+	}
+	// 默认配置不能内置 secret / 前端地址，必须由本地配置或环境变量提供。
+	if cfg.Secret != "" || cfg.FrontendBaseURL != "" {
+		t.Fatalf("默认配置不应包含 secret/frontend_base_url: %+v", cfg)
 	}
 }
 
@@ -66,7 +70,7 @@ func TestLoadConfigFileAndEnvOverrides(t *testing.T) {
 	if len(cfg.ChromiumFlags) != 1 || cfg.ChromiumFlags[0] != "--no-sandbox" {
 		t.Fatalf("ChromiumFlags = %#v", cfg.ChromiumFlags)
 	}
-	if cfg.Viewport != defaultViewport {
+	if cfg.Viewport != "1440x900" {
 		t.Fatalf("Viewport = %q, want default retained", cfg.Viewport)
 	}
 }
@@ -80,7 +84,7 @@ func TestLoadConfigAllowsMissingFileWithEnvOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Secret != "env-secret" || cfg.MaxPages != defaultMaxPages {
+	if cfg.Secret != "env-secret" || cfg.MaxPages != 8 {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }

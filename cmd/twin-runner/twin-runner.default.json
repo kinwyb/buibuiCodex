@@ -1,0 +1,21 @@
+{
+  "listen": "0.0.0.0:8770",
+  "secret": "",
+  "frontend_base_url": "",
+  "api_base_url": "",
+  "agent_ws_url": "",
+  "browser_path": "",
+  "max_pages": 8,
+  "max_page_lifetime_minutes": 240,
+  "idle_close_minutes": 10,
+  "viewport": "1440x900",
+  "locale": "zh-CN",
+  "timezone": "Asia/Shanghai",
+  "chromium_flags": [
+    "--disable-dev-shm-usage",
+    "--disable-gpu",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows"
+  ]
+}

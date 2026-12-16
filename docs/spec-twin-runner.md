@@ -135,7 +135,8 @@ cmd/
 │   ├── go.mod                      module github.com/kinwyb/buibuiCodex/cmd/twin-runner
 │   ├── go.sum
 │   ├── main.go                     参数、配置加载、HTTP 启动、信号退出
-│   ├── config.go                   Config、默认值、文件 + 环境变量加载
+│   ├── config.go                   Config、内嵌默认配置、文件 + 环境变量加载
+│   ├── twin-runner.default.json    [NEW] 内嵌默认配置（go:embed）
 │   ├── http.go                     路由、Bearer 鉴权、JSON 编解码、错误响应
 │   ├── browser.go                  rod launcher 生命周期、健康检查、崩溃重建
 │   ├── session.go                  sessions map、open/close/close-all、注入脚本、viewerID
@@ -343,7 +344,7 @@ type Config struct {
 }
 ```
 
-加载顺序：内建默认值 → `-config` 指定的 JSON 文件（默认 `twin-runner.json`，文件不存在时允许仅用环境变量）→ 环境变量覆盖（`TWIN_RUNNER_SECRET`、`TWIN_RUNNER_LISTEN`、`TWIN_RUNNER_FRONTEND_BASE_URL`、`TWIN_RUNNER_API_BASE_URL`、`TWIN_RUNNER_AGENT_WS_URL`）。`Secret` 为空、`FrontendBaseURL` 为空、`MaxPages <= 0` 时启动失败并输出原因。
+默认值来自随二进制内嵌的 `twin-runner.default.json`（`go:embed`，其中 `secret` / `frontend_base_url` 留空）；加载顺序为：内嵌默认配置 → `-config` 指定的本地 JSON 文件（默认 `twin-runner.json`，文件不存在时允许仅用环境变量）→ 环境变量覆盖（`TWIN_RUNNER_SECRET`、`TWIN_RUNNER_LISTEN`、`TWIN_RUNNER_FRONTEND_BASE_URL`、`TWIN_RUNNER_API_BASE_URL`、`TWIN_RUNNER_AGENT_WS_URL`）。`Secret` 为空、`FrontendBaseURL` 为空、`MaxPages <= 0` 时启动失败并输出原因。
 
 ### 3.3 Relationships
 
