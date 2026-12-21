@@ -1,0 +1,94 @@
+package ext
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kinwyb/buibuiCodex/core/db"
+)
+
+// setupHistoryFixture 准备一条带 JSONL 会话文件的 codex 根目录与 thread 记录。
+func setupHistoryFixture(t *testing.T) (db.ISession, string) {
+	t.Helper()
+	ctx := context.Background()
+	store := newTestSessionDB(t)
+	root := t.TempDir()
+	now := time.Now()
+	sessionDir := filepath.Join(root, "sessions",
+		fmt.Sprintf("%d/%02d/%02d", now.Year(), int(now.Month()), now.Day()))
+	if err := os.MkdirAll(sessionDir, 0755); err != nil {
+		t.Fatalf("创建 session 目录失败: %v", err)
+	}
+	lines := []string{
+		`{"type":"response_item","payload":{"type":"message","role":"user","turn_id":"turn-1","content":[{"type":"input_text","text":"你好"}]}}`,
+		`{"type":"response_item","payload":{"type":"function_call","turn_id":"turn-1","name":"order_query","call_id":"call_1","arguments":"{}"}}`,
+		`{"type":"response_item","payload":{"type":"function_call_output","turn_id":"turn-1","call_id":"call_1","output":"订单正常"}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","turn_id":"turn-1","content":[{"type":"output_text","text":"查到订单了"}]}}`,
+	}
+	file := filepath.Join(sessionDir, "rollout-2026-12-21-th-1.jsonl")
+	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")), 0644); err != nil {
+		t.Fatalf("写入会话文件失败: %v", err)
+	}
+	if err := store.ThreadSave(ctx, &db.SessionThread{
+		ThreadID: "th-1", SessionID: "s-1", Agent: "codex", CreateTime: now, LastUpdate: now,
+	}); err != nil {
+		t.Fatalf("保存 thread 失败: %v", err)
+	}
+	return store, root
+}
+
+func TestHistoryExtensionInjectsHistoryForNewThread(t *testing.T) {
+	ctx := context.Background()
+	store, root := setupHistoryFixture(t)
+
+	ext := NewHistoryExtension(root, store, 5)
+	state := newTestState("req-1", "s-1", "继续")
+	if err := ext.BeforePrompt(ctx, state, &fakeAgent{id: "codex"}); err != nil {
+		t.Fatalf("BeforePrompt 失败: %v", err)
+	}
+	content := state.Input.Content
+	for _, want := range []string{
+		"<history>",
+		"User: 你好",
+		"order_query({})",
+		"订单正常",
+		"Assistant: 查到订单了",
+		"</history>",
+	} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("历史摘要缺少 %q: %q", want, content)
+		}
+	}
+	if !strings.HasSuffix(content, "</history>\n继续") {
+		t.Fatalf("历史摘要应前置并保留用户正文: %q", content)
+	}
+}
+
+func TestHistoryExtensionSkipsWhenThreadBoundOrNoHistory(t *testing.T) {
+	ctx := context.Background()
+	store, root := setupHistoryFixture(t)
+	ext := NewHistoryExtension(root, store, 5)
+
+	bound := newTestState("req-1", "s-1", "继续")
+	bound.Input.Metadata.SetThreadID("th-1")
+	if err := ext.BeforePrompt(ctx, bound, &fakeAgent{id: "codex"}); err != nil {
+		t.Fatalf("BeforePrompt 失败: %v", err)
+	}
+	if bound.Input.Content != "继续" {
+		t.Fatalf("已有 thread 不应注入历史: %q", bound.Input.Content)
+	}
+
+	noHistory := newTestState("req-2", "s-1", "继续")
+	noHistory.Input.Metadata.SetNoHistory(true)
+	if err := ext.BeforePrompt(ctx, noHistory, &fakeAgent{id: "codex"}); err != nil {
+		t.Fatalf("BeforePrompt 失败: %v", err)
+	}
+	if noHistory.Input.Content != "继续" {
+		t.Fatalf("no_history 不应注入历史: %q", noHistory.Input.Content)
+	}
+}

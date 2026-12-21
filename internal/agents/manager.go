@@ -1,0 +1,721 @@
+package agents
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
+)
+
+const (
+	defaultWorkers        = 5
+	defaultMaxBurstPerKey = 10
+	defaultCancelQueue    = 10
+)
+
+// Manager 是 agent 的上层编排器。
+//
+// 它只负责核心编排：
+//   - 注册/查询 agent，转发 Skills 请求；
+//   - 订阅总线入站消息，按会话串行调度（不同会话并发）；
+//   - 解析目标 agent，调用 Agent.Prompt，把事件发布回总线；
+//   - 按会话路由 Cancel / Approve / AnswerUserInput / Steer。
+//
+// 会话存储（sessionDB）、历史注入（history）、事件补充等具体逻辑不在 Manager 内，
+// 而是通过 Extension 窗口挂载，见 extension.go。
+type Manager struct {
+	bus    *common.MessageBus
+	logger *slog.Logger
+
+	mu           sync.RWMutex
+	agents       map[string]common.IAgent
+	defaultAgent common.IAgent
+	exts         []Extension
+
+	runMu   sync.RWMutex
+	running map[string]*turnRun // sessionID -> 正在运行的轮次
+	pending map[string]int      // sessionID -> 排队中的消息数
+
+	pathMapperMu sync.RWMutex
+	pathMappers  map[string]*files.PathMapper // agentID -> 工作区路径映射
+
+	lifeMu   sync.Mutex
+	started  bool
+	stopping atomic.Bool
+	ctx      context.Context
+	cancel   context.CancelFunc
+	sub      common.InputMessageSubscriber
+	worker   *common.Worker[*common.AgentMessage]
+	wg       sync.WaitGroup
+
+	cancelCh chan string
+	workers  int
+	maxBurst int
+}
+
+// turnRun 是一轮正在处理的会话上下文。
+type turnRun struct {
+	state *common.AgentMessage
+	agent common.IAgent
+	seq   atomic.Int64
+}
+
+// Option 是 Manager 的构造选项。
+type Option func(*Manager)
+
+// WithLogger 指定 Manager 日志器。
+func WithLogger(logger *slog.Logger) Option {
+	return func(m *Manager) {
+		if logger != nil {
+			m.logger = logger
+		}
+	}
+}
+
+// WithWorkers 设置并发处理的会话数（Worker 线程数），<=0 时取默认值。
+func WithWorkers(n int) Option {
+	return func(m *Manager) {
+		if n > 0 {
+			m.workers = n
+		}
+	}
+}
+
+// WithMaxBurstPerKey 设置同一会话连续处理的条数上限，<=0 时取默认值。
+func WithMaxBurstPerKey(n int) Option {
+	return func(m *Manager) {
+		if n > 0 {
+			m.maxBurst = n
+		}
+	}
+}
+
+// WithExtension 注册扩展窗口，多个扩展按注册顺序调用。
+func WithExtension(ext ...Extension) Option {
+	return func(m *Manager) {
+		m.RegisterExtension(ext...)
+	}
+}
+
+// NewManager 创建 agent 管理器。
+func NewManager(bus *common.MessageBus, opts ...Option) *Manager {
+	m := &Manager{
+		bus:         bus,
+		logger:      slog.Default(),
+		agents:      make(map[string]common.IAgent),
+		running:     make(map[string]*turnRun),
+		pending:     make(map[string]int),
+		pathMappers: make(map[string]*files.PathMapper),
+		cancelCh:    make(chan string, defaultCancelQueue),
+		workers:     defaultWorkers,
+		maxBurst:    defaultMaxBurstPerKey,
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// RegisterAgent 注册 agent。同一个 AgentID 重复注册会覆盖之前的实例。
+func (m *Manager) RegisterAgent(agent common.IAgent, isDefault bool) {
+	if agent == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.agents[agent.AgentID()] = agent
+	if isDefault {
+		m.defaultAgent = agent
+	}
+}
+
+// GetAgent 获取指定 agent。
+func (m *Manager) GetAgent(agentID string) (common.IAgent, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	agent, ok := m.agents[agentID]
+	return agent, ok
+}
+
+// DefaultAgent 获取默认 agent。
+func (m *Manager) DefaultAgent() common.IAgent {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.defaultAgent
+}
+
+// Agents 返回已注册的 agent 实例（供恢复等扩展使用）。
+func (m *Manager) Agents() []common.IAgent {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]common.IAgent, 0, len(m.agents))
+	for _, agent := range m.agents {
+		out = append(out, agent)
+	}
+	return out
+}
+
+// ListAgents 列出所有 agent ID。
+func (m *Manager) ListAgents() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ids := make([]string, 0, len(m.agents))
+	for id := range m.agents {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// AgentSkills 返回指定 agent 实际加载的技能。
+func (m *Manager) AgentSkills(ctx context.Context, agentID string) ([]messages.Skill, error) {
+	agent, ok := m.GetAgent(agentID)
+	if !ok {
+		return nil, fmt.Errorf("agent '%s' not found", agentID)
+	}
+	return agent.Skills(ctx)
+}
+
+// SetPathMapper 设置指定 agent 的容器/宿主机路径映射。
+// Manager 在 Prompt 前把入站媒体路径转成容器路径，在事件发布前把出站媒体路径转回宿主机路径。
+func (m *Manager) SetPathMapper(agentID string, mapper *files.PathMapper) {
+	if agentID == "" {
+		return
+	}
+	m.pathMapperMu.Lock()
+	if m.pathMappers == nil {
+		m.pathMappers = make(map[string]*files.PathMapper)
+	}
+	m.pathMappers[agentID] = mapper
+	m.pathMapperMu.Unlock()
+}
+
+func (m *Manager) pathMapper(agentID string) *files.PathMapper {
+	m.pathMapperMu.RLock()
+	defer m.pathMapperMu.RUnlock()
+	return m.pathMappers[agentID]
+}
+
+// RegisterExtension 注册扩展窗口，多个扩展按注册顺序调用。
+func (m *Manager) RegisterExtension(ext ...Extension) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range ext {
+		if e != nil {
+			m.exts = append(m.exts, e)
+		}
+	}
+}
+
+// SessionStatus 返回会话当前的运行与排队状态快照。
+type SessionStatus struct {
+	SessionID string
+	Running   bool
+	ReqID     string
+	Pending   int
+}
+
+// Busy 表示会话正在运行或仍有待处理消息。
+func (s SessionStatus) Busy() bool {
+	return s.Running || s.Pending > 0
+}
+
+// SessionStatus 返回指定 sessionID 当前的运行与排队状态。
+func (m *Manager) SessionStatus(sessionID string) SessionStatus {
+	status := SessionStatus{SessionID: sessionID}
+	m.runMu.RLock()
+	if run := m.running[sessionID]; run != nil {
+		status.Running = true
+		status.ReqID = run.state.ReqID
+	}
+	status.Pending = m.pending[sessionID]
+	m.runMu.RUnlock()
+	return status
+}
+
+// IsSessionRunning 返回指定 sessionID 当前是否正在执行。
+func (m *Manager) IsSessionRunning(sessionID string) bool {
+	return m.SessionStatus(sessionID).Running
+}
+
+// Start 订阅入站消息并启动调度。
+func (m *Manager) Start(ctx context.Context) error {
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	if m.started {
+		return errors.New("manager already started")
+	}
+	if m.bus == nil {
+		return errors.New("message bus is required")
+	}
+	sub, err := m.bus.SubInputMessage()
+	if err != nil {
+		return err
+	}
+	m.ctx, m.cancel = context.WithCancel(ctx)
+	m.sub = sub
+	m.stopping.Store(false)
+	m.worker = common.NewWorker[*common.AgentMessage](m.process)
+	m.worker.Start(m.workers, m.maxBurst)
+	m.started = true
+
+	m.wg.Add(2)
+	go m.consume(m.ctx, sub)
+	go m.processCancel(m.ctx)
+	for _, ext := range m.extensions() {
+		if bg, ok := ext.(Background); ok {
+			if err := bg.Start(m.ctx); err != nil {
+				m.logger.Error("start background extension failed", "error", err)
+			}
+		}
+	}
+	return nil
+}
+
+// Stop 停止接收新消息，等待活跃 turn 结束（由各 Agent.Stop 负责 drain / 中断），
+// 最后停止所有 agent。
+func (m *Manager) Stop() error {
+	m.lifeMu.Lock()
+	if !m.started {
+		m.lifeMu.Unlock()
+		return nil
+	}
+	m.started = false
+	m.stopping.Store(true)
+	cancel, sub, worker := m.cancel, m.sub, m.worker
+	agents := m.snapshotAgents()
+	m.lifeMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if sub != nil {
+		sub.Close()
+	}
+	// 后台扩展（如会话恢复）先停止接收新任务，避免 Stop 期间再发起新的 turn
+	exts := m.extensions()
+	for _, ext := range exts {
+		if bg, ok := ext.(Background); ok {
+			bg.BeginStop()
+		}
+	}
+
+	// Worker.Close 会停止取新任务并等待进行中的任务返回；与 agent.Stop 并发执行，
+	// 否则卡住的 turn 会让 Close 一直等下去。
+	workerDone := make(chan struct{})
+	if worker != nil {
+		go func() {
+			worker.Close(false)
+			close(workerDone)
+		}()
+	}
+
+	var errs []error
+	for id, agent := range agents {
+		if err := agent.Stop(); err != nil {
+			m.logger.Error("stop agent failed", "agent", id, "error", err)
+			errs = append(errs, err)
+		}
+	}
+	if worker != nil {
+		<-workerDone
+	}
+	for _, ext := range exts {
+		if bg, ok := ext.(Background); ok {
+			bg.Wait()
+		}
+	}
+	m.wg.Wait()
+	m.runMu.Lock()
+	clear(m.running)
+	clear(m.pending)
+	m.runMu.Unlock()
+	return errors.Join(errs...)
+}
+
+func (m *Manager) snapshotAgents() map[string]common.IAgent {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make(map[string]common.IAgent, len(m.agents))
+	for id, agent := range m.agents {
+		out[id] = agent
+	}
+	return out
+}
+
+func (m *Manager) extensions() []Extension {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.exts) == 0 {
+		return nil
+	}
+	return append([]Extension(nil), m.exts...)
+}
+
+// consume 消费入站消息：先走扩展的入站窗口，再按会话入队。
+func (m *Manager) consume(ctx context.Context, sub common.InputMessageSubscriber) {
+	defer m.wg.Done()
+	for {
+		msg, ok := sub.Consume(ctx)
+		if !ok {
+			return
+		}
+		if msg == nil {
+			continue
+		}
+		if msg.Sender == nil {
+			m.logger.Warn("drop inbound message without sender", "msgID", msg.ID)
+			continue
+		}
+		if m.handleInput(ctx, msg) {
+			continue
+		}
+		if text, ok := parseSteerCommand(msg.Content); ok {
+			msg.Content = text
+			m.steerInbound(ctx, common.NewAgentMessage(msg))
+			continue
+		}
+		m.enqueue(common.NewAgentMessage(msg))
+	}
+}
+
+func (m *Manager) handleInput(ctx context.Context, msg *messages.InputMessage) bool {
+	for _, ext := range m.extensions() {
+		if ext.HandleInput(ctx, msg) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseSteerCommand 解析 /steer 命令：/steer 后的内容作为当前 turn 的附加输入。
+func parseSteerCommand(content string) (string, bool) {
+	after, ok := strings.CutPrefix(content, "/steer")
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(after), true
+}
+
+// steerInbound 把 /steer 命令直接注入当前运行的 turn，不进入消息队列。
+func (m *Manager) steerInbound(ctx context.Context, state *common.AgentMessage) {
+	if err := m.Steer(ctx, state); err != nil {
+		event := state.BuildEvent()
+		event.Type = messages.EventError
+		event.Message = &messages.Message{
+			Role:    messages.RoleSystem,
+			Content: "失败：" + err.Error(),
+		}
+		m.publishEvent(ctx, event)
+	}
+}
+
+// enqueue 把消息交给按会话串行的 Worker；同会话有运行中或排队消息时先发排队提示。
+func (m *Manager) enqueue(state *common.AgentMessage) {
+	m.runMu.Lock()
+	busy := m.running[state.SessionID] != nil || m.pending[state.SessionID] > 0
+	m.pending[state.SessionID]++
+	m.runMu.Unlock()
+	if busy {
+		m.publishBusyNotice(state)
+	}
+	m.worker.Push(state)
+}
+
+func (m *Manager) publishBusyNotice(state *common.AgentMessage) {
+	event := state.BuildEvent()
+	event.EventID = "busy_" + state.ReqID
+	event.Type = messages.EventError
+	event.Message = &messages.Message{
+		Role:    messages.RoleSystem,
+		Content: "上一任务处理中,本次请求已进入队列等待后续执行...",
+	}
+	m.publishEvent(m.ctx, event)
+}
+
+// process 是 Worker 的会话处理入口：解析 agent → 扩展窗口 → Agent.Prompt → 事件与收尾。
+func (m *Manager) process(state *common.AgentMessage) {
+	if state == nil {
+		return
+	}
+	if m.stopping.Load() {
+		return
+	}
+	m.leavePending(state.SessionID)
+
+	agent, err := m.resolveAgent(state.Input)
+	if err != nil {
+		m.logger.Error("resolve agent failed", "sessionID", state.SessionID, "error", err)
+		m.publishError(m.ctx, state, err)
+		return
+	}
+
+	// 入站媒体路径转换：宿主机路径 -> 容器路径（模型可见）
+	m.mapInputMedia(agent.AgentID(), state.Input)
+
+	run := &turnRun{state: state, agent: agent}
+	m.markRunning(run)
+	defer m.clearRunning(run)
+
+	state.EventHandler = func(event *messages.Event) {
+		m.handleEvent(m.ctx, run, event)
+	}
+
+	if err := m.beforePrompt(m.ctx, run); err != nil {
+		m.afterPrompt(m.ctx, run, err)
+		m.finishTurn(run, err)
+		return
+	}
+
+	err = agent.Prompt(m.ctx, state)
+
+	m.afterPrompt(m.ctx, run, err)
+	m.finishTurn(run, err)
+}
+
+func (m *Manager) resolveAgent(msg *messages.InputMessage) (common.IAgent, error) {
+	m.mu.RLock()
+	agent := m.defaultAgent
+	if msg.AgentName != "" {
+		if ag, ok := m.agents[msg.AgentName]; ok {
+			agent = ag
+		} else if agent != nil {
+			m.logger.Warn("target agent not found, using default", "agent", msg.AgentName)
+		}
+	}
+	m.mu.RUnlock()
+	if agent == nil {
+		return nil, errors.New("no agent available")
+	}
+	msg.AgentName = agent.AgentID()
+	return agent, nil
+}
+
+func (m *Manager) beforePrompt(ctx context.Context, run *turnRun) error {
+	for _, ext := range m.extensions() {
+		if err := ext.BeforePrompt(ctx, run.state, run.agent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Manager) afterPrompt(ctx context.Context, run *turnRun, err error) {
+	for _, ext := range m.extensions() {
+		ext.AfterPrompt(ctx, run.state, run.agent, err)
+	}
+}
+
+// handleEvent 给事件编号，经扩展补充窗口后发布到总线。
+func (m *Manager) handleEvent(ctx context.Context, run *turnRun, event *messages.Event) {
+	if event == nil {
+		return
+	}
+	event.ChunkIndex = int(run.seq.Add(1))
+	m.EmitEvent(ctx, run.state, run.agent, event)
+}
+
+// EmitEvent 把扩展（如会话恢复）产生的事件送入统一事件链路：媒体路径转换、事件补充、发布。
+// 事件编号（ChunkIndex）由调用方负责。
+func (m *Manager) EmitEvent(ctx context.Context, state *common.AgentMessage, agent common.IAgent, event *messages.Event) {
+	if event == nil {
+		return
+	}
+	if agent != nil {
+		m.mapEventMedia(agent.AgentID(), event)
+	}
+	for _, ext := range m.extensions() {
+		ext.SupplementEvent(ctx, state, agent, event)
+	}
+	m.publishEvent(ctx, event)
+}
+
+// finishTurn 发布本轮终态：失败发 error（Terminal），成功发 finished。
+func (m *Manager) finishTurn(run *turnRun, err error) {
+	if err != nil {
+		event := run.state.BuildEvent()
+		event.Type = messages.EventError
+		event.Terminal = true
+		event.Message = &messages.Message{
+			Role:    messages.RoleSystem,
+			Content: "失败：" + err.Error(),
+		}
+		m.handleEvent(m.ctx, run, event)
+		return
+	}
+	event := run.state.BuildEvent()
+	event.Type = messages.EventFinished
+	event.Message = &messages.Message{Role: messages.RoleSystem}
+	m.handleEvent(m.ctx, run, event)
+}
+
+func (m *Manager) publishError(ctx context.Context, state *common.AgentMessage, err error) {
+	event := state.BuildEvent()
+	event.Type = messages.EventError
+	event.Terminal = true
+	event.Message = &messages.Message{
+		Role:    messages.RoleSystem,
+		Content: "失败：" + err.Error(),
+	}
+	m.publishEvent(ctx, event)
+}
+
+// mapInputMedia 把入站媒体路径转成容器路径，并把文件搬进容器挂载目录。
+func (m *Manager) mapInputMedia(agentID string, input *messages.InputMessage) {
+	mapper := m.pathMapper(agentID)
+	if mapper == nil || mapper.IsNoop() || input == nil {
+		return
+	}
+	for i := range input.Media {
+		if input.Media[i].URL != "" {
+			input.Media[i].URL = mapper.MoveFileToContainer(input.Media[i].URL, "/tmp")
+		}
+	}
+}
+
+// mapEventMedia 把出站事件里的容器路径转回宿主机路径。
+func (m *Manager) mapEventMedia(agentID string, event *messages.Event) {
+	mapper := m.pathMapper(agentID)
+	if mapper == nil || mapper.IsNoop() || event == nil || event.Message == nil {
+		return
+	}
+	for i := range event.Message.Media {
+		if event.Message.Media[i].URL != "" {
+			event.Message.Media[i].URL = mapper.ToHost(event.Message.Media[i].URL)
+		}
+	}
+}
+
+func (m *Manager) publishEvent(ctx context.Context, event *messages.Event) {
+	if event == nil {
+		return
+	}
+	if err := m.bus.PushEvent(ctx, event); err != nil {
+		m.logger.Warn("publish event failed", "error", err)
+	}
+}
+
+func (m *Manager) markRunning(run *turnRun) {
+	m.runMu.Lock()
+	m.running[run.state.SessionID] = run
+	m.runMu.Unlock()
+}
+
+func (m *Manager) clearRunning(run *turnRun) {
+	m.runMu.Lock()
+	if m.running[run.state.SessionID] == run {
+		delete(m.running, run.state.SessionID)
+	}
+	m.runMu.Unlock()
+}
+
+func (m *Manager) leavePending(sessionID string) {
+	m.runMu.Lock()
+	if m.pending[sessionID] > 0 {
+		m.pending[sessionID]--
+		if m.pending[sessionID] == 0 {
+			delete(m.pending, sessionID)
+		}
+	}
+	m.runMu.Unlock()
+}
+
+// agentForSession 按 sessionID 找到正在处理该会话的 agent，找不到时退回默认 agent。
+func (m *Manager) agentForSession(sessionID string) common.IAgent {
+	m.runMu.RLock()
+	run := m.running[sessionID]
+	m.runMu.RUnlock()
+	if run != nil && run.agent != nil {
+		return run.agent
+	}
+	return m.DefaultAgent()
+}
+
+// Cancel 接口实现：Cancel 向取消队列投递信号，非阻塞。
+// 供 channel / 数字分身等外部调用，所有来源的停止请求都走这个入口。
+func (m *Manager) Cancel(sessionID string) {
+	select {
+	case m.cancelCh <- sessionID:
+	default:
+		m.logger.Warn("cancel queue is full, dropping request", "sessionID", sessionID)
+	}
+}
+
+// CancelSession 同步取消指定 sessionID 当前运行的 turn。
+func (m *Manager) CancelSession(sessionID string) bool {
+	agent := m.agentForSession(sessionID)
+	if agent == nil {
+		return true
+	}
+	ctx := m.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := agent.Cancel(ctx, sessionID); err != nil {
+		m.logger.Error("cancel session failed", "sessionID", sessionID, "error", err)
+		return false
+	}
+	m.runMu.RLock()
+	run := m.running[sessionID]
+	m.runMu.RUnlock()
+	if run != nil {
+		for _, ext := range m.extensions() {
+			ext.OnCancel(ctx, run.state, run.agent)
+		}
+	}
+	return true
+}
+
+func (m *Manager) processCancel(ctx context.Context) {
+	defer m.wg.Done()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case sessionID := <-m.cancelCh:
+			m.CancelSession(sessionID)
+		}
+	}
+}
+
+// Approve 把审批决定回传给指定会话正在运行的 agent。
+func (m *Manager) Approve(sessionID string, approvalID any, decision messages.ApprovalDecision) error {
+	switch decision {
+	case messages.ApprovalAccept, messages.ApprovalReject:
+	default:
+		return fmt.Errorf("invalid approval decision: %s", decision)
+	}
+	agent := m.agentForSession(sessionID)
+	if agent == nil {
+		return errors.New("no agent available to approve")
+	}
+	return agent.Approve(approvalID, decision)
+}
+
+// AnswerUserInput 把结构化提问的作答回传给指定会话正在运行的 agent。
+// answers 为空表示跳过全部问题。
+func (m *Manager) AnswerUserInput(sessionID string, requestID any, answers map[string][]string) error {
+	agent := m.agentForSession(sessionID)
+	if agent == nil {
+		return errors.New("no agent available to answer user input")
+	}
+	return agent.AnswerUserInput(requestID, answers)
+}
+
+// Steer 把附加输入注入指定会话当前运行的 turn。
+func (m *Manager) Steer(ctx context.Context, state *common.AgentMessage) error {
+	if state == nil || state.Input == nil {
+		return errors.New("steer message is nil")
+	}
+	agent := m.agentForSession(state.SessionID)
+	if agent == nil {
+		return errors.New("no agent available to steer")
+	}
+	return agent.Steer(ctx, state)
+}

@@ -43,6 +43,16 @@ type Message struct {
 	UserInput *UserInputRequest `json:"user_input,omitempty"`
 }
 
+// ApprovalDecision 审批决定
+type ApprovalDecision string
+
+const (
+	// ApprovalAccept 通过
+	ApprovalAccept ApprovalDecision = "accept"
+	// ApprovalReject 拒绝
+	ApprovalReject ApprovalDecision = "decline"
+)
+
 type MessageApproval struct {
 	Method   string                   `json:"method"`          // 审批方法
 	Reason   string                   `json:"reason"`          // 审批原因或摘要。

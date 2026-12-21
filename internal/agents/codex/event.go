@@ -1,0 +1,516 @@
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+)
+
+// clientEvent 是 client 的默认事件回调，只处理不挂在具体 turn 上的全局通知。
+// 挂在 turn 上的事件会由 turn 订阅再分发一次，这里不能重复处理。
+func (a *Agent) clientEvent(event *clientEvent) {
+	if event == nil {
+		return
+	}
+	if event.Method == string(rpcitem.ServerRequestResolved) {
+		a.serverRequestResolved(event)
+	}
+}
+
+// turnEventHandler 把 codex turn 事件转成对外消息事件，并在 turn 结束时通知 Prompt。
+func (a *Agent) turnEventHandler(state *common.AgentMessage, finish func(error)) clientEventHandler {
+	return func(event *clientEvent) {
+		if event == nil {
+			return
+		}
+		a.parseEvent(state, event)
+		if event.Method != string(rpcitem.TurnCompleted) {
+			return
+		}
+		turnEvent, err := event.To[rpcitem.TurnEvent]()
+		if err == nil {
+			if turnEvent.Turn.Status == "interrupted" {
+				state.Interrupted = true
+			}
+			if turnEvent.Turn.Error != nil {
+				finish(errors.New(turnEvent.Turn.Error.Message))
+				return
+			}
+		}
+		finish(nil)
+	}
+}
+
+// parseEvent 把单个 codex 事件解析成消息事件并下发给 state.EventHandler。
+func (a *Agent) parseEvent(state *common.AgentMessage, notification *clientEvent) {
+	if state == nil {
+		return
+	}
+	// 服务端请求（动态工具/审批/提问）需要应答才能让 turn 继续，不依赖事件出口是否存在。
+	if notification.Type == EventTypeRequest {
+		a.parseRequestEvent(state, notification)
+		return
+	}
+	if state.EventHandler == nil {
+		return
+	}
+	event := state.BuildEvent()
+	setCodexMetadata(event, notification)
+	event.Message = &messages.Message{Role: messages.RoleAssistant}
+	switch rpcitem.NotificationMethod(notification.Method) {
+	case rpcitem.ItemStarted, rpcitem.ItemCompleted:
+		parseItemEvent(event, notification)
+		if event.Type == messages.EventMessageCompleted {
+			state.AddNewMessage(event.Message)
+		}
+	case rpcitem.ItemReasoningSummaryTextDelta, rpcitem.ItemReasoningTextDelta, rpcitem.ItemAgentMessageDelta:
+		parseTextDelta(event, notification)
+	case rpcitem.ThreadTokenUsageUpdated:
+		parseTokenUsage(event, notification)
+	}
+	if event.Type != "" {
+		state.EventHandler(event)
+	}
+}
+
+// parseItemEvent 解析 item/started 与 item/completed：item 类型决定事件类型与载荷，
+// 同一处判断避免类型与载荷来自两份映射。
+func parseItemEvent(event *messages.Event, notification *clientEvent) {
+	itemEvt, err := notification.To[rpcitem.ItemLifecycleEvent]()
+	if err != nil {
+		slog.Warn("item lifecycle event error", "error", err)
+		return
+	}
+	item := itemEvt.Item
+	event.EventID = item.ID
+	if event.Metadata == nil {
+		event.Metadata = messages.NewMetaData()
+	}
+	event.Metadata.SetValue("codex_item_type", string(item.Type))
+	msg := event.Message
+
+	var eType messages.EventType
+	switch item.Type {
+	case rpcitem.Reasoning:
+		msg.ReasoningContent = strings.Join(item.ReasoningItemDetail.Summary, "\n")
+		eType = messages.EventReasoningStart
+	case rpcitem.AgentMessage:
+		msg.Content = item.AgentMessageItemDetail.Text
+		eType = messages.EventMessageStart
+	case rpcitem.CommandExecution:
+		msg.Role = messages.RoleTool
+		extra := messages.NewMetaData()
+		for i, v := range item.CommandActions {
+			extra.SetValue(fmt.Sprintf("action_%d", i), fmt.Sprintf("%s_%s", v.Type, v.Command))
+		}
+		msg.ToolCalls = append(msg.ToolCalls, messages.ToolCall{
+			ID:     item.ID,
+			Type:   messages.ToolTypeCommand,
+			Name:   "command",
+			Params: item.Command,
+			Result: item.CommandExecutionItemDetail.AggregatedOutput,
+			Extra:  extra,
+		})
+		eType = messages.EventToolStart
+	case rpcitem.WebSearch:
+		msg.Role = messages.RoleTool
+		extra := messages.NewMetaData()
+		for i, v := range item.WebSearchItemDetail.Action.Queries {
+			extra.SetValue(fmt.Sprintf("query_%d", i), v)
+		}
+		msg.ToolCalls = append(msg.ToolCalls, messages.ToolCall{
+			ID:     item.ID,
+			Type:   messages.ToolTypeWebSearch,
+			Name:   "web_search",
+			Params: item.Query,
+			Result: rawJSONText(item.WebSearchItemDetail.Results),
+			Extra:  extra,
+		})
+		eType = messages.EventToolStart
+	// MCP 工具调用与本地动态工具走同一条渲染分支：都是「函数型工具 + 入参 + 结果」，
+	// 差别只在结果载体（result / contentItems）与来源标识（server / namespace）。
+	case rpcitem.DynamicToolCall, rpcitem.MCPToolCall:
+		msg.Role = messages.RoleTool
+		toolType := messages.ToolTypeFunction
+		if item.Type == rpcitem.MCPToolCall {
+			toolType = messages.ToolTypeMCP
+		}
+		extra := messages.NewMetaData()
+		for key, value := range item.ToolExtras() {
+			extra.SetValue(key, value)
+		}
+		msg.ToolCalls = append(msg.ToolCalls, messages.ToolCall{
+			ID:     item.ID,
+			Type:   toolType,
+			Name:   item.ToolCallItemDetail.Tool,
+			Params: toolParamsText(item.ToolCallItemDetail.Arguments),
+			Result: item.ToolCallItemDetail.ResultOrError(),
+			Extra:  extra,
+		})
+		eType = messages.EventToolStart
+	case rpcitem.UserMessage:
+		// userMessage 按原样回显（正文 + 附件）；页面事件批次（ui_event）属于前端协议语义，
+		// 由上层转换层解析，agent 不感知。
+		msg.Media = mediaFromAttachments(item.UserAttachments)
+		msg.Role = messages.RoleUser
+		msg.Content = item.Text
+		eType = messages.EventUserMessageStart
+	default:
+		slog.Warn("unsupported item lifecycle event",
+			"method", notification.Method, "type", item.Type)
+	}
+
+	// item/completed 是条目的结束帧：起始类型统一收敛为对应的完成类型。
+	if eType != "" && rpcitem.NotificationMethod(notification.Method) == rpcitem.ItemCompleted {
+		switch eType {
+		case messages.EventReasoningStart:
+			eType = messages.EventReasoningCompleted
+		case messages.EventMessageStart:
+			eType = messages.EventMessageCompleted
+		case messages.EventToolStart:
+			eType = messages.EventToolCompleted
+		case messages.EventUserMessageStart:
+			eType = messages.EventUserMessageCompleted
+		}
+	}
+	event.Type = eType
+}
+
+func parseTextDelta(event *messages.Event, notification *clientEvent) {
+	itemEvt, err := notification.To[rpcitem.TextDeltaEvent]()
+	if err != nil {
+		slog.Warn("text delta event error", "error", err)
+		return
+	}
+	msg := event.Message
+	msg.IsDetla = true
+	event.EventID = itemEvt.ItemID
+	switch itemEvt.DeltaType {
+	case rpcitem.AgentMessage:
+		event.Type = messages.EventMessageDelta
+		msg.Content = itemEvt.Delta
+	case rpcitem.Reasoning:
+		event.Type = messages.EventReasoningDelta
+		msg.ReasoningContent = itemEvt.Delta
+	}
+}
+
+func parseTokenUsage(event *messages.Event, notification *clientEvent) {
+	itemEvt, err := notification.To[rpcitem.TokenUsageNotification]()
+	if err != nil {
+		slog.Warn("token usage event error", "error", err)
+		return
+	}
+	// 同一轮内可能多次推送，EventID 固定用 turnID，前端据此覆盖而不是追加。
+	event.Type = messages.EventTokenUsage
+	event.EventID = itemEvt.TurnID
+	event.Usage = tokenUsageOf(itemEvt.TokenUsage)
+}
+
+func tokenUsageOf(usage rpcitem.ThreadTokenUsage) *messages.TokenUsage {
+	return &messages.TokenUsage{
+		Total:              tokenDetailOf(usage.Total),
+		Last:               tokenDetailOf(usage.Last),
+		ModelContextWindow: usage.ModelContextWindow,
+	}
+}
+
+func tokenDetailOf(detail rpcitem.TokenDetail) messages.TokenDetail {
+	return messages.TokenDetail{
+		TotalTokens:           detail.TotalTokens,
+		InputTokens:           detail.InputTokens,
+		CachedInputTokens:     detail.CachedInputTokens,
+		CacheWriteInputTokens: detail.CacheWriteInputTokens,
+		OutputTokens:          detail.OutputTokens,
+		ReasoningOutputTokens: detail.ReasoningOutputTokens,
+	}
+}
+
+// parseRequestEvent 处理 model 发起的服务端请求（动态工具、审批、结构化提问）。
+func (a *Agent) parseRequestEvent(state *common.AgentMessage, request *clientEvent) {
+	switch rpcitem.ServerRequestMethod(request.Method) {
+	case rpcitem.ItemToolCall:
+		toolCall, err := request.To[rpcitem.ToolCall]()
+		if err != nil {
+			slog.Error("request tool call error", "error", err)
+			return
+		}
+		slog.Info("request tool call", "requestID", request.ID, "call_id", toolCall.CallId)
+		resp, doErr := a.dynamicToolDo(context.Background(), state, &toolCall)
+		if doErr != nil {
+			slog.Error("dynamic tool do error", "error", doErr)
+			resp = &rpcitem.ToolResponse{
+				Success: false,
+				Content: []rpcitem.InputItem{{
+					Type: "inputText",
+					Text: "工具执行错误：" + doErr.Error(),
+				}},
+			}
+		}
+		clientObj := a.currentClient()
+		if clientObj == nil {
+			return
+		}
+		if err := clientObj.Response(request.ID, resp); err != nil {
+			slog.Error("response tool request error", "error", err)
+		}
+	case rpcitem.ItemCommandExecutionRequestApproval, rpcitem.ExecCommandApproval,
+		rpcitem.ItemPermissionsRequestApproval, rpcitem.ItemFileChangeRequestApproval:
+		itemEvt, err := request.To[rpcitem.BaseApprovalEvent]()
+		if err != nil {
+			slog.Error("request approval event error", "error", err)
+			return
+		}
+		event := state.BuildEvent()
+		setCodexMetadata(event, request)
+		event.EventID = fmt.Sprintf("%v", request.ID)
+		event.Type = messages.EventApproval
+		event.Metadata.SetValue("approval_request", string(request.RawData))
+		content := itemEvt.Reason
+		if strings.Contains(strings.ToLower(request.Method), "command") {
+			content = fmt.Sprintf("执行命令：%v,理由：%s", itemEvt.Command, itemEvt.Reason)
+		}
+		event.Message = &messages.Message{
+			Role:       messages.RoleSystem,
+			Content:    content,
+			ApprovalID: request.ID,
+			Approval: &messages.MessageApproval{
+				Method:   request.Method,
+				Reason:   itemEvt.Reason,
+				Commands: itemEvt.Command,
+				Cwd:      itemEvt.Cwd,
+			},
+		}
+		if state.EventHandler != nil {
+			a.setPending(request.ID, state)
+			state.EventHandler(event)
+		}
+	case rpcitem.ItemToolRequestUserInput:
+		itemEvt, err := request.To[rpcitem.RequestUserInputEvent]()
+		if err != nil {
+			slog.Error("request user input event error", "error", err)
+			return
+		}
+		event := state.BuildEvent()
+		setCodexMetadata(event, request)
+		event.EventID = fmt.Sprintf("%v", request.ID)
+		event.Type = messages.EventUserInput
+		questions := make([]messages.UserInputQuestion, 0, len(itemEvt.Questions))
+		texts := make([]string, 0, len(itemEvt.Questions))
+		for _, q := range itemEvt.Questions {
+			options := make([]messages.UserInputOption, 0, len(q.Options))
+			for _, opt := range q.Options {
+				options = append(options, messages.UserInputOption{Label: opt.Label, Description: opt.Description})
+			}
+			questions = append(questions, messages.UserInputQuestion{
+				ID: q.ID, Header: q.Header, Question: q.Question, Options: options,
+			})
+			texts = append(texts, q.Question)
+		}
+		event.Message = &messages.Message{
+			Role:    messages.RoleSystem,
+			Content: strings.Join(texts, "\n"),
+			UserInput: &messages.UserInputRequest{
+				ID:               request.ID,
+				Questions:        questions,
+				AutoResolutionMs: itemEvt.AutoResolutionMs,
+			},
+		}
+		if state.EventHandler != nil {
+			a.setPending(request.ID, state)
+			state.EventHandler(event)
+		}
+	}
+}
+
+func (a *Agent) setPending(requestID any, state *common.AgentMessage) {
+	a.runMu.Lock()
+	if a.pending == nil {
+		a.pending = make(map[string]*common.AgentMessage)
+	}
+	a.pending[fmt.Sprint(requestID)] = state
+	a.runMu.Unlock()
+}
+
+// serverRequestResolved 上游「挂起请求已落定」通知（已作答 / 超时自动落空 / turn 中断）。
+// 该通知不带 turnId，走不了 turn 路由，用挂起表找回发起该请求的消息后转发给前端收起卡片。
+func (a *Agent) serverRequestResolved(event *clientEvent) {
+	var resolved struct {
+		RequestID any `json:"requestId"`
+	}
+	if err := json.Unmarshal(event.RawData, &resolved); err != nil {
+		slog.Error("server request resolved unmarshal failed", "error", err)
+		return
+	}
+	key := fmt.Sprint(resolved.RequestID)
+	a.runMu.Lock()
+	state := a.pending[key]
+	delete(a.pending, key)
+	a.runMu.Unlock()
+	if state == nil || state.EventHandler == nil {
+		return
+	}
+	forward := state.BuildEvent()
+	forward.Type = messages.EventRequestResolved
+	forward.EventID = key
+	state.EventHandler(forward)
+}
+
+// mediaFromAttachments 把 userMessage 回显解析出的附件还原成 Media。
+func mediaFromAttachments(items []rpcitem.InputItem) []messages.Media {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]messages.Media, 0, len(items))
+	for _, item := range items {
+		switch item.Type {
+		case "image":
+			out = append(out, messages.ImageMedia(item.URL))
+		case "localImage":
+			out = append(out, messages.Media{Type: messages.MediaTypeImage, URL: item.Path})
+		default:
+			meta := messages.NewMediaMetaData()
+			meta.SetFileName(item.Name)
+			out = append(out, messages.Media{
+				Type:     messages.MediaTypeFile,
+				URL:      item.URL,
+				Metadata: meta,
+			})
+		}
+	}
+	return out
+}
+
+// rawJSONText 把 json.RawMessage 转成前端可读文本：
+// null / 空给空串，JSON 字符串去引号，结构化内容保留原文。
+func rawJSONText(raw json.RawMessage) string {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return ""
+	}
+	if unquoted, err := strconv.Unquote(text); err == nil {
+		return unquoted
+	}
+	return text
+}
+
+// toolParamsText 序列化工具入参，空参数给空串而不是 "null"。
+func toolParamsText(args map[string]any) string {
+	if len(args) == 0 {
+		return ""
+	}
+	params, err := json.Marshal(args)
+	if err != nil {
+		return fmt.Sprint(args)
+	}
+	return string(params)
+}
+
+// setCodexMetadata 补充 codex 侧的定位信息（事件补充扩展看不到的协议细节）。
+func setCodexMetadata(event *messages.Event, notification *clientEvent) {
+	if event == nil || notification == nil {
+		return
+	}
+	if event.Metadata == nil {
+		event.Metadata = messages.NewMetaData()
+	}
+	if notification.Type != "" {
+		event.Metadata.SetValue("codex_event_type", string(notification.Type))
+	}
+	if notification.Method != "" {
+		event.Metadata.SetValue("codex_event_method", notification.Method)
+	}
+	if notification.ThreadID != "" {
+		event.Metadata.SetValue("codex_thread_id", notification.ThreadID)
+	}
+	if notification.TurnID != "" {
+		event.Metadata.SetValue("codex_turn_id", notification.TurnID)
+	}
+	// 原始通知载荷随事件透传，供会话扩展按原语义落库（db.TurnEvent.RawData）。
+	if len(notification.RawData) > 0 {
+		event.Metadata.SetValue("codex_raw_data", string(notification.RawData))
+	}
+}
+
+// dynamicToolDo 执行模型发起的本地动态工具调用。
+func (a *Agent) dynamicToolDo(ctx context.Context, state *common.AgentMessage, call *rpcitem.ToolCall) (*rpcitem.ToolResponse, error) {
+	namespace := strings.TrimPrefix(call.Namespace, "heldiam")
+	group, ok := a.tools.Group(namespace)
+	if !ok {
+		return nil, fmt.Errorf("dynamic tool namespace %s not found", call.Namespace)
+	}
+	name := call.Tool
+	if after, ok := strings.CutPrefix(name, call.Namespace+"__"); ok {
+		name = after
+	}
+	for _, tool := range group.Tools {
+		if tool.Name() != name {
+			continue
+		}
+		result, err := tool.Execute(ctx, state, call.Arguments)
+		if err != nil {
+			return nil, err
+		}
+		var content []rpcitem.InputItem
+		if result != "" {
+			content = append(content, rpcitem.InputItem{Type: "inputText", Text: result})
+		}
+		return &rpcitem.ToolResponse{Success: true, Content: content}, nil
+	}
+	var sb strings.Builder
+	sb.WriteString("tool [" + call.Tool + "] is not found," + call.Namespace + " namespace available tools: ")
+	for _, tool := range group.Tools {
+		sb.WriteString("\n" + tool.Name() + ":" + tool.Description() + "\n")
+	}
+	sb.WriteString("Please select the available tools. ")
+	errMsg := sb.String()
+	return &rpcitem.ToolResponse{
+		Success: false,
+		Content: []rpcitem.InputItem{{Type: "inputText", Text: errMsg}},
+	}, errors.New(errMsg)
+}
+
+// parseTurnItems 把 app-server 返回的 turn 原始 items 解析成 completed 消息事件（事件恢复用）。
+func parseTurnItems(items []rpcitem.ThreadItem, threadID, turnID string) []*messages.Event {
+	out := make([]*messages.Event, 0, len(items))
+	for _, raw := range items {
+		if len(raw) == 0 {
+			continue
+		}
+		wrapped, err := json.Marshal(map[string]any{
+			"item":     json.RawMessage(raw),
+			"threadId": threadID,
+			"turnId":   turnID,
+		})
+		if err != nil {
+			continue
+		}
+		notification := &clientEvent{
+			Type:     EventTypeNotification,
+			Method:   string(rpcitem.ItemCompleted),
+			RawData:  wrapped,
+			ThreadID: threadID,
+			TurnID:   turnID,
+		}
+		event := &messages.Event{
+			Message:   &messages.Message{Role: messages.RoleAssistant},
+			Metadata:  messages.NewMetaData(),
+			Timestamp: time.Now(),
+		}
+		setCodexMetadata(event, notification)
+		parseItemEvent(event, notification)
+		if event.Type != "" {
+			out = append(out, event)
+		}
+	}
+	return out
+}

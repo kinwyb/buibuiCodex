@@ -1,0 +1,224 @@
+package agents
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+)
+
+type approvalCall struct {
+	id       any
+	decision messages.ApprovalDecision
+}
+
+type answerCall struct {
+	id      any
+	answers map[string][]string
+}
+
+// fakeAgent 用函数桩模拟 common.IAgent。
+type fakeAgent struct {
+	id string
+
+	promptFn func(ctx context.Context, state *common.AgentMessage) error
+
+	mu        sync.Mutex
+	steered   []*common.AgentMessage
+	cancelled []string
+	approved  []approvalCall
+	answered  []answerCall
+	skills    []messages.Skill
+	stopped   bool
+
+	prompted chan *common.AgentMessage
+}
+
+func newFakeAgent(id string) *fakeAgent {
+	return &fakeAgent{
+		id:       id,
+		prompted: make(chan *common.AgentMessage, 8),
+	}
+}
+
+func (a *fakeAgent) AgentID() string { return a.id }
+
+func (a *fakeAgent) Init() error { return nil }
+
+func (a *fakeAgent) Skills(context.Context) ([]messages.Skill, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.skills, nil
+}
+
+func (a *fakeAgent) Prompt(ctx context.Context, state *common.AgentMessage) error {
+	select {
+	case a.prompted <- state:
+	default:
+	}
+	if a.promptFn != nil {
+		return a.promptFn(ctx, state)
+	}
+	return nil
+}
+
+func (a *fakeAgent) Approve(id any, decision messages.ApprovalDecision) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.approved = append(a.approved, approvalCall{id: id, decision: decision})
+	return nil
+}
+
+func (a *fakeAgent) AnswerUserInput(id any, answers map[string][]string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.answered = append(a.answered, answerCall{id: id, answers: answers})
+	return nil
+}
+
+func (a *fakeAgent) Steer(_ context.Context, state *common.AgentMessage) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.steered = append(a.steered, state)
+	return nil
+}
+
+func (a *fakeAgent) Cancel(_ context.Context, sessionID string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cancelled = append(a.cancelled, sessionID)
+	return nil
+}
+
+func (a *fakeAgent) Stop() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopped = true
+	return nil
+}
+
+func (a *fakeAgent) steeredCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.steered)
+}
+
+func (a *fakeAgent) cancelledSessions() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.cancelled...)
+}
+
+func newTestInput(id, session, content string) *messages.InputMessage {
+	return &messages.InputMessage{
+		ID:      id,
+		Content: content,
+		Sender: &messages.Sender{
+			Session:   session,
+			Channel:   "ws",
+			AccountID: "acc",
+			ChatID:    "chat",
+			SenderID:  "user",
+		},
+		Metadata: messages.NewMetaData(),
+	}
+}
+
+func subscribeEvents(t *testing.T, bus *common.MessageBus) common.EventSubscriber {
+	t.Helper()
+	sub, err := bus.SubEvent()
+	if err != nil {
+		t.Fatalf("订阅事件失败: %v", err)
+	}
+	t.Cleanup(sub.Close)
+	return sub
+}
+
+func nextEvent(t *testing.T, sub common.EventSubscriber) *messages.Event {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	event, ok := sub.Consume(ctx)
+	if !ok || event == nil {
+		t.Fatal("等待事件超时")
+	}
+	return event
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("等待条件超时")
+}
+
+// recordingExtension 记录扩展窗口的调用顺序，并可将各窗口委托给函数桩。
+type recordingExtension struct {
+	BaseExtension
+
+	mu    sync.Mutex
+	calls []string
+
+	handleInputFn  func(ctx context.Context, msg *messages.InputMessage) bool
+	beforePromptFn func(ctx context.Context, state *common.AgentMessage, agent common.IAgent) error
+	supplementFn   func(ctx context.Context, state *common.AgentMessage, agent common.IAgent, event *messages.Event)
+	afterPromptFn  func(ctx context.Context, state *common.AgentMessage, agent common.IAgent, err error)
+	onCancelFn     func(ctx context.Context, state *common.AgentMessage, agent common.IAgent)
+}
+
+func (e *recordingExtension) record(name string) {
+	e.mu.Lock()
+	e.calls = append(e.calls, name)
+	e.mu.Unlock()
+}
+
+func (e *recordingExtension) recorded() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.calls...)
+}
+
+func (e *recordingExtension) HandleInput(ctx context.Context, msg *messages.InputMessage) bool {
+	e.record("HandleInput")
+	if e.handleInputFn != nil {
+		return e.handleInputFn(ctx, msg)
+	}
+	return false
+}
+
+func (e *recordingExtension) BeforePrompt(ctx context.Context, state *common.AgentMessage, agent common.IAgent) error {
+	e.record("BeforePrompt")
+	if e.beforePromptFn != nil {
+		return e.beforePromptFn(ctx, state, agent)
+	}
+	return nil
+}
+
+func (e *recordingExtension) SupplementEvent(ctx context.Context, state *common.AgentMessage, agent common.IAgent, event *messages.Event) {
+	e.record("SupplementEvent")
+	if e.supplementFn != nil {
+		e.supplementFn(ctx, state, agent, event)
+	}
+}
+
+func (e *recordingExtension) AfterPrompt(ctx context.Context, state *common.AgentMessage, agent common.IAgent, err error) {
+	e.record("AfterPrompt")
+	if e.afterPromptFn != nil {
+		e.afterPromptFn(ctx, state, agent, err)
+	}
+}
+
+func (e *recordingExtension) OnCancel(ctx context.Context, state *common.AgentMessage, agent common.IAgent) {
+	e.record("OnCancel")
+	if e.onCancelFn != nil {
+		e.onCancelFn(ctx, state, agent)
+	}
+}

@@ -1,6 +1,10 @@
 package messages
 
-import "gitee.com/kinwyb/conv"
+import (
+	"encoding/json"
+
+	"gitee.com/kinwyb/conv"
+)
 
 const (
 	// MetaDataRequestID 请求ID
@@ -15,6 +19,8 @@ const (
 	// MetaDataTaskID 非空表示消息由定时任务触发，值为任务 ID。
 	// 渠道入口据此区分系统触发与人工消息，例如不把任务内容当停止命令处理。
 	MetaDataTaskID = "task_id"
+	// MetaDataRecoveryTurnID 会话恢复续跑时指定要挂回的原逻辑 turn（ParentTurnID/RootTurnID）。
+	MetaDataRecoveryTurnID = "recovery_turn_id"
 )
 
 // MetaData 扩展信息
@@ -112,8 +118,71 @@ func (m *MetaData) SetValue(key string, value any) {
 	case MetaDataNoHistory:
 		m.SetNoHistory(conv.ToBool(value))
 	default:
+		if m.dataMap == nil {
+			m.dataMap = make(map[string]any)
+		}
 		m.dataMap[key] = value
 	}
+}
+
+// Clone 复制一份元数据，供事件补充等场景独立修改，避免污染输入消息的元数据。
+func (m *MetaData) Clone() *MetaData {
+	if m == nil {
+		return nil
+	}
+	clone := &MetaData{
+		requestID: m.requestID,
+		threadID:  m.threadID,
+		noHistory: m.noHistory,
+		locale:    m.locale,
+		taskID:    m.taskID,
+	}
+	if len(m.dataMap) > 0 {
+		clone.dataMap = make(map[string]any, len(m.dataMap))
+		for k, v := range m.dataMap {
+			clone.dataMap[k] = v
+		}
+	}
+	return clone
+}
+
+// MarshalJSON 把元数据编成扁平 map，便于事件落库与协议透传。
+func (m *MetaData) MarshalJSON() ([]byte, error) {
+	if m == nil {
+		return []byte("null"), nil
+	}
+	out := make(map[string]any, len(m.dataMap)+5)
+	for k, v := range m.dataMap {
+		out[k] = v
+	}
+	if m.requestID != "" {
+		out[MetaDataRequestID] = m.requestID
+	}
+	if m.threadID != "" {
+		out[MetaDataThreadID] = m.threadID
+	}
+	if m.noHistory {
+		out[MetaDataNoHistory] = true
+	}
+	if m.locale != "" {
+		out[MetaDataLocale] = m.locale
+	}
+	if m.taskID != "" {
+		out[MetaDataTaskID] = m.taskID
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON 从扁平 map 还原元数据。
+func (m *MetaData) UnmarshalJSON(data []byte) error {
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for k, v := range raw {
+		m.SetValue(k, v)
+	}
+	return nil
 }
 
 // MediaMetaData 媒体扩展信息

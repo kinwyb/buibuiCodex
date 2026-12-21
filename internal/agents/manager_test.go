@@ -1,0 +1,613 @@
+package agents
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
+)
+
+func TestManagerPromptPublishesEventsAndFinished(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	agent := newFakeAgent("codex")
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		ev := state.BuildEvent()
+		ev.Type = messages.EventMessageDelta
+		ev.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "你"}
+		state.EventHandler(ev)
+		return nil
+	}
+
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	msg := newTestInput("req-1", "s-1", "你好")
+	if err := bus.PushInptMessage(context.Background(), msg); err != nil {
+		t.Fatalf("推送入站消息失败: %v", err)
+	}
+
+	delta := nextEvent(t, events)
+	if delta.Type != messages.EventMessageDelta || delta.ChunkIndex != 1 ||
+		delta.ReqID != "req-1" || delta.Sender == nil || delta.Sender.Session != "s-1" {
+		t.Fatalf("消息事件不符: %+v", delta)
+	}
+	finished := nextEvent(t, events)
+	if finished.Type != messages.EventFinished || finished.ChunkIndex != 2 {
+		t.Fatalf("完成事件不符: %+v", finished)
+	}
+	state := <-agent.prompted
+	if state.Input.AgentName != "codex" {
+		t.Fatalf("应回填解析后的 agent 名，实际 %q", state.Input.AgentName)
+	}
+	waitFor(t, func() bool { return !mgr.IsSessionRunning("s-1") })
+}
+
+func TestManagerRoutesAgentByNameAndFallsBackToDefault(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+
+	defaultAgent := newFakeAgent("codex")
+	otherAgent := newFakeAgent("review")
+
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(defaultAgent, true)
+	mgr.RegisterAgent(otherAgent, false)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	msg := newTestInput("req-1", "s-1", "评审")
+	msg.AgentName = "review"
+	_ = bus.PushInptMessage(context.Background(), msg)
+	select {
+	case state := <-otherAgent.prompted:
+		if state.ReqID != "req-1" {
+			t.Fatalf("路由到 review 的消息不符: %+v", state)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("review agent 未收到消息")
+	}
+
+	msg2 := newTestInput("req-2", "s-2", "默认")
+	msg2.AgentName = "not-exist"
+	_ = bus.PushInptMessage(context.Background(), msg2)
+	select {
+	case state := <-defaultAgent.prompted:
+		if state.ReqID != "req-2" || state.Input.AgentName != "codex" {
+			t.Fatalf("未知 agent 应回退默认 agent: %+v", state.Input)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("默认 agent 未收到消息")
+	}
+}
+
+func TestManagerSerialPerSessionAndConcurrentAcrossSessions(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	agent := newFakeAgent("codex")
+	started := make(chan string, 4)
+	releaseFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+	defer release()
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		started <- state.ReqID
+		if state.ReqID == "req-1" {
+			<-releaseFirst
+		}
+		return nil
+	}
+
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "第一条"))
+	select {
+	case got := <-started:
+		if got != "req-1" {
+			t.Fatalf("首条消息不符: %s", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("首条消息未开始")
+	}
+
+	// 同会话第二条：应排队并发出排队提示
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-2", "s-1", "第二条"))
+	busy := nextEvent(t, events)
+	if busy.EventID != "busy_req-2" || busy.Type != messages.EventError || busy.Terminal ||
+		!strings.Contains(busy.Message.Content, "队列") {
+		t.Fatalf("排队提示不符: %+v", busy)
+	}
+
+	// 不同会话可以并发启动
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-3", "s-2", "第三条"))
+	select {
+	case got := <-started:
+		if got != "req-3" {
+			t.Fatalf("不同会话应并发启动，实际 %s", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("不同会话未并发处理")
+	}
+
+	// 释放第一条后，同会话第二条才按序执行
+	release()
+	select {
+	case got := <-started:
+		if got != "req-2" {
+			t.Fatalf("同会话应按序执行第二条，实际 %s", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("第二条未执行")
+	}
+}
+
+func TestManagerExtensionWindows(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	agent := newFakeAgent("codex")
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		if state.Input.Content != "历史\n你好" {
+			return errors.New("BeforePrompt 未修改输入: " + state.Input.Content)
+		}
+		ev := state.BuildEvent()
+		ev.Type = messages.EventMessageDelta
+		ev.EventID = "item-1"
+		ev.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "你"}
+		state.EventHandler(ev)
+		return nil
+	}
+
+	var supplementCount int
+	var afterErr error
+	ext := &recordingExtension{
+		handleInputFn: func(_ context.Context, msg *messages.InputMessage) bool {
+			return msg.Content == "skip"
+		},
+		beforePromptFn: func(_ context.Context, state *common.AgentMessage, _ common.IAgent) error {
+			state.Input.Metadata.SetThreadID("th-1")
+			state.Input.Content = "历史\n" + state.Input.Content
+			return nil
+		},
+		supplementFn: func(_ context.Context, _ *common.AgentMessage, _ common.IAgent, event *messages.Event) {
+			supplementCount++
+			if event.EventID != "" {
+				event.EventID = "ext-" + event.EventID
+			}
+		},
+		afterPromptFn: func(_ context.Context, state *common.AgentMessage, _ common.IAgent, err error) {
+			afterErr = err
+			// 收尾窗口补发一个事件
+			extra := state.BuildEvent()
+			extra.Type = messages.EventMessageCompleted
+			extra.Message = &messages.Message{Role: messages.RoleAssistant, Content: "补充"}
+			state.EventHandler(extra)
+		},
+	}
+
+	mgr := NewManager(bus, WithExtension(ext))
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	// HandleInput 消费的消息不进入 agent
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-skip", "s-skip", "skip"))
+	select {
+	case state := <-agent.prompted:
+		t.Fatalf("被 HandleInput 消费的消息不应进入 agent: %+v", state)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	msg := newTestInput("req-1", "s-1", "你好")
+	_ = bus.PushInptMessage(context.Background(), msg)
+
+	delta := nextEvent(t, events)
+	if delta.Type != messages.EventMessageDelta || delta.EventID != "ext-item-1" || delta.ChunkIndex != 1 {
+		t.Fatalf("事件补充未生效: %+v", delta)
+	}
+	extra := nextEvent(t, events)
+	if extra.Type != messages.EventMessageCompleted || extra.Message.Content != "补充" || extra.ChunkIndex != 2 {
+		t.Fatalf("AfterPrompt 补发事件不符: %+v", extra)
+	}
+	finished := nextEvent(t, events)
+	if finished.Type != messages.EventFinished || finished.ChunkIndex != 3 {
+		t.Fatalf("完成事件不符: %+v", finished)
+	}
+	if afterErr != nil {
+		t.Fatalf("AfterPrompt 应收到 nil 错误，实际 %v", afterErr)
+	}
+	if msg.ThreadID() != "th-1" {
+		t.Fatalf("BeforePrompt 设置的 thread 未生效: %q", msg.ThreadID())
+	}
+	if supplementCount != 3 {
+		t.Fatalf("事件补充次数不符: %d", supplementCount)
+	}
+	calls := ext.recorded()
+	wantPrefix := []string{"HandleInput", "HandleInput", "BeforePrompt", "SupplementEvent", "AfterPrompt"}
+	if len(calls) < len(wantPrefix) {
+		t.Fatalf("扩展窗口调用顺序不符: %v", calls)
+	}
+	for i, want := range wantPrefix {
+		if calls[i] != want {
+			t.Fatalf("扩展窗口调用顺序不符: got %v want 前缀 %v", calls, wantPrefix)
+		}
+	}
+}
+
+func TestManagerBeforePromptErrorPublishesErrorEvent(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	agent := newFakeAgent("codex")
+	ext := &recordingExtension{
+		beforePromptFn: func(context.Context, *common.AgentMessage, common.IAgent) error {
+			return errors.New("历史读取失败")
+		},
+	}
+	mgr := NewManager(bus, WithExtension(ext))
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "你好"))
+	ev := nextEvent(t, events)
+	if ev.Type != messages.EventError || !ev.Terminal || !strings.Contains(ev.Message.Content, "历史读取失败") {
+		t.Fatalf("应下发 terminal 错误事件: %+v", ev)
+	}
+	select {
+	case state := <-agent.prompted:
+		t.Fatalf("BeforePrompt 失败时不应调用 Prompt: %+v", state)
+	default:
+	}
+}
+
+func TestManagerCancelApproveAnswerAndSteer(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	agent := newFakeAgent("codex")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseFn()
+	agent.promptFn = func(_ context.Context, _ *common.AgentMessage) error {
+		close(started)
+		<-release
+		return nil
+	}
+
+	var cancelledState *common.AgentMessage
+	ext := &recordingExtension{
+		onCancelFn: func(_ context.Context, state *common.AgentMessage, _ common.IAgent) {
+			cancelledState = state
+		},
+	}
+	mgr := NewManager(bus, WithExtension(ext))
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "你好"))
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Prompt 未开始")
+	}
+
+	if err := mgr.Steer(context.Background(), common.NewAgentMessage(newTestInput("steer-1", "s-1", "补充"))); err != nil {
+		t.Fatalf("Steer 失败: %v", err)
+	}
+	if err := mgr.Approve("s-1", 77, messages.ApprovalAccept); err != nil {
+		t.Fatalf("Approve 失败: %v", err)
+	}
+	if err := mgr.AnswerUserInput("s-1", 88, map[string][]string{"q1": {"是"}}); err != nil {
+		t.Fatalf("AnswerUserInput 失败: %v", err)
+	}
+
+	agent.mu.Lock()
+	steered := append([]*common.AgentMessage(nil), agent.steered...)
+	approves := append([]approvalCall(nil), agent.approved...)
+	answers := append([]answerCall(nil), agent.answered...)
+	agent.mu.Unlock()
+	if len(steered) != 1 || steered[0].Input.Content != "补充" {
+		t.Fatalf("Steer 未路由到运行中的 agent: %v", steered)
+	}
+	if len(approves) != 1 || approves[0].id != 77 || approves[0].decision != messages.ApprovalAccept {
+		t.Fatalf("审批未路由到运行中的 agent: %+v", approves)
+	}
+	if len(answers) != 1 || answers[0].id != 88 || answers[0].answers["q1"][0] != "是" {
+		t.Fatalf("作答未路由到运行中的 agent: %+v", answers)
+	}
+
+	// /steer 命令直接注入当前 turn，不进入队列
+	_ = bus.PushInptMessage(context.Background(), newTestInput("steer-2", "s-1", "/steer 追加"))
+	waitFor(t, func() bool { return agent.steeredCount() == 2 })
+	agent.mu.Lock()
+	secondSteer := agent.steered[1]
+	agent.mu.Unlock()
+	if secondSteer.Input.Content != "追加" {
+		t.Fatalf("/steer 命令内容不符: %q", secondSteer.Input.Content)
+	}
+
+	if !mgr.CancelSession("s-1") {
+		t.Fatal("CancelSession 应成功")
+	}
+	if got := agent.cancelledSessions(); len(got) != 1 || got[0] != "s-1" {
+		t.Fatalf("取消未路由到 agent: %v", got)
+	}
+	if cancelledState == nil || cancelledState.ReqID != "req-1" {
+		t.Fatalf("OnCancel 窗口未收到运行中轮次: %+v", cancelledState)
+	}
+
+	releaseFn()
+	ev := nextEvent(t, events)
+	if ev.Type != messages.EventFinished {
+		t.Fatalf("取消后应正常收尾: %+v", ev)
+	}
+}
+
+func TestManagerStopWaitsForActiveTurn(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+
+	agent := newFakeAgent("codex")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseFn()
+	agent.promptFn = func(_ context.Context, _ *common.AgentMessage) error {
+		close(started)
+		<-release
+		return nil
+	}
+
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "你好"))
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Prompt 未开始")
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- mgr.Stop() }()
+	select {
+	case err := <-done:
+		t.Fatalf("活跃 turn 未结束时 Stop 不应返回: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	releaseFn()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Stop 应正常返回: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop 未及时返回")
+	}
+	agent.mu.Lock()
+	stopped := agent.stopped
+	agent.mu.Unlock()
+	if !stopped {
+		t.Fatal("Stop 应停止所有 agent")
+	}
+}
+
+func TestManagerAgentRegistryAndSkills(t *testing.T) {
+	bus := common.NewMessageBus(8)
+	defer bus.Close()
+
+	agent := newFakeAgent("codex")
+	agent.skills = []messages.Skill{{Name: "order", Path: "/skills/order/SKILL.md", Enabled: true}}
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+
+	if got, ok := mgr.GetAgent("codex"); !ok || got != agent {
+		t.Fatalf("GetAgent 不符: %v %v", got, ok)
+	}
+	if mgr.DefaultAgent() != agent {
+		t.Fatal("DefaultAgent 不符")
+	}
+	if ids := mgr.ListAgents(); len(ids) != 1 || ids[0] != "codex" {
+		t.Fatalf("ListAgents 不符: %v", ids)
+	}
+	skills, err := mgr.AgentSkills(context.Background(), "codex")
+	if err != nil || len(skills) != 1 || skills[0].Name != "order" {
+		t.Fatalf("AgentSkills 不符: %v %v", skills, err)
+	}
+	if _, err := mgr.AgentSkills(context.Background(), "missing"); err == nil {
+		t.Fatal("未知 agent 应报错")
+	}
+}
+
+func TestManagerSessionStatus(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+
+	agent := newFakeAgent("codex")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseFn()
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		if state.ReqID == "req-1" {
+			close(started)
+			<-release
+		}
+		return nil
+	}
+
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "第一条"))
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Prompt 未开始")
+	}
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-2", "s-1", "第二条"))
+
+	waitFor(t, func() bool {
+		status := mgr.SessionStatus("s-1")
+		return status.Running && status.ReqID == "req-1" && status.Pending == 1 && status.Busy()
+	})
+	releaseFn()
+	waitFor(t, func() bool { return !mgr.SessionStatus("s-1").Busy() })
+}
+
+// Manager 在 Prompt 前把入站媒体转为容器路径，在事件发布前把出站媒体转回宿主机路径。
+func TestManagerMapsMediaPaths(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	root := t.TempDir()
+	hostTmp := filepath.Join(root, "tmp")
+	uploads := filepath.Join(root, "uploads")
+	if err := os.MkdirAll(uploads, 0755); err != nil {
+		t.Fatalf("创建上传目录失败: %v", err)
+	}
+	inFile := filepath.Join(uploads, "a.png")
+	if err := os.WriteFile(inFile, []byte("x"), 0644); err != nil {
+		t.Fatalf("写测试文件失败: %v", err)
+	}
+
+	agent := newFakeAgent("codex")
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		if len(state.Input.Media) != 1 || state.Input.Media[0].URL != "/tmp/a.png" {
+			return errors.New("入站媒体未转换为容器路径")
+		}
+		ev := state.BuildEvent()
+		ev.Type = messages.EventMessageCompleted
+		ev.Message = &messages.Message{
+			Role:  messages.RoleAssistant,
+			Media: []messages.Media{{Type: messages.MediaTypeImage, URL: "/tmp/out.png"}},
+		}
+		state.EventHandler(ev)
+		return nil
+	}
+
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	mgr.SetPathMapper("codex", files.NewPathMapper(&files.PathMapConfig{Mappings: []files.PathMapping{
+		{Host: filepath.Join(root, "workspace"), Container: "/workspace"},
+		{Host: hostTmp, Container: "/tmp"},
+	}}))
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	msg := newTestInput("req-1", "s-1", "看图")
+	msg.Media = []messages.Media{{Type: messages.MediaTypeImage, URL: inFile}}
+	if err := bus.PushInptMessage(context.Background(), msg); err != nil {
+		t.Fatalf("推送入站消息失败: %v", err)
+	}
+
+	ev := nextEvent(t, events)
+	if ev.Type != messages.EventMessageCompleted || ev.Message == nil || len(ev.Message.Media) != 1 ||
+		ev.Message.Media[0].URL != filepath.Join(hostTmp, "out.png") {
+		t.Fatalf("出站媒体未转换为宿主机路径: %+v", ev)
+	}
+	if _, err := os.Stat(filepath.Join(hostTmp, "a.png")); err != nil {
+		t.Fatalf("入站媒体文件未搬入挂载目录: %v", err)
+	}
+}
+
+type backgroundTestExtension struct {
+	BaseExtension
+
+	mu    sync.Mutex
+	calls []string
+}
+
+func (e *backgroundTestExtension) record(name string) {
+	e.mu.Lock()
+	e.calls = append(e.calls, name)
+	e.mu.Unlock()
+}
+
+func (e *backgroundTestExtension) Start(context.Context) error {
+	e.record("start")
+	return nil
+}
+
+func (e *backgroundTestExtension) BeginStop() { e.record("beginStop") }
+
+func (e *backgroundTestExtension) Wait() { e.record("wait") }
+
+func (e *backgroundTestExtension) recorded() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.calls...)
+}
+
+func TestManagerRunsBackgroundExtensionLifecycle(t *testing.T) {
+	bus := common.NewMessageBus(8)
+	defer bus.Close()
+	ext := &backgroundTestExtension{}
+	mgr := NewManager(bus, WithExtension(ext))
+	mgr.RegisterAgent(newFakeAgent("codex"), true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	if err := mgr.Stop(); err != nil {
+		t.Fatalf("Stop 失败: %v", err)
+	}
+	calls := ext.recorded()
+	want := []string{"start", "beginStop", "wait"}
+	if len(calls) != len(want) {
+		t.Fatalf("后台扩展生命周期调用不符: %v", calls)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("后台扩展生命周期调用顺序不符: %v", calls)
+		}
+	}
+}

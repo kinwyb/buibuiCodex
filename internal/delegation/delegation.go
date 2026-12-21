@@ -38,20 +38,36 @@ type Layer struct {
 	executor Executor
 	canceler Canceler
 	text     TextSender
+	tasks    *Manager
 	logger   *slog.Logger
 }
 
+// LayerOption 是 Layer 的构造选项。
+type LayerOption func(*Layer)
+
+// WithTaskManager 注入数字分身任务管理器：委派受理成功后登记任务，
+// 供结果回发、任务取消与重启恢复共用。
+func WithTaskManager(tasks *Manager) LayerOption {
+	return func(l *Layer) {
+		l.tasks = tasks
+	}
+}
+
 // New 创建数字分身接入层。executor 为空时视为分身服务不可用；canceler/text 可为空。
-func New(executor Executor, canceler Canceler, text TextSender, logger *slog.Logger) *Layer {
+func New(executor Executor, canceler Canceler, text TextSender, logger *slog.Logger, opts ...LayerOption) *Layer {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Layer{
+	l := &Layer{
 		executor: executor,
 		canceler: canceler,
 		text:     text,
 		logger:   logger,
 	}
+	for _, opt := range opts {
+		opt(l)
+	}
+	return l
 }
 
 // Handle 处理一条入站消息。
@@ -75,8 +91,20 @@ func (l *Layer) Handle(ctx context.Context, msg *messages.InputMessage) bool {
 
 // handleStop 停止当前数字分身任务；没有分身任务时停止常规会话处理。
 func (l *Layer) handleStop(ctx context.Context, msg *messages.InputMessage) bool {
+	origin := delegationOrigin(msg)
+	if l.tasks != nil {
+		handled, err := l.tasks.CancelLatest(ctx, origin)
+		if err != nil {
+			l.logger.Warn("停止数字分身任务失败",
+				"channel", msg.Sender.Channel, "chat_id", msg.Sender.ChatID, "error", err)
+		}
+		if handled {
+			l.reply(ctx, msg, "已停止当前数字分身任务")
+			return true
+		}
+	}
 	if l.executor != nil {
-		handled, err := l.executor.CancelLatest(ctx, messages.ExecutorWeb, delegationOrigin(msg))
+		handled, err := l.executor.CancelLatest(ctx, messages.ExecutorWeb, origin)
 		if err != nil {
 			l.logger.Warn("停止数字分身任务失败",
 				"channel", msg.Sender.Channel, "chat_id", msg.Sender.ChatID, "error", err)
@@ -145,6 +173,14 @@ func (l *Layer) tryDelegate(ctx context.Context, msg *messages.InputMessage, pol
 	}
 	if ack == "" {
 		ack = "已转给在线数字分身，正在执行"
+	}
+	if l.tasks != nil && result != nil && result.TaskID != "" {
+		l.tasks.Track(Task{
+			ReqID:     result.TaskID,
+			UserID:    webUserID,
+			SessionID: result.SessionID,
+			Origin:    delegationOrigin(msg),
+		})
 	}
 	l.reply(ctx, msg, ack)
 	return true
