@@ -301,15 +301,32 @@ func (m *Manager) Reply(ctx context.Context, origin messages.DelegationOrigin, c
 	return m.text.SendText(ctx, origin.Channel, origin.ChatID, content)
 }
 
+// SetResumer 在装配完成后注入执行器恢复适配层（覆盖构造时的 WithResumer）。
+// 需要在会话恢复扫描放行前调用。
+func (m *Manager) SetResumer(resumer Resumer) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.resumer = resumer
+	m.mu.Unlock()
+}
+
 // ResumeDelegation 恢复重启前中断的数字分身任务：确保执行器在线并重新纳入结果回发跟踪。
 func (m *Manager) ResumeDelegation(ctx context.Context, req ResumeRequest) (messages.DelegationContext, error) {
-	if m == nil || m.resumer == nil {
+	if m == nil {
+		return messages.DelegationContext{}, errors.New("数字分身恢复未启用")
+	}
+	m.mu.Lock()
+	resumer := m.resumer
+	m.mu.Unlock()
+	if resumer == nil {
 		return messages.DelegationContext{}, errors.New("数字分身恢复未启用")
 	}
 	if req.Delegation.Executor != "" && req.Delegation.Executor != messages.ExecutorWeb {
 		return messages.DelegationContext{}, fmt.Errorf("不支持的委派执行器 %s", req.Delegation.Executor)
 	}
-	updated, err := m.resumer.ResumeDelegation(ctx, req)
+	updated, err := resumer.ResumeDelegation(ctx, req)
 	if err != nil {
 		return messages.DelegationContext{}, err
 	}

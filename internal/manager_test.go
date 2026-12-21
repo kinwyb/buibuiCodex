@@ -1,0 +1,443 @@
+package internal
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
+	"github.com/kinwyb/buibuiCodex/internal/channel"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
+	"github.com/kinwyb/buibuiCodex/internal/delegation"
+	"github.com/kinwyb/buibuiCodex/internal/files"
+)
+
+// fakeAgent 用函数桩模拟 common.IAgent。
+type fakeAgent struct {
+	id       string
+	promptFn func(ctx context.Context, state *common.AgentMessage) error
+
+	prompted chan *common.AgentMessage
+	stopped  bool
+}
+
+func newFakeAgent(id string) *fakeAgent {
+	return &fakeAgent{id: id, prompted: make(chan *common.AgentMessage, 8)}
+}
+
+func (a *fakeAgent) AgentID() string { return a.id }
+func (a *fakeAgent) Init() error     { return nil }
+func (a *fakeAgent) Skills(context.Context) ([]messages.Skill, error) {
+	return nil, nil
+}
+func (a *fakeAgent) Prompt(ctx context.Context, state *common.AgentMessage) error {
+	select {
+	case a.prompted <- state:
+	default:
+	}
+	if a.promptFn != nil {
+		return a.promptFn(ctx, state)
+	}
+	return nil
+}
+func (a *fakeAgent) Approve(any, messages.ApprovalDecision) error      { return nil }
+func (a *fakeAgent) AnswerUserInput(any, map[string][]string) error    { return nil }
+func (a *fakeAgent) Steer(context.Context, *common.AgentMessage) error { return nil }
+func (a *fakeAgent) Cancel(context.Context, string) error              { return nil }
+func (a *fakeAgent) Stop() error                                       { a.stopped = true; return nil }
+
+// toolRegistrarAgent 记录挂到 agent 上的工具组。
+type toolRegistrarAgent struct {
+	*fakeAgent
+	namespaces []string
+	toolNames  map[string][]string
+}
+
+func newToolRegistrarAgent(id string) *toolRegistrarAgent {
+	return &toolRegistrarAgent{fakeAgent: newFakeAgent(id), toolNames: make(map[string][]string)}
+}
+
+func (a *toolRegistrarAgent) RegisterTool(namespace, _ string, ts ...tools.Tool) {
+	a.namespaces = append(a.namespaces, namespace)
+	for _, tool := range ts {
+		a.toolNames[namespace] = append(a.toolNames[namespace], tool.Name())
+	}
+}
+
+func (a *toolRegistrarAgent) RegisterToolGroup(group *tools.ToolGroup) {
+	a.RegisterTool(group.Namespace, group.Desc, group.Tools...)
+}
+
+func newTestManager(t *testing.T) (*Manager, string) {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "manager.db")
+	storage, err := db.NewSQLiteStorage(dbPath)
+	if err != nil {
+		t.Fatalf("打开测试数据库失败: %v", err)
+	}
+	return New(Options{Storage: storage}), dbPath
+}
+
+func TestManagerComposesComponents(t *testing.T) {
+	m, _ := newTestManager(t)
+	defer m.Stop()
+
+	if m.DB() == nil || m.Bus() == nil || m.Agents() == nil || m.Channels() == nil ||
+		m.Delegation() == nil || m.DelegationTasks() == nil ||
+		m.UIBridge() == nil || m.UIApproval() == nil {
+		t.Fatal("Manager 应组合全部功能组件")
+	}
+	if err := m.DB().Session().SessionSave(context.Background(), &db.Session{
+		SessionID: "s-1", Channel: "ws", AccountID: "u1", ChatID: "c1", UserID: "u1",
+	}); err != nil {
+		t.Fatalf("数据库组件不可用: %v", err)
+	}
+	if got := m.DB().Session().SessionQueryByID(context.Background(), "s-1"); got == nil {
+		t.Fatal("写入的会话应能读回")
+	}
+	if err := m.InitializeChannels(context.Background(), &channel.ChannelsConfig{}); err != nil {
+		t.Fatalf("空通道配置应正常初始化: %v", err)
+	}
+}
+
+func TestManagerStartRunsAgentAndPersistsSession(t *testing.T) {
+	m, _ := newTestManager(t)
+
+	agent := newFakeAgent("codex")
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		if state.Input.Metadata == nil {
+			state.Input.Metadata = messages.NewMetaData()
+		}
+		state.Input.Metadata.SetThreadID("th-1")
+		done := state.BuildEvent()
+		done.Type = messages.EventMessageCompleted
+		done.EventID = "item-1"
+		done.Message = &messages.Message{Role: messages.RoleAssistant, Content: "新回答"}
+		state.EventHandler(done)
+		state.AddNewMessage(done.Message)
+		return nil
+	}
+	m.Agents().RegisterAgent(agent, true)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := m.Start(ctx); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer m.Stop()
+
+	sub, err := m.Bus().SubEvent()
+	if err != nil {
+		t.Fatalf("订阅事件失败: %v", err)
+	}
+	defer sub.Close()
+
+	input := &messages.InputMessage{
+		ID:      "req-1",
+		Content: "你好",
+		Sender: &messages.Sender{
+			Session:   "s-1",
+			Channel:   "ws",
+			AccountID: "web",
+			SenderID:  "u1",
+			ChatID:    "c1",
+		},
+	}
+	if err := m.Bus().PushInptMessage(ctx, input); err != nil {
+		t.Fatalf("推送入站消息失败: %v", err)
+	}
+
+	waitCtx, waitCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer waitCancel()
+	for {
+		event, ok := sub.Consume(waitCtx)
+		if !ok || event == nil {
+			t.Fatal("等待 finished 事件超时")
+		}
+		if event.Type == messages.EventFinished {
+			break
+		}
+	}
+
+	store := m.DB().Session()
+	turn := store.TurnQueryByID(ctx, "req-1")
+	if turn == nil || turn.Answer != "新回答" || !turn.IsCompleted ||
+		turn.ThreadID != "th-1" || turn.RecoveryStatus != db.RecoveryStatusCompleted {
+		t.Fatalf("turn 记录不符: %+v", turn)
+	}
+	if th := store.ThreadQueryByID(ctx, "th-1"); th == nil || th.SessionID != "s-1" {
+		t.Fatalf("thread 未保存: %+v", th)
+	}
+	if s := store.SessionQueryByID(ctx, "s-1"); s == nil || s.Channel != "ws" {
+		t.Fatalf("会话未保存: %+v", s)
+	}
+}
+
+type fakeDelegationExecutor struct {
+	delegated chan *messages.DelegationRequest
+}
+
+func (f *fakeDelegationExecutor) Delegate(_ context.Context, req *messages.DelegationRequest) (*messages.DelegationResult, error) {
+	select {
+	case f.delegated <- req:
+	default:
+	}
+	return &messages.DelegationResult{TaskID: "task-1", SessionID: "delegated-1", AckText: "已受理"}, nil
+}
+
+func (f *fakeDelegationExecutor) CancelLatest(
+	context.Context, messages.ExecutorType, messages.DelegationOrigin,
+) (bool, error) {
+	return false, nil
+}
+
+func TestManagerDelegationLayerHandlesDelegatedInput(t *testing.T) {
+	m, _ := newTestManager(t)
+	executor := &fakeDelegationExecutor{delegated: make(chan *messages.DelegationRequest, 1)}
+	if err := m.Delegation().Register(messages.ExecutorWeb, executor); err != nil {
+		t.Fatalf("注册数字分身执行器失败: %v", err)
+	}
+	agent := newFakeAgent("codex")
+	m.Agents().RegisterAgent(agent, true)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := m.Start(ctx); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer m.Stop()
+	// 通道管理器发送提示需要 TextSender，测试里不注册具体渠道，提示失败会被忽略。
+
+	input := &messages.InputMessage{
+		ID:      "req-2",
+		Content: "查一下订单",
+		Sender: &messages.Sender{
+			Session:   "s-2",
+			Channel:   "wxcom",
+			AccountID: "bot-1",
+			SenderID:  "u1",
+			ChatID:    "wx-c1",
+		},
+		DelegationPolicy: &messages.DigitalTwinPolicy{Enabled: true, Mode: messages.DelegationModeRead},
+	}
+	if err := m.Bus().PushInptMessage(ctx, input); err != nil {
+		t.Fatalf("推送入站消息失败: %v", err)
+	}
+
+	select {
+	case got := <-executor.delegated:
+		if got.Content != "查一下订单" || got.Origin.Channel != "wxcom" {
+			t.Fatalf("委派请求不符: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("数字分身接入层应把消息交给执行器")
+	}
+	select {
+	case state := <-agent.prompted:
+		t.Fatalf("已被分身消费的消息不应再进入 agent: %+v", state)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestManagerSyncInputResolvesUIApproval(t *testing.T) {
+	m, _ := newTestManager(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	sub, err := m.Bus().SubEvent()
+	if err != nil {
+		t.Fatalf("订阅事件失败: %v", err)
+	}
+	defer sub.Close()
+
+	origin := &messages.DelegationOrigin{
+		Channel:   "wxcom:bot",
+		AccountID: "bot-1",
+		ChatID:    "wx-c1",
+		SenderID:  "u1",
+	}
+	done := make(chan string, 1)
+	go func() {
+		decision, waitErr := m.UIApproval().Wait(ctx, "ws", "ws_u1_c1", origin, &tools.UIPendingApproval{
+			ActionID: "delete",
+			Title:    "删除打样单",
+			Summary:  "删除打样单「A001」",
+			Token:    "token-1",
+		})
+		if waitErr != nil {
+			done <- waitErr.Error()
+			return
+		}
+		done <- decision
+	}()
+
+	event, ok := sub.Consume(ctx)
+	if !ok || event == nil || event.Message == nil {
+		t.Fatal("等待审批事件超时")
+	}
+	approvalID := event.Message.ApprovalID
+
+	result, err := m.Bus().SyncInput(ctx, &messages.InputEvent{
+		InputEventID:     "in-1",
+		EventType:        messages.InputEventTypeApproval,
+		Sender:           &messages.Sender{Channel: origin.Channel, ChatID: origin.ChatID, SenderID: origin.SenderID},
+		ApprovalID:       approvalID,
+		ApprovalDecision: true,
+		ApprovalResult:   "accept",
+	})
+	if err != nil {
+		t.Fatalf("同步输入处理失败: %v", err)
+	}
+	if result == nil || !result.ApprovalRecived {
+		t.Fatalf("审批回执应被界面审批门认领: %+v", result)
+	}
+	select {
+	case decision := <-done:
+		if decision != "accept" {
+			t.Fatalf("审批决定应为 accept，实际 %s", decision)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("审批等待未被唤醒")
+	}
+
+	if handled, resolveErr := m.ResolveApproval("ws_u1_c1", "unknown", "accept"); handled || resolveErr != nil {
+		t.Fatalf("未知审批应交回原有流程: handled=%v err=%v", handled, resolveErr)
+	}
+}
+
+func TestManagerSetPathMapperAndAttachTools(t *testing.T) {
+	m, _ := newTestManager(t)
+	defer m.Stop()
+
+	mapper := files.NewPathMapper(&files.PathMapConfig{Mappings: []files.PathMapping{
+		{Host: "/host/agentA/workspace", Container: "/workspace"},
+		{Host: "/host/agentA/tmp", Container: "/tmp"},
+	}})
+	m.SetPathMapper("agentA", mapper)
+
+	tmpDir, ok := m.AgentTmpDir("agentA")
+	if !ok || tmpDir != "/host/agentA/tmp" {
+		t.Fatalf("应返回 /tmp 宿主机目录，实际 %q ok=%v", tmpDir, ok)
+	}
+	if _, ok := m.AgentTmpDir("missing"); ok {
+		t.Fatal("未知 agent 不应有 tmp 目录")
+	}
+
+	agent := newToolRegistrarAgent("agentA")
+	m.AttachTools(agent)
+
+	if names := agent.toolNames["base"]; len(names) != 1 || names[0] != "send_file" {
+		t.Fatalf("base 工具组应挂载 send_file，实际 %v", names)
+	}
+	ui := agent.toolNames["ui"]
+	if len(ui) != 3 {
+		t.Fatalf("ui 工具组应挂载 3 个工具，实际 %v", ui)
+	}
+	for _, want := range []string{"ui_observe", "ui_act", "ui_navigate"} {
+		found := false
+		for _, name := range ui {
+			if name == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("ui 工具组缺少 %s，实际 %v", want, ui)
+		}
+	}
+}
+
+func TestManagerAgentTmpDirs(t *testing.T) {
+	m, _ := newTestManager(t)
+	defer m.Stop()
+	for _, name := range []string{"agentA", "agentB"} {
+		m.SetPathMapper(name, files.NewPathMapper(&files.PathMapConfig{Mappings: []files.PathMapping{
+			{Host: "/host/" + name + "/workspace", Container: "/workspace"},
+			{Host: "/host/" + name + "/tmp", Container: "/tmp"},
+		}}))
+	}
+
+	got := m.agentTmpDirs()
+	slices.Sort(got)
+	want := []string{"/host/agentA/tmp", "/host/agentB/tmp"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("应返回所有 agent 的 tmp 目录，实际 %v", got)
+	}
+}
+
+func TestManagerAgentFS(t *testing.T) {
+	m, _ := newTestManager(t)
+	defer m.Stop()
+
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.SetPathMapper("agentA", files.NewPathMapper(&files.PathMapConfig{Mappings: []files.PathMapping{
+		{Host: workspace, Container: "/workspace"},
+	}}))
+
+	fs, ok := m.AgentFS("agentA")
+	if !ok || fs == nil {
+		t.Fatal("已配置路径映射的 agent 应返回 AgentFS")
+	}
+	if items, err := fs.List("/workspace"); err != nil || len(items) != 1 || items[0].Name != "a.txt" {
+		t.Fatalf("列目录不符: items=%+v err=%v", items, err)
+	}
+	if _, ok := m.AgentFS("missing"); ok {
+		t.Fatal("未配置路径映射的 agent 不应有 AgentFS")
+	}
+	m.SetPathMapper("noop", files.NewPathMapper(nil))
+	if _, ok := m.AgentFS("noop"); ok {
+		t.Fatal("空映射不应提供 AgentFS")
+	}
+}
+
+type fakeResumer struct {
+	reqs []delegation.ResumeRequest
+}
+
+func (r *fakeResumer) ResumeDelegation(_ context.Context, req delegation.ResumeRequest) (messages.DelegationContext, error) {
+	r.reqs = append(r.reqs, req)
+	updated := req.Delegation
+	updated.TargetID = "viewer-new"
+	return updated, nil
+}
+
+func TestManagerSetDelegationResumer(t *testing.T) {
+	m, _ := newTestManager(t)
+	defer m.Stop()
+	ctx := context.Background()
+
+	if _, err := m.DelegationTasks().ResumeDelegation(ctx, delegation.ResumeRequest{}); err == nil {
+		t.Fatal("未注入执行器恢复适配层时应报错")
+	}
+
+	resumer := &fakeResumer{}
+	m.SetDelegationResumer(resumer)
+	updated, err := m.DelegationTasks().ResumeDelegation(ctx, delegation.ResumeRequest{
+		ReqID:     "task-1",
+		SessionID: "s-1",
+		UserID:    "u1",
+		Delegation: messages.DelegationContext{
+			TaskID:   "task-1",
+			Executor: messages.ExecutorWeb,
+			Mode:     messages.DelegationModeAction,
+			Origin:   &messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-c1", SenderID: "u1"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("注入 resumer 后应能恢复任务: %v", err)
+	}
+	if updated.TargetID != "viewer-new" || len(resumer.reqs) != 1 || resumer.reqs[0].ReqID != "task-1" {
+		t.Fatalf("恢复结果不符: updated=%+v reqs=%+v", updated, resumer.reqs)
+	}
+	if !m.DelegationTasks().HasActiveTask("u1") {
+		t.Fatal("恢复后任务应重新纳入跟踪")
+	}
+}

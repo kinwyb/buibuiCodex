@@ -12,10 +12,10 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/agents"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // defaultThreadTTL 会话 thread 复用有效期，与旧逻辑一致（超过 1 小时换新 thread）。

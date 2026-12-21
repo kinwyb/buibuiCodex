@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 func TestSessionExtensionBindsLastThreadAndSavesRequest(t *testing.T) {

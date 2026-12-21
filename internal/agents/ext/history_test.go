@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // setupHistoryFixture 准备一条带 JSONL 会话文件的 codex 根目录与 thread 记录。
