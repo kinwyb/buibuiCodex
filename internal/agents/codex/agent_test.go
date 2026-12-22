@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kinwyb/buibuiCodex/internal/agents"
 	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
@@ -34,9 +35,14 @@ func TestPromptStartsThreadStreamsEventsAndCleansUp(t *testing.T) {
 
 	var mu sync.Mutex
 	var events []*messages.Event
+	var rawEvents []*messages.Event
 	state.EventHandler = func(event *messages.Event) {
 		mu.Lock()
-		events = append(events, event)
+		if event.Type == "" {
+			rawEvents = append(rawEvents, event)
+		} else {
+			events = append(events, event)
+		}
 		mu.Unlock()
 	}
 
@@ -78,6 +84,12 @@ func TestPromptStartsThreadStreamsEventsAndCleansUp(t *testing.T) {
 	if got := state.Input.ThreadID(); got != "th-1" {
 		t.Fatalf("新建 thread ID 应回写到输入元数据，实际 %q", got)
 	}
+	if got := state.Input.Metadata.GetString("codex_root_turn_id"); got != "tu-1" {
+		t.Fatalf("逻辑 TurnID 应回写到输入元数据，实际 %q", got)
+	}
+	if got := state.Input.Metadata.GetString("codex_turn_id"); got != "tu-1" {
+		t.Fatalf("RunTurnID 应回写到输入元数据，实际 %q", got)
+	}
 	if got := state.LastMessage(); got != "你好！" {
 		t.Fatalf("完成消息应写入 NewMessage，实际 %q", got)
 	}
@@ -100,6 +112,23 @@ func TestPromptStartsThreadStreamsEventsAndCleansUp(t *testing.T) {
 		if types[i] != wantTypes[i] {
 			t.Fatalf("第 %d 个事件类型不符: got %s want %s", i, types[i], wantTypes[i])
 		}
+	}
+
+	mu.Lock()
+	rawCopy := append([]*messages.Event(nil), rawEvents...)
+	mu.Unlock()
+	if len(rawCopy) != 1 {
+		t.Fatalf("应上送一条 turn/completed 原始事件，实际 %d", len(rawCopy))
+	}
+	raw := rawCopy[0]
+	if raw.Type != "" || raw.Metadata == nil ||
+		raw.Metadata.GetString("codex_event_type") != string(EventTypeNotification) ||
+		raw.Metadata.GetString("codex_event_method") != string(rpcitem.TurnCompleted) ||
+		raw.Metadata.GetString("codex_thread_id") != "th-1" ||
+		raw.Metadata.GetString("codex_root_turn_id") != "tu-1" ||
+		raw.Metadata.GetString("codex_turn_id") != "tu-1" ||
+		raw.Metadata.GetString("codex_raw_data") == "" {
+		t.Fatalf("turn/completed 原始事件不符: %+v meta=%+v", raw, raw.Metadata)
 	}
 
 	// thread/start 参数应带工作区、模型与沙盒配置。
@@ -473,7 +502,7 @@ func TestBuildInputIncludesSkillsMediaAndLocale(t *testing.T) {
 }
 
 func TestAgentStopWaitsForActiveTurn(t *testing.T) {
-	a := NewAgent(&AgentConfig{Name: "codex"})
+	a := NewAgent(&agents.AgentConfig{Name: "codex"})
 	if err := a.beginTurn(); err != nil {
 		t.Fatalf("登记活跃 turn 失败: %v", err)
 	}
@@ -503,7 +532,7 @@ func TestAgentStopWaitsForActiveTurn(t *testing.T) {
 }
 
 func TestAgentStopForcesAfterDrainTimeout(t *testing.T) {
-	a := NewAgent(&AgentConfig{Name: "codex"})
+	a := NewAgent(&agents.AgentConfig{Name: "codex"})
 	a.stopDrain = 20 * time.Millisecond
 	a.stopForceWait = 20 * time.Millisecond
 	if err := a.beginTurn(); err != nil {
@@ -604,6 +633,13 @@ func TestPromptRegistersAndExecutesDynamicTool(t *testing.T) {
 		}))
 
 	state := newTestMessage()
+	var eventMu sync.Mutex
+	var rawEvents []*messages.Event
+	state.EventHandler = func(event *messages.Event) {
+		eventMu.Lock()
+		rawEvents = append(rawEvents, event)
+		eventMu.Unlock()
+	}
 	done := make(chan error, 1)
 	go func() { done <- agent.Prompt(context.Background(), state) }()
 	waitFor(t, func() bool {
@@ -663,6 +699,25 @@ func TestPromptRegistersAndExecutesDynamicTool(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Prompt 未返回")
+	}
+
+	eventMu.Lock()
+	captured := append([]*messages.Event(nil), rawEvents...)
+	eventMu.Unlock()
+	if len(captured) != 3 {
+		t.Fatalf("应上送两次 tool call 与一次 turn/completed，实际 %d", len(captured))
+	}
+	wantMethods := []string{string(rpcitem.ItemToolCall), string(rpcitem.ItemToolCall), string(rpcitem.TurnCompleted)}
+	wantIDs := []string{"call-1", "call-2", ""}
+	for i, raw := range captured {
+		if raw.Type != "" || raw.EventID != wantIDs[i] || raw.Metadata == nil ||
+			raw.Metadata.GetString("codex_event_method") != wantMethods[i] ||
+			raw.Metadata.GetString("codex_raw_data") == "" {
+			t.Fatalf("原始事件 %d 不符: %+v meta=%+v", i, raw, raw.Metadata)
+		}
+	}
+	if captured[0].Metadata.GetString("codex_event_type") != string(EventTypeRequest) {
+		t.Fatalf("tool call 原始事件类型不符: %+v", captured[0].Metadata)
 	}
 }
 
@@ -761,5 +816,11 @@ func TestPromptRecoveryLink(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Prompt 未返回")
+	}
+	if got := state.Input.Metadata.GetString("codex_root_turn_id"); got != "logical-1" {
+		t.Fatalf("恢复续跑应保留逻辑 TurnID，实际 %q", got)
+	}
+	if got := state.Input.Metadata.GetString("codex_turn_id"); got != "tu-1" {
+		t.Fatalf("恢复续跑应记录新的 RunTurnID，实际 %q", got)
 	}
 }

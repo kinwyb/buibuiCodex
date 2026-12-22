@@ -14,6 +14,7 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/codex/proc"
 	"github.com/kinwyb/buibuiCodex/codex/proc/docker"
+	"github.com/kinwyb/buibuiCodex/internal/agents"
 	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/common"
@@ -31,7 +32,7 @@ var _ common.IAgent = (*Agent)(nil)
 // 上层通过输入消息的 thread_id 指定本轮使用的 thread；未指定时 Agent 新建 thread
 // 并把新 thread ID 回写到输入元数据，供上层绑定。
 type Agent struct {
-	cfg     *AgentConfig
+	cfg     *agents.AgentConfig
 	process proc.Process
 	tools   *tools.Registry
 
@@ -63,7 +64,7 @@ type localTurn struct {
 }
 
 // NewAgent 创建 Agent
-func NewAgent(cfg *AgentConfig) *Agent {
+func NewAgent(cfg *agents.AgentConfig) *Agent {
 	a := &Agent{
 		cfg:           cfg,
 		tools:         tools.NewRegistry(),
@@ -363,20 +364,33 @@ func (a *Agent) Prompt(ctx context.Context, state *common.AgentMessage) error {
 		}),
 		TurnStartWithApprovalPolicy(rpcitem.Never),
 	}
-	// 会话恢复续跑：把新 turn 挂回原逻辑 turn
-	if state.Input.Metadata != nil {
-		if recoveryTurnID := state.Input.Metadata.GetString(messages.MetaDataRecoveryTurnID); recoveryTurnID != "" {
+	// 会话恢复续跑：把新 turn 挂回原逻辑 turn，并在 start 前就带上逻辑 TurnID，
+	// 避免 turn/started 等早到事件只能拿到新的 RunTurnID。
+	if meta := state.Input.Metadata; meta != nil {
+		if recoveryTurnID := meta.GetString(messages.MetaDataRecoveryTurnID); recoveryTurnID != "" {
+			meta.SetValue("codex_root_turn_id", recoveryTurnID)
 			opts = append(opts, TurnStartWithRecoveryLink(recoveryTurnID, recoveryTurnID))
 		}
 	}
 	if err := turn.Start(ctx, inputs, opts...); err != nil {
 		return fmt.Errorf("turn start fail: %w", err)
 	}
-	// 回写实际运行的 turn ID：上层会话扩展据此保存 RunTurnID（恢复与事件对账用）。
-	if state.Input.Metadata == nil {
-		state.Input.Metadata = messages.NewMetaData()
+	// 回写逻辑 TurnID（首次问答的 codex turn ID，恢复时沿用原值）与实际 RunTurnID：
+	// 上层会话扩展据此按旧语义保存 TurnID / RunTurnID。
+	meta := state.Input.Metadata
+	if meta == nil {
+		meta = messages.NewMetaData()
+		state.Input.Metadata = meta
 	}
-	state.Input.Metadata.SetValue("codex_turn_id", turn.TurnID())
+	rootTurnID := turn.RootTurnID()
+	if recoveryTurnID := meta.GetString(messages.MetaDataRecoveryTurnID); recoveryTurnID != "" {
+		rootTurnID = recoveryTurnID
+	}
+	if rootTurnID == "" {
+		rootTurnID = turn.TurnID()
+	}
+	meta.SetValue("codex_turn_id", turn.TurnID())
+	meta.SetValue("codex_root_turn_id", rootTurnID)
 
 	lt := &localTurn{thread: thread, turn: turn, state: state}
 	a.registerTurn(state.SessionID, lt)
@@ -649,6 +663,9 @@ func (a *Agent) interruptActive(ctx context.Context) {
 
 // InspectTurn 恢复 thread 并回读指定 turn 的状态（会话恢复扩展判定用）。
 func (a *Agent) InspectTurn(ctx context.Context, threadID, runTurnID string) (*common.TurnState, error) {
+	if err := a.initProcess(); err != nil {
+		return nil, err
+	}
 	clientObj := a.currentClient()
 	if clientObj == nil {
 		return nil, errors.New("codex client is not initialized")
@@ -684,6 +701,9 @@ func (a *Agent) InspectTurn(ctx context.Context, threadID, runTurnID string) (*c
 
 // ReadTurnSnapshot 回读 app-server 上指定 turn 的状态与 item 事件快照（事件对账用）。
 func (a *Agent) ReadTurnSnapshot(ctx context.Context, threadID, turnID string) (*common.TurnSnapshot, error) {
+	if err := a.initProcess(); err != nil {
+		return nil, err
+	}
 	clientObj := a.currentClient()
 	if clientObj == nil {
 		return nil, errors.New("codex client is not initialized")

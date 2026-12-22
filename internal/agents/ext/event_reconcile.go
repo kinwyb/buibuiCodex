@@ -191,6 +191,24 @@ func (e *EventReconcileExtension) Wait() {
 	e.wg.Wait()
 }
 
+// AfterPrompt 在普通轮次结束时把本轮加入对账队列，补齐运行期丢失的 completed 事件。
+// 与旧链路在 turn/completed 时入队 reconciler 的行为保持一致。
+func (e *EventReconcileExtension) AfterPrompt(_ context.Context, state *common.AgentMessage, _ common.IAgent, _ error) {
+	if e == nil || state == nil || state.Input == nil || state.Input.Metadata == nil {
+		return
+	}
+	threadID := state.Input.ThreadID()
+	runTurnID := state.Input.Metadata.GetString("codex_turn_id")
+	if threadID == "" || runTurnID == "" {
+		return
+	}
+	logicalTurnID := state.Input.Metadata.GetString("codex_root_turn_id")
+	if logicalTurnID == "" {
+		logicalTurnID = runTurnID
+	}
+	e.Enqueue(threadID, logicalTurnID, runTurnID)
+}
+
 // Enqueue 把轮次加入按 thread 合并的对账队列。
 func (e *EventReconcileExtension) Enqueue(threadID, logicalTurnID, runTurnID string) {
 	if e == nil || e.store == nil || e.host == nil || threadID == "" || runTurnID == "" {

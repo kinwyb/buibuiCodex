@@ -50,6 +50,19 @@ func (a *Agent) turnEventHandler(state *common.AgentMessage, finish func(error))
 	}
 }
 
+// emitRawEvent 把只用于原始协议落库的 codex 事件交给上层扩展链路。
+// Type 留空：Manager 只执行扩展补充（SessionExtension 按 codex 元数据写 TurnEvent），
+// 不发布到总线，对应旧链路 clientEvent 的原始落库行为。
+func (a *Agent) emitRawEvent(state *common.AgentMessage, notification *clientEvent, eventID string) {
+	if state == nil || state.EventHandler == nil || notification == nil {
+		return
+	}
+	event := state.BuildEvent()
+	setCodexMetadata(event, notification)
+	event.EventID = eventID
+	state.EventHandler(event)
+}
+
 // parseEvent 把单个 codex 事件解析成消息事件并下发给 state.EventHandler。
 func (a *Agent) parseEvent(state *common.AgentMessage, notification *clientEvent) {
 	if state == nil {
@@ -58,6 +71,13 @@ func (a *Agent) parseEvent(state *common.AgentMessage, notification *clientEvent
 	// 服务端请求（动态工具/审批/提问）需要应答才能让 turn 继续，不依赖事件出口是否存在。
 	if notification.Type == EventTypeRequest {
 		a.parseRequestEvent(state, notification)
+		return
+	}
+	// turn/started、turn/completed 不对外产出业务帧，只把原始协议事件交给扩展落库：
+	// 前者用于及时绑定 TurnID / RunTurnID，后者供旧 replay 还原失败轮次。
+	if notification.Method == string(rpcitem.TurnStarted) ||
+		notification.Method == string(rpcitem.TurnCompleted) {
+		a.emitRawEvent(state, notification, "")
 		return
 	}
 	if state.EventHandler == nil {
@@ -245,6 +265,11 @@ func (a *Agent) parseRequestEvent(state *common.AgentMessage, request *clientEve
 			return
 		}
 		slog.Info("request tool call", "requestID", request.ID, "call_id", toolCall.CallId)
+		callID := toolCall.CallId
+		if callID == "" {
+			callID = fmt.Sprintf("%v", request.ID)
+		}
+		a.emitRawEvent(state, request, callID)
 		resp, doErr := a.dynamicToolDo(context.Background(), state, &toolCall)
 		if doErr != nil {
 			slog.Error("dynamic tool do error", "error", doErr)
@@ -434,6 +459,14 @@ func setCodexMetadata(event *messages.Event, notification *clientEvent) {
 	}
 	if notification.TurnID != "" {
 		event.Metadata.SetValue("codex_turn_id", notification.TurnID)
+	}
+	// turn 事件原始载荷里带 rootTurnId，补全逻辑 TurnID（首次问答的 codex turn ID）。
+	switch notification.Method {
+	case string(rpcitem.TurnStart), string(rpcitem.TurnStarted), string(rpcitem.TurnCompleted):
+		var turnEvt rpcitem.TurnEvent
+		if err := json.Unmarshal(notification.RawData, &turnEvt); err == nil && turnEvt.Turn.RootTurnID != "" {
+			event.Metadata.SetValue("codex_root_turn_id", turnEvt.Turn.RootTurnID)
+		}
 	}
 	// 原始通知载荷随事件透传，供会话扩展按原语义落库（db.TurnEvent.RawData）。
 	if len(notification.RawData) > 0 {

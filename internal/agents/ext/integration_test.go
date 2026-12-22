@@ -20,8 +20,10 @@ func TestExtensionsIntegrateWithManager(t *testing.T) {
 
 	agent := &fakeAgent{id: "codex"}
 	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
-		// 模拟 codex agent：新建 thread 后回写 thread_id，并下发消息事件
+		// 模拟 codex agent：新建 thread 后回写 thread_id、逻辑 TurnID 与 RunTurnID，并下发消息事件
 		state.Input.Metadata.SetThreadID("th-new")
+		state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
+		state.Input.Metadata.SetValue("codex_turn_id", "run-1")
 		start := state.BuildEvent()
 		start.Type = messages.EventMessageStart
 		start.EventID = "item-1"
@@ -70,8 +72,9 @@ func TestExtensionsIntegrateWithManager(t *testing.T) {
 		}
 	}
 
-	turn := store.TurnQueryByID(ctx, "req-1")
+	turn := store.TurnQueryByID(ctx, "turn-1")
 	if turn == nil || turn.Answer != "新回答" || !turn.IsCompleted ||
+		turn.TurnID != "turn-1" || turn.RunTurnID != "run-1" ||
 		turn.ThreadID != "th-new" || turn.RecoveryStatus != db.RecoveryStatusCompleted {
 		t.Fatalf("turn 记录不符: %+v", turn)
 	}
@@ -81,13 +84,14 @@ func TestExtensionsIntegrateWithManager(t *testing.T) {
 	if s := store.SessionQueryByID(ctx, "s-1"); s == nil || s.Channel != "ws" {
 		t.Fatalf("会话未保存: %+v", s)
 	}
-	events, err := store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"req-1"}})
+	events, err := store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-1"}})
 	if err != nil || len(events) != 3 {
 		t.Fatalf("事件落库不符: %+v err=%v", events, err)
 	}
 	wantTypes := []string{"message_start", "message_completed", "finished"}
 	for i, event := range events {
-		if event.ThreadID != "th-new" || event.TurnID != "req-1" || event.Type != wantTypes[i] {
+		if event.ThreadID != "th-new" || event.TurnID != "turn-1" ||
+			event.RunTurnID != "run-1" || event.Type != wantTypes[i] {
 			t.Fatalf("事件记录不符: %+v", event)
 		}
 	}

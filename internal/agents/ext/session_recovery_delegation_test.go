@@ -96,7 +96,7 @@ func seedDelegationRecoverableTurn(t *testing.T, store db.ISession, reqID string
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	if err := store.TurnSave(ctx, &db.SessionTurn{
-		ReqID: reqID, TurnID: reqID, RunTurnID: "run-1", ThreadID: "th-1",
+		ReqID: reqID, TurnID: "turn-" + reqID, RunTurnID: "run-1", ThreadID: "th-1",
 	}); err != nil {
 		t.Fatalf("保存 turn 失败: %v", err)
 	}
@@ -146,7 +146,7 @@ func TestSessionRecoveryResumesDelegationBeforeContinuation(t *testing.T) {
 	if len(replies) != 0 {
 		t.Fatalf("续跑成功由 finished 事件驱动回发，不应直接回复: %v", replies)
 	}
-	turn := store.TurnQueryByID(ctx, "req-1")
+	turn := store.TurnQueryByID(ctx, "turn-req-1")
 	if turn == nil || !turn.IsCompleted || turn.Answer != "恢复完成" ||
 		turn.RecoveryStatus != db.RecoveryStatusCompleted {
 		t.Fatalf("恢复后 turn 不符: %+v", turn)
@@ -232,7 +232,7 @@ func TestSessionRecoveryResumeDelegationErrorFails(t *testing.T) {
 	if prompted {
 		t.Fatal("数字分身执行器恢复失败时不应继续执行 turn")
 	}
-	turn := store.TurnQueryByID(ctx, "req-1")
+	turn := store.TurnQueryByID(ctx, "turn-req-1")
 	if turn == nil || turn.RecoveryStatus != db.RecoveryStatusFailed ||
 		!strings.Contains(turn.RecoveryError, "runner down") {
 		t.Fatalf("执行器恢复失败应标记失败: %+v", turn)
@@ -267,7 +267,7 @@ func TestSessionRecoveryReconcilesBeforeContinue(t *testing.T) {
 	ext.Wait()
 
 	calls := reconciler.recorded()
-	if len(calls) != 2 || calls[0] != "codex/th-1/req-1/run-1" || calls[1] != "codex/th-1/req-1/run-1" {
+	if len(calls) != 2 || calls[0] != "codex/th-1/turn-req-1/run-1" || calls[1] != "codex/th-1/turn-req-1/run-1" {
 		t.Fatalf("续跑前后都应触发对账: %v", calls)
 	}
 }

@@ -34,6 +34,8 @@ type fakeAgent struct {
 	answered  []answerCall
 	skills    []messages.Skill
 	stopped   bool
+	initCalls int
+	initErr   error
 
 	prompted chan *common.AgentMessage
 }
@@ -47,7 +49,18 @@ func newFakeAgent(id string) *fakeAgent {
 
 func (a *fakeAgent) AgentID() string { return a.id }
 
-func (a *fakeAgent) Init() error { return nil }
+func (a *fakeAgent) Init() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.initCalls++
+	return a.initErr
+}
+
+func (a *fakeAgent) initCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.initCalls
+}
 
 func (a *fakeAgent) Skills(context.Context) ([]messages.Skill, error) {
 	a.mu.Lock()

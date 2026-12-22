@@ -37,8 +37,16 @@ type SessionExtension struct {
 	now       func() time.Time
 	threadTTL time.Duration
 
-	runMu    sync.Mutex
-	runTurns map[string]string // reqID -> 本轮实际 app-server turn ID
+	runMu       sync.Mutex
+	runBindings map[string]turnBinding // reqID -> 本轮 thread / 逻辑 TurnID / 实际 RunTurnID
+}
+
+// turnBinding 是一轮运行期间从事件/元数据确认到的 thread、逻辑 TurnID 与本次 RunTurnID。
+// TurnID 是首次问答的 codex turn ID（恢复后保持不变），RunTurnID 是本次实际执行的 turn ID。
+type turnBinding struct {
+	threadID  string
+	turnID    string
+	runTurnID string
 }
 
 // SessionOption 是 SessionExtension 的构造选项。
@@ -56,10 +64,10 @@ func WithThreadTTL(ttl time.Duration) SessionOption {
 // NewSessionExtension 创建会话生命周期扩展。
 func NewSessionExtension(store db.ISession, opts ...SessionOption) *SessionExtension {
 	e := &SessionExtension{
-		store:     store,
-		now:       time.Now,
-		threadTTL: defaultThreadTTL,
-		runTurns:  make(map[string]string),
+		store:       store,
+		now:         time.Now,
+		threadTTL:   defaultThreadTTL,
+		runBindings: make(map[string]turnBinding),
 	}
 	for _, opt := range opts {
 		opt(e)
@@ -107,34 +115,29 @@ func (e *SessionExtension) BeforePrompt(ctx context.Context, state *common.Agent
 		sourceChannel, sourceAccountID, delegationJSON); err != nil {
 		slog.Warn("save request failed", "sessionID", state.SessionID, "reqID", state.ReqID, "error", err)
 	}
-	// 逻辑轮次 ID 使用请求 ID；RunTurnID 等实际 turn 启动后由事件元数据绑定。
-	if err := e.store.TurnSave(ctx, &db.SessionTurn{
-		ReqID:  state.ReqID,
-		TurnID: state.ReqID,
-	}); err != nil {
-		slog.Warn("bind turn id failed", "reqID", state.ReqID, "error", err)
-	}
-
 	// /new 命令强制新开 thread，且不注入历史（与旧 CommandParse 的 "/new " 前缀保持一致）
 	if after, ok := strings.CutPrefix(input.Content, "/new "); ok {
 		input.Content = after
 		meta := ensureMeta(input)
 		meta.SetThreadID("")
 		meta.SetNoHistory(true)
-		return nil
+	} else if input.ThreadID() == "" {
+		// 没有显式指定 thread 时复用最近的有效 thread；显式指定时不再覆盖。
+		if thread := e.store.LastThread(ctx, state.SessionID, agent.AgentID()); thread != nil &&
+			!thread.IsDel && e.now().Sub(thread.LastUpdate) <= e.threadTTL {
+			ensureMeta(input).SetThreadID(thread.ThreadID)
+		}
 	}
-	// 显式指定了 thread 时不再覆盖
-	if input.ThreadID() != "" {
-		return nil
+	// 本轮 thread 已知时立即落库，保证进程在 Prompt 中途崩溃后恢复扫描仍能拿到 thread_id。
+	// TurnID / RunTurnID 等 codex turn.Start 返回后再绑定，不能拿 ReqID 充当 TurnID。
+	if threadID := input.ThreadID(); threadID != "" {
+		if err := e.store.TurnSave(ctx, &db.SessionTurn{
+			ReqID:    state.ReqID,
+			ThreadID: threadID,
+		}); err != nil {
+			slog.Warn("bind thread failed", "reqID", state.ReqID, "error", err)
+		}
 	}
-	thread := e.store.LastThread(ctx, state.SessionID, agent.AgentID())
-	if thread == nil || thread.IsDel {
-		return nil
-	}
-	if e.now().Sub(thread.LastUpdate) > e.threadTTL {
-		return nil
-	}
-	ensureMeta(input).SetThreadID(thread.ThreadID)
 	return nil
 }
 
@@ -160,12 +163,11 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 	}
 
 	// 保留旧 db.TurnEvent 的列语义：
-	// Type/Method/RawData 取自 codex 原始事件，RunTurnID 为实际 app-server turn ID；
-	// 非 codex 来源的事件（如 manager 的 finished/error）回退为 messages.Event JSON。
+	// Type/Method/RawData 取自 codex 原始事件；TurnID 是首次问答的逻辑 turn ID，
+	// RunTurnID 是本次实际 app-server turn ID；非 codex 事件回退为 messages.Event JSON。
 	eventType := string(event.Type)
 	method := ""
 	rawData := string(raw)
-	runTurnID := ""
 	if meta := event.Metadata; meta != nil {
 		if v := meta.GetString("codex_event_type"); v != "" {
 			eventType = v
@@ -174,27 +176,31 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 		if v := meta.GetString("codex_raw_data"); v != "" {
 			rawData = v
 		}
-		if v := meta.GetString("codex_turn_id"); v != "" {
-			runTurnID = v
+		if threadID == "" {
+			threadID = meta.GetString("codex_thread_id")
 		}
 	}
 	// 事件落库不随调用方 ctx 取消：服务 Stop 等待活跃 turn 收尾期间，最后一批事件仍需保留。
 	dbCtx := context.WithoutCancel(ctx)
-	if runTurnID != "" {
-		e.bindRunTurn(dbCtx, state.ReqID, runTurnID)
-	} else {
-		runTurnID = state.ReqID
+	binding := e.getBinding(state.ReqID)
+	turnID, runTurnID := resolveTurnIDs(state, event, binding)
+	if threadID != "" || turnID != "" || runTurnID != "" {
+		e.bindTurn(dbCtx, state.ReqID, threadID, turnID, runTurnID)
+	}
+	turnEventRunID := runTurnID
+	if turnEventRunID == "" {
+		turnEventRunID = turnID
 	}
 
 	eventID := stableEventID(state.ReqID, event)
 	if (method == "item/started" || method == "item/completed") && event.EventID != "" {
-		eventID = stableLifecycleEventID(runTurnID, event.EventID, method)
+		eventID = stableLifecycleEventID(turnEventRunID, event.EventID, method)
 	}
 	if err := e.store.TurnEventUpsert(dbCtx, &db.TurnEvent{
 		ID:         eventID,
 		ThreadID:   threadID,
-		TurnID:     state.ReqID,
-		RunTurnID:  runTurnID,
+		TurnID:     turnID,
+		RunTurnID:  turnEventRunID,
 		Type:       eventType,
 		Method:     method,
 		RawData:    rawData,
@@ -204,9 +210,15 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 	}
 
 	if event.Type == messages.EventTokenUsage && event.Usage != nil {
-		if err := e.store.TurnTokenUsage(dbCtx, state.ReqID,
-			dbTokenUsage(event.Usage.Last), event.Usage.ModelContextWindow); err != nil {
-			slog.Warn("save turn token usage failed", "reqID", state.ReqID, "error", err)
+		usageTurnID := runTurnID
+		if usageTurnID == "" {
+			usageTurnID = turnID
+		}
+		if usageTurnID != "" {
+			if err := e.store.TurnTokenUsage(dbCtx, usageTurnID,
+				dbTokenUsage(event.Usage.Last), event.Usage.ModelContextWindow); err != nil {
+				slog.Warn("save turn token usage failed", "reqID", state.ReqID, "error", err)
+			}
 		}
 		if threadID != "" {
 			if err := e.store.ThreadTokenUsage(dbCtx, threadID, dbTokenUsage(event.Usage.Total)); err != nil {
@@ -222,9 +234,15 @@ func (e *SessionExtension) AfterPrompt(ctx context.Context, state *common.AgentM
 		return
 	}
 	now := e.now()
+	binding := e.takeBinding(state.ReqID)
 	threadID := state.Input.ThreadID()
+	if threadID == "" {
+		threadID = binding.threadID
+	}
+	turnID, runTurnID := resolveTurnIDs(state, nil, binding)
+	dbCtx := context.WithoutCancel(ctx)
 	if threadID != "" {
-		if saveErr := e.store.ThreadSave(ctx, &db.SessionThread{
+		if saveErr := e.store.ThreadSave(dbCtx, &db.SessionThread{
 			ThreadID:   threadID,
 			SessionID:  state.SessionID,
 			Agent:      agent.AgentID(),
@@ -249,8 +267,8 @@ func (e *SessionExtension) AfterPrompt(ctx context.Context, state *common.AgentM
 	completedAt := now
 	turn := &db.SessionTurn{
 		ReqID:       state.ReqID,
-		TurnID:      state.ReqID,
-		RunTurnID:   e.takeRunTurn(state.ReqID),
+		TurnID:      turnID,
+		RunTurnID:   runTurnID,
 		ThreadID:    threadID,
 		SessionID:   state.SessionID,
 		Agent:       agent.AgentID(),
@@ -258,11 +276,10 @@ func (e *SessionExtension) AfterPrompt(ctx context.Context, state *common.AgentM
 		IsCompleted: true,
 		CompletedAt: &completedAt,
 	}
-	if saveErr := e.store.TurnSave(ctx, turn); saveErr != nil {
+	if saveErr := e.store.TurnSave(dbCtx, turn); saveErr != nil {
 		slog.Warn("save turn failed", "reqID", state.ReqID, "error", saveErr)
 	}
-	// RunTurnID 已随事件绑定，这里不再覆盖。
-	if updateErr := e.store.TurnRecoveryUpdate(ctx, state.ReqID, "", status, lastErr, -1); updateErr != nil {
+	if updateErr := e.store.TurnRecoveryUpdate(dbCtx, state.ReqID, runTurnID, status, lastErr, -1); updateErr != nil {
 		slog.Warn("update turn recovery failed", "reqID", state.ReqID, "error", updateErr)
 	}
 }
@@ -272,11 +289,23 @@ func (e *SessionExtension) OnCancel(ctx context.Context, state *common.AgentMess
 	if e == nil || e.store == nil || state == nil {
 		return
 	}
-	e.takeRunTurn(state.ReqID)
+	dbCtx := context.WithoutCancel(ctx)
+	binding := e.takeBinding(state.ReqID)
+	threadID := ""
+	if state.Input != nil {
+		threadID = state.Input.ThreadID()
+	}
+	if threadID == "" {
+		threadID = binding.threadID
+	}
+	turnID, runTurnID := resolveTurnIDs(state, nil, binding)
 	completedAt := e.now()
-	if err := e.store.TurnSave(ctx, &db.SessionTurn{
+	if err := e.store.TurnSave(dbCtx, &db.SessionTurn{
 		ReqID:          state.ReqID,
 		SessionID:      state.SessionID,
+		ThreadID:       threadID,
+		TurnID:         turnID,
+		RunTurnID:      runTurnID,
 		IsCompleted:    true,
 		CompletedAt:    &completedAt,
 		RecoveryStatus: db.RecoveryStatusInterrupted,
@@ -292,32 +321,90 @@ func ensureMeta(input *messages.InputMessage) *messages.MetaData {
 	return input.Metadata
 }
 
-// bindRunTurn 记录本轮实际 app-server turn ID，并同步到 session_turns.run_turn_id。
-func (e *SessionExtension) bindRunTurn(ctx context.Context, reqID, runTurnID string) {
-	if reqID == "" || runTurnID == "" {
+// resolveTurnIDs 解析逻辑 TurnID 与本次执行 RunTurnID。
+// 逻辑 TurnID 是首次问答的 codex turn ID（恢复后保持不变），RunTurnID 是当前实际执行的 turn ID。
+// 优先事件元数据，其次输入元数据与本轮绑定；都没有时返回空（不能用 ReqID 代替 TurnID）。
+func resolveTurnIDs(state *common.AgentMessage, event *messages.Event, binding turnBinding) (turnID, runTurnID string) {
+	if event != nil && event.Metadata != nil {
+		turnID = event.Metadata.GetString("codex_root_turn_id")
+		runTurnID = event.Metadata.GetString("codex_turn_id")
+	}
+	if state != nil && state.Input != nil && state.Input.Metadata != nil {
+		if turnID == "" {
+			turnID = state.Input.Metadata.GetString("codex_root_turn_id")
+		}
+		if runTurnID == "" {
+			runTurnID = state.Input.Metadata.GetString("codex_turn_id")
+		}
+	}
+	if turnID == "" {
+		turnID = binding.turnID
+	}
+	if runTurnID == "" {
+		runTurnID = binding.runTurnID
+	}
+	if turnID == "" {
+		turnID = runTurnID
+	}
+	if runTurnID == "" {
+		runTurnID = turnID
+	}
+	return turnID, runTurnID
+}
+
+func (e *SessionExtension) getBinding(reqID string) turnBinding {
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
+	return e.runBindings[reqID]
+}
+
+// bindTurn 记录本轮的 thread、逻辑 TurnID 与实际 RunTurnID，并同步到 session_turns。
+func (e *SessionExtension) bindTurn(ctx context.Context, reqID, threadID, turnID, runTurnID string) {
+	if reqID == "" {
 		return
 	}
 	e.runMu.Lock()
-	if e.runTurns == nil {
-		e.runTurns = make(map[string]string)
+	if e.runBindings == nil {
+		e.runBindings = make(map[string]turnBinding)
 	}
-	if e.runTurns[reqID] == runTurnID {
-		e.runMu.Unlock()
+	b := e.runBindings[reqID]
+	changed := false
+	if threadID != "" && b.threadID != threadID {
+		b.threadID = threadID
+		changed = true
+	}
+	if turnID != "" && b.turnID != turnID {
+		b.turnID = turnID
+		changed = true
+	}
+	if runTurnID != "" && b.runTurnID != runTurnID {
+		b.runTurnID = runTurnID
+		changed = true
+	}
+	if changed {
+		e.runBindings[reqID] = b
+	}
+	e.runMu.Unlock()
+	if !changed {
 		return
 	}
-	e.runTurns[reqID] = runTurnID
-	e.runMu.Unlock()
-	if err := e.store.TurnSave(ctx, &db.SessionTurn{ReqID: reqID, RunTurnID: runTurnID}); err != nil {
-		slog.Warn("bind run turn id failed", "reqID", reqID, "runTurnID", runTurnID, "error", err)
+	if err := e.store.TurnSave(ctx, &db.SessionTurn{
+		ReqID:     reqID,
+		ThreadID:  b.threadID,
+		TurnID:    b.turnID,
+		RunTurnID: b.runTurnID,
+	}); err != nil {
+		slog.Warn("bind turn failed", "reqID", reqID, "threadID", b.threadID,
+			"turnID", b.turnID, "runTurnID", b.runTurnID, "error", err)
 	}
 }
 
-func (e *SessionExtension) takeRunTurn(reqID string) string {
+func (e *SessionExtension) takeBinding(reqID string) turnBinding {
 	e.runMu.Lock()
 	defer e.runMu.Unlock()
-	runTurnID := e.runTurns[reqID]
-	delete(e.runTurns, reqID)
-	return runTurnID
+	b := e.runBindings[reqID]
+	delete(e.runBindings, reqID)
+	return b
 }
 
 // stableEventID 生成幂等的事件 ID：同一轮同一事件重复下发时覆盖而不是新增。

@@ -39,9 +39,10 @@ type Manager struct {
 	defaultAgent common.IAgent
 	exts         []Extension
 
-	runMu   sync.RWMutex
-	running map[string]*turnRun // sessionID -> 正在运行的轮次
-	pending map[string]int      // sessionID -> 排队中的消息数
+	runMu         sync.RWMutex
+	running       map[string]*turnRun      // sessionID -> 正在运行的轮次
+	pending       map[string]int           // sessionID -> 排队中的消息数
+	sessionAgents map[string]common.IAgent // sessionID -> 恢复续跑等非 Worker 入口登记的 agent
 
 	pathMapperMu sync.RWMutex
 	pathMappers  map[string]*files.PathMapper // agentID -> 工作区路径映射
@@ -116,15 +117,16 @@ func WithExtension(ext ...Extension) Option {
 // NewManager 创建 agent 管理器。
 func NewManager(bus *common.MessageBus, opts ...Option) *Manager {
 	m := &Manager{
-		bus:         bus,
-		logger:      slog.Default(),
-		agents:      make(map[string]common.IAgent),
-		running:     make(map[string]*turnRun),
-		pending:     make(map[string]int),
-		pathMappers: make(map[string]*files.PathMapper),
-		cancelCh:    make(chan string, defaultCancelQueue),
-		workers:     defaultWorkers,
-		maxBurst:    defaultMaxBurstPerKey,
+		bus:           bus,
+		logger:        slog.Default(),
+		agents:        make(map[string]common.IAgent),
+		running:       make(map[string]*turnRun),
+		pending:       make(map[string]int),
+		sessionAgents: make(map[string]common.IAgent),
+		pathMappers:   make(map[string]*files.PathMapper),
+		cancelCh:      make(chan string, defaultCancelQueue),
+		workers:       defaultWorkers,
+		maxBurst:      defaultMaxBurstPerKey,
 	}
 	for _, opt := range opts {
 		opt(m)
@@ -263,6 +265,12 @@ func (m *Manager) Start(ctx context.Context) error {
 	if m.bus == nil {
 		return errors.New("message bus is required")
 	}
+	// 先初始化所有 agent，确保后续恢复扫描/对账一定能拿到 app-server 客户端。
+	for id, agent := range m.snapshotAgents() {
+		if err := agent.Init(); err != nil {
+			return fmt.Errorf("init agent %s: %w", id, err)
+		}
+	}
 	sub, err := m.bus.SubInputMessage()
 	if err != nil {
 		return err
@@ -344,6 +352,7 @@ func (m *Manager) Stop() error {
 	m.runMu.Lock()
 	clear(m.running)
 	clear(m.pending)
+	clear(m.sessionAgents)
 	m.runMu.Unlock()
 	return errors.Join(errs...)
 }
@@ -570,17 +579,20 @@ func (m *Manager) afterPrompt(ctx context.Context, run *turnRun, err error) {
 	}
 }
 
-// handleEvent 给事件编号，经扩展补充窗口后发布到总线。
+// handleEvent 给对外事件编号，经扩展补充窗口后发布到总线。
+// Type 为空的是仅供落库的内部原始事件，不参与编号与对外发布。
 func (m *Manager) handleEvent(ctx context.Context, run *turnRun, event *messages.Event) {
 	if event == nil {
 		return
 	}
-	event.ChunkIndex = int(run.seq.Add(1))
+	if event.Type != "" {
+		event.ChunkIndex = int(run.seq.Add(1))
+	}
 	m.EmitEvent(ctx, run.state, run.agent, event)
 }
 
 // EmitEvent 把扩展（如会话恢复）产生的事件送入统一事件链路：媒体路径转换、事件补充、发布。
-// 事件编号（ChunkIndex）由调用方负责。
+// 事件编号（ChunkIndex）由调用方负责；Type 为空的事件只走扩展落库，不发布到总线。
 func (m *Manager) EmitEvent(ctx context.Context, state *common.AgentMessage, agent common.IAgent, event *messages.Event) {
 	if event == nil {
 		return
@@ -590,6 +602,9 @@ func (m *Manager) EmitEvent(ctx context.Context, state *common.AgentMessage, age
 	}
 	for _, ext := range m.extensions() {
 		ext.SupplementEvent(ctx, state, agent, event)
+	}
+	if event.Type == "" {
+		return
 	}
 	m.publishEvent(ctx, event)
 }
@@ -684,13 +699,35 @@ func (m *Manager) leavePending(sessionID string) {
 	m.runMu.Unlock()
 }
 
+// TrackSessionAgent 登记 sessionID 当前由哪个 agent 处理，供恢复续跑等非 Worker 入口使用。
+// agent 为 nil 时清除登记。
+func (m *Manager) TrackSessionAgent(sessionID string, agent common.IAgent) {
+	if sessionID == "" {
+		return
+	}
+	m.runMu.Lock()
+	if agent == nil {
+		delete(m.sessionAgents, sessionID)
+	} else {
+		if m.sessionAgents == nil {
+			m.sessionAgents = make(map[string]common.IAgent)
+		}
+		m.sessionAgents[sessionID] = agent
+	}
+	m.runMu.Unlock()
+}
+
 // agentForSession 按 sessionID 找到正在处理该会话的 agent，找不到时退回默认 agent。
 func (m *Manager) agentForSession(sessionID string) common.IAgent {
 	m.runMu.RLock()
 	run := m.running[sessionID]
+	tracked := m.sessionAgents[sessionID]
 	m.runMu.RUnlock()
 	if run != nil && run.agent != nil {
 		return run.agent
+	}
+	if tracked != nil {
+		return tracked
 	}
 	return m.DefaultAgent()
 }

@@ -51,7 +51,7 @@ func seedReconcileTurn(t *testing.T, store db.ISession, reqID, runTurnID string)
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	if err := store.TurnSave(ctx, &db.SessionTurn{
-		ReqID: reqID, TurnID: reqID, RunTurnID: runTurnID, ThreadID: "th-1", SessionID: "s-1", Agent: "codex",
+		ReqID: reqID, TurnID: "turn-" + reqID, RunTurnID: runTurnID, ThreadID: "th-1", SessionID: "s-1", Agent: "codex",
 	}); err != nil {
 		t.Fatalf("保存 turn 失败: %v", err)
 	}
@@ -101,7 +101,7 @@ func itemOfRaw(t *testing.T, raw string) map[string]any {
 func TestEventReconcileRepairsOpenItemFromAppServer(t *testing.T) {
 	store := newTestSessionDB(t)
 	seedReconcileTurn(t, store, "req-1", "tu-1")
-	seedRawItemEvent(t, store, "th-1", "req-1", "tu-1", "item/started", "item-1",
+	seedRawItemEvent(t, store, "th-1", "turn-req-1", "tu-1", "item/started", "item-1",
 		`{"id":"item-1","type":"agentMessage","text":""}`)
 
 	agent := &snapshotAgent{
@@ -114,7 +114,7 @@ func TestEventReconcileRepairsOpenItemFromAppServer(t *testing.T) {
 		},
 	}
 	ext := NewEventReconcileExtension(store, agentProvider{agent})
-	ext.ReconcileTurn(context.Background(), agent, "th-1", "req-1", "tu-1")
+	ext.ReconcileTurn(context.Background(), agent, "th-1", "turn-req-1", "tu-1")
 
 	calls := agent.snapshotCalls()
 	if len(calls) != 1 || calls[0] != "th-1/tu-1" {
@@ -126,7 +126,7 @@ func TestEventReconcileRepairsOpenItemFromAppServer(t *testing.T) {
 	}
 	row := rows[0]
 	if row.Type != "notification" || row.Method != "item/completed" ||
-		row.ThreadID != "th-1" || row.TurnID != "req-1" || row.RunTurnID != "tu-1" {
+		row.ThreadID != "th-1" || row.TurnID != "turn-req-1" || row.RunTurnID != "tu-1" {
 		t.Fatalf("补写事件应保持旧链路语义: %+v", row)
 	}
 	if row.ID != stableLifecycleEventID("tu-1", "item-1", "item/completed") {
@@ -146,7 +146,7 @@ func TestEventReconcileRepairsOpenItemFromAppServer(t *testing.T) {
 func TestEventReconcileSynthesizesReasoningWhenItemMissing(t *testing.T) {
 	store := newTestSessionDB(t)
 	seedReconcileTurn(t, store, "req-1", "tu-1")
-	seedRawItemEvent(t, store, "th-1", "req-1", "tu-1", "item/started", "reason-1",
+	seedRawItemEvent(t, store, "th-1", "turn-req-1", "tu-1", "item/started", "reason-1",
 		`{"id":"reason-1","type":"reasoning","startedAtMs":100}`)
 
 	agent := &snapshotAgent{
@@ -154,7 +154,7 @@ func TestEventReconcileSynthesizesReasoningWhenItemMissing(t *testing.T) {
 		snapshot:  &common.TurnSnapshot{Status: "interrupted"},
 	}
 	ext := NewEventReconcileExtension(store, agentProvider{agent})
-	ext.ReconcileTurn(context.Background(), agent, "th-1", "req-1", "tu-1")
+	ext.ReconcileTurn(context.Background(), agent, "th-1", "turn-req-1", "tu-1")
 
 	rows := completedRows(t, store, "tu-1")
 	if len(rows) != 1 {
@@ -169,7 +169,7 @@ func TestEventReconcileSynthesizesReasoningWhenItemMissing(t *testing.T) {
 func TestEventReconcileWaitsWhileTurnInProgress(t *testing.T) {
 	store := newTestSessionDB(t)
 	seedReconcileTurn(t, store, "req-1", "tu-1")
-	seedRawItemEvent(t, store, "th-1", "req-1", "tu-1", "item/started", "item-1",
+	seedRawItemEvent(t, store, "th-1", "turn-req-1", "tu-1", "item/started", "item-1",
 		`{"id":"item-1","type":"agentMessage","text":""}`)
 
 	agent := &snapshotAgent{
@@ -178,7 +178,7 @@ func TestEventReconcileWaitsWhileTurnInProgress(t *testing.T) {
 	}
 	ext := NewEventReconcileExtension(store, agentProvider{agent})
 	outcomes := ext.processThreadJob(context.Background(), "th-1",
-		[]string{"tu-1"}, map[string]string{"tu-1": "req-1"})
+		[]string{"tu-1"}, map[string]string{"tu-1": "turn-req-1"})
 	outcome := outcomes["tu-1"]
 	if outcome.done || outcome.err != nil || outcome.open != 1 {
 		t.Fatalf("运行中的 turn 应等待后续重试: %+v", outcome)
@@ -191,7 +191,7 @@ func TestEventReconcileWaitsWhileTurnInProgress(t *testing.T) {
 func TestEventReconcileNormalizesFailedItem(t *testing.T) {
 	store := newTestSessionDB(t)
 	seedReconcileTurn(t, store, "req-1", "tu-1")
-	seedRawItemEvent(t, store, "th-1", "req-1", "tu-1", "item/started", "cmd-1",
+	seedRawItemEvent(t, store, "th-1", "turn-req-1", "tu-1", "item/started", "cmd-1",
 		`{"id":"cmd-1","type":"commandExecution","command":"ls","status":"inProgress"}`)
 
 	agent := &snapshotAgent{
@@ -204,7 +204,7 @@ func TestEventReconcileNormalizesFailedItem(t *testing.T) {
 		},
 	}
 	ext := NewEventReconcileExtension(store, agentProvider{agent})
-	ext.ReconcileTurn(context.Background(), agent, "th-1", "req-1", "tu-1")
+	ext.ReconcileTurn(context.Background(), agent, "th-1", "turn-req-1", "tu-1")
 
 	rows := completedRows(t, store, "tu-1")
 	if len(rows) != 1 {
@@ -218,7 +218,7 @@ func TestEventReconcileNormalizesFailedItem(t *testing.T) {
 func TestEventReconcileScanRepairsOpenTurnOnStart(t *testing.T) {
 	store := newTestSessionDB(t)
 	seedReconcileTurn(t, store, "req-1", "tu-1")
-	seedRawItemEvent(t, store, "th-1", "req-1", "tu-1", "item/started", "item-1",
+	seedRawItemEvent(t, store, "th-1", "turn-req-1", "tu-1", "item/started", "item-1",
 		`{"id":"item-1","type":"agentMessage","text":""}`)
 
 	agent := &snapshotAgent{
@@ -252,5 +252,37 @@ func TestEventReconcileScanRepairsOpenTurnOnStart(t *testing.T) {
 			t.Fatal("启动扫描未补全 open turn")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestEventReconcileAfterPromptEnqueuesTurn(t *testing.T) {
+	store := newTestSessionDB(t)
+	agent := &snapshotAgent{fakeAgent: &fakeAgent{id: "codex"}}
+	ext := NewEventReconcileExtension(store, agentProvider{agent})
+	ext.interval = time.Hour
+	ext.debounce = time.Hour
+	if err := ext.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer func() {
+		ext.BeginStop()
+		ext.Wait()
+	}()
+
+	state := newTestState("req-1", "s-1", "你好")
+	state.Input.Metadata.SetThreadID("th-1")
+	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
+	state.Input.Metadata.SetValue("codex_turn_id", "tu-1")
+	ext.AfterPrompt(context.Background(), state, agent, nil)
+
+	ext.mu.Lock()
+	job := ext.jobs["th-1"]
+	var got *reconcileTurnState
+	if job != nil {
+		got = job.turns["tu-1"]
+	}
+	ext.mu.Unlock()
+	if got == nil || got.logicalTurnID != "turn-1" || got.runTurnID != "tu-1" {
+		t.Fatalf("AfterPrompt 应把本轮加入对账队列: %+v", got)
 	}
 }

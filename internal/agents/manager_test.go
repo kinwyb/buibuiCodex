@@ -790,3 +790,132 @@ func TestManagerWorkerLimitsRejectsWithBusyNotice(t *testing.T) {
 	}
 	waitFor(t, func() bool { return !mgr.SessionStatus("s-1").Busy() })
 }
+
+func TestManagerStartInitializesAgents(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+
+	agent := newFakeAgent("codex")
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	if got := agent.initCount(); got != 1 {
+		t.Fatalf("Start 应初始化 agent 一次，实际 %d", got)
+	}
+}
+
+func TestManagerStartFailsWhenAgentInitFails(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+
+	agent := newFakeAgent("codex")
+	agent.initErr = errors.New("boom")
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "init agent codex") {
+		t.Fatalf("agent 初始化失败应阻断 Start: %v", err)
+	}
+}
+
+func TestManagerTrackSessionAgentRoutesControlToTrackedAgent(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+
+	defaultAgent := newFakeAgent("codex")
+	trackedAgent := newFakeAgent("review")
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(defaultAgent, true)
+	mgr.RegisterAgent(trackedAgent, false)
+
+	mgr.TrackSessionAgent("s-1", trackedAgent)
+	if err := mgr.Approve("s-1", 1, messages.ApprovalAccept); err != nil {
+		t.Fatalf("Approve 失败: %v", err)
+	}
+	if err := mgr.AnswerUserInput("s-1", 2, map[string][]string{"q": {"a"}}); err != nil {
+		t.Fatalf("AnswerUserInput 失败: %v", err)
+	}
+	if err := mgr.Steer(context.Background(), common.NewAgentMessage(newTestInput("steer-1", "s-1", "补充"))); err != nil {
+		t.Fatalf("Steer 失败: %v", err)
+	}
+	if !mgr.CancelSession("s-1") {
+		t.Fatal("CancelSession 应成功")
+	}
+
+	trackedAgent.mu.Lock()
+	approved := len(trackedAgent.approved)
+	answered := len(trackedAgent.answered)
+	steered := len(trackedAgent.steered)
+	trackedAgent.mu.Unlock()
+	if approved != 1 || answered != 1 || steered != 1 {
+		t.Fatalf("控制输入未路由到登记的 agent: approve=%d answer=%d steer=%d", approved, answered, steered)
+	}
+	if got := trackedAgent.cancelledSessions(); len(got) != 1 || got[0] != "s-1" {
+		t.Fatalf("取消未路由到登记的 agent: %v", got)
+	}
+
+	mgr.TrackSessionAgent("s-1", nil)
+	if err := mgr.Approve("s-1", 3, messages.ApprovalReject); err != nil {
+		t.Fatalf("清理后 Approve 失败: %v", err)
+	}
+	defaultAgent.mu.Lock()
+	defaultApproved := len(defaultAgent.approved)
+	defaultAgent.mu.Unlock()
+	if defaultApproved != 1 {
+		t.Fatalf("清理登记后应回退默认 agent，实际审批数 %d", defaultApproved)
+	}
+}
+
+func TestManagerRawEventsPersistButDoNotPublish(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	agent := newFakeAgent("codex")
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		raw := state.BuildEvent()
+		raw.Metadata.SetValue("codex_event_method", "turn/completed")
+		state.EventHandler(raw)
+		return nil
+	}
+
+	var mu sync.Mutex
+	var seen []messages.EventType
+	ext := &recordingExtension{
+		supplementFn: func(_ context.Context, _ *common.AgentMessage, _ common.IAgent, event *messages.Event) {
+			mu.Lock()
+			seen = append(seen, event.Type)
+			mu.Unlock()
+		},
+	}
+	mgr := NewManager(bus, WithExtension(ext))
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	if err := bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "你好")); err != nil {
+		t.Fatalf("推送入站消息失败: %v", err)
+	}
+	finished := nextEvent(t, events)
+	if finished.Type != messages.EventFinished || finished.ChunkIndex != 1 {
+		t.Fatalf("内部原始事件不应参与对外编号: %+v", finished)
+	}
+
+	mu.Lock()
+	got := append([]messages.EventType(nil), seen...)
+	mu.Unlock()
+	if len(got) != 2 || got[0] != "" || got[1] != messages.EventFinished {
+		t.Fatalf("原始事件应走扩展但跳过发布: %v", got)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if extra, ok := events.Consume(ctx); ok {
+		t.Fatalf("内部原始事件不应发布到总线: %+v", extra)
+	}
+}

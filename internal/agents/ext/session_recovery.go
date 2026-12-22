@@ -35,6 +35,8 @@ type RecoveryHost interface {
 	Agents() []common.IAgent
 	// EmitEvent 走 manager 的统一事件链路（路径转换、事件补充、发布）。
 	EmitEvent(ctx context.Context, state *common.AgentMessage, agent common.IAgent, event *messages.Event)
+	// TrackSessionAgent 在恢复续跑期间登记 session→agent，供审批/取消/steer 路由使用。
+	TrackSessionAgent(sessionID string, agent common.IAgent)
 }
 
 // TurnInspector 由支持回读历史 turn 状态的 agent 实现（如 codex.Agent）。
@@ -343,7 +345,11 @@ func (e *SessionRecoveryExtension) reconcileTurn(row db.SessionTurn, agent commo
 	}
 	logicalTurnID := row.TurnID
 	if logicalTurnID == "" {
-		logicalTurnID = row.ReqID
+		logicalTurnID = row.RunTurnID
+	}
+	if logicalTurnID == "" {
+		slog.Warn("缺少逻辑 turn ID，跳过事件对账", "reqID", row.ReqID)
+		return
 	}
 	// 续跑后 session_turns.run_turn_id 会被更新为新 run，优先按最新值对账。
 	runTurnID := row.RunTurnID
@@ -383,18 +389,39 @@ func (e *SessionRecoveryExtension) continueTurn(row db.SessionTurn, agent common
 	if e.ctx == nil || e.ctx.Err() != nil {
 		return
 	}
+	if e.host != nil {
+		e.host.TrackSessionAgent(row.SessionID, agent)
+		defer e.host.TrackSessionAgent(row.SessionID, nil)
+	}
 	state := e.buildState(row, agent)
 	if err := e.resumeDelegation(state, row); err != nil {
 		e.failRecovery(row, fmt.Errorf("恢复数字分身执行器失败: %w", err), attempt)
 		return
 	}
 	err := agent.Prompt(e.ctx, state)
+	turnID, runTurnID := "", ""
+	if state.Input.Metadata != nil {
+		turnID = state.Input.Metadata.GetString("codex_root_turn_id")
+		runTurnID = state.Input.Metadata.GetString("codex_turn_id")
+	}
+	if turnID != "" || runTurnID != "" {
+		if saveErr := e.store.TurnSave(context.Background(), &db.SessionTurn{
+			ReqID:     row.ReqID,
+			TurnID:    turnID,
+			RunTurnID: runTurnID,
+		}); saveErr != nil {
+			slog.Warn("保存恢复 turn ID 失败", "reqID", row.ReqID,
+				"turnID", turnID, "runTurnID", runTurnID, "error", saveErr)
+		}
+	}
 	// 续跑 turn 的 started 若未收到 completed，同样在收尾前对账补齐。
 	e.reconcileTurn(row, agent)
 	if err == nil {
 		completedAt := e.now()
 		if saveErr := e.store.TurnSave(context.Background(), &db.SessionTurn{
 			ReqID:       row.ReqID,
+			TurnID:      turnID,
+			RunTurnID:   runTurnID,
 			Answer:      state.LastMessage(),
 			IsCompleted: true,
 			CompletedAt: &completedAt,
@@ -461,14 +488,16 @@ func (e *SessionRecoveryExtension) buildState(row db.SessionTurn, agent common.I
 	}
 	var seq atomic.Int64
 	state.EventHandler = func(event *messages.Event) {
-		event.ChunkIndex = int(seq.Add(1))
+		if event.Type != "" {
+			event.ChunkIndex = int(seq.Add(1))
+		}
 		e.host.EmitEvent(ctx, state, agent, event)
 	}
 	return state
 }
 
 func (e *SessionRecoveryExtension) markRecoveryStatus(row db.SessionTurn, status, lastError string, attempt int) {
-	// runTurnID 传空：续跑后的实际 turn ID 由会话扩展随事件更新，这里不覆盖。
+	// runTurnID 传空：续跑后的实际 RunTurnID 由 continueTurn / 会话扩展更新，这里不覆盖。
 	if err := e.store.TurnRecoveryUpdate(context.Background(), row.ReqID, "", status, lastError, attempt); err != nil {
 		slog.Warn("更新恢复状态失败", "reqID", row.ReqID, "status", status, "error", err)
 	}

@@ -17,10 +17,15 @@ package internal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/kinwyb/buibuiCodex/internal/agents"
+	"github.com/kinwyb/buibuiCodex/internal/agents/codex"
 	"github.com/kinwyb/buibuiCodex/internal/agents/ext"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/channel"
@@ -207,6 +212,65 @@ func (m *Manager) UIApproval() *tools.UIActionApprovalGate { return m.uiApproval
 // InitializeChannels 按配置初始化通道并应用会话绑定。
 func (m *Manager) InitializeChannels(ctx context.Context, cfg *channel.ChannelsConfig) error {
 	return m.channels.InitializeFromConfig(ctx, cfg)
+}
+
+// InitFromConfig 按配置创建、挂载工具、设置路径映射并注册所有 Codex agent。
+//
+// 各 agent 的 app-server 进程由 Manager.Start 统一调用 Init 启动，
+// 这样恢复扫描与事件对账开始时客户端已经就绪。
+func (m *Manager) InitFromConfig(cfg *agents.ManagerConfig) error {
+	if cfg == nil {
+		return errors.New("agent config is nil")
+	}
+	if cfg.Workspace == "" {
+		return errors.New("workspace is required")
+	}
+	if len(cfg.Agents) == 0 {
+		return errors.New("no agents in config")
+	}
+
+	names := make([]string, 0, len(cfg.Agents))
+	for _, agentCfg := range cfg.Agents {
+		if agentCfg == nil || agentCfg.Name == "" {
+			return errors.New("agent name is required")
+		}
+		if slices.Contains(names, agentCfg.Name) {
+			return fmt.Errorf("agent name [%s] is duplicated", agentCfg.Name)
+		}
+		names = append(names, agentCfg.Name)
+	}
+
+	defaultName := cfg.Agent
+	if defaultName == "" {
+		defaultName = names[0]
+	} else if !slices.Contains(names, defaultName) {
+		return fmt.Errorf("default agent [%s] not found", defaultName)
+	}
+
+	for _, name := range names {
+		resolved, err := cfg.ResolveAgentConfig(name)
+		if err != nil {
+			return err
+		}
+		workspaceDir := filepath.Join(resolved.WorkSpace, "workspace")
+		tmpDir := filepath.Join(resolved.WorkSpace, "tmp")
+		if err := os.MkdirAll(workspaceDir, 0755); err != nil {
+			return fmt.Errorf("create agent workspace %s: %w", name, err)
+		}
+		if err := os.MkdirAll(tmpDir, 0755); err != nil {
+			return fmt.Errorf("create agent tmp dir %s: %w", name, err)
+		}
+		m.SetPathMapper(resolved.Name, files.NewPathMapper(&files.PathMapConfig{
+			Mappings: []files.PathMapping{
+				{Host: workspaceDir, Container: "/workspace"},
+				{Host: tmpDir, Container: "/tmp"},
+			},
+		}))
+		ag := codex.NewAgent(resolved)
+		m.AttachTools(ag)
+		m.Agents().RegisterAgent(ag, resolved.Name == defaultName)
+	}
+	return nil
 }
 
 // MarkInteractive 标记具备结构化提问作答能力的渠道（如 ws 前端）。

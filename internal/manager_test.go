@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kinwyb/buibuiCodex/internal/agents"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/channel"
 	"github.com/kinwyb/buibuiCodex/internal/common"
@@ -84,6 +85,80 @@ func newTestManager(t *testing.T) (*Manager, string) {
 	return New(Options{Storage: storage}), dbPath
 }
 
+func TestManagerInitFromConfigRegistersCodexAgents(t *testing.T) {
+	m, _ := newTestManager(t)
+	defer m.Stop()
+
+	workspace := t.TempDir()
+	cfg := &agents.ManagerConfig{
+		Workspace:   workspace,
+		Provider:    "openai",
+		DockerImage: "codex:test",
+		Providers: map[string]*agents.ProviderConfig{
+			"openai": {DefaultModel: "gpt-test"},
+		},
+		Agents: []*agents.AgentConfig{
+			{Name: "alpha"},
+			{Name: "beta", Model: "gpt-test-mini"},
+		},
+	}
+	if err := m.InitFromConfig(cfg); err != nil {
+		t.Fatalf("InitFromConfig 失败: %v", err)
+	}
+
+	if got := m.Agents().ListAgents(); len(got) != 2 || !slices.Contains(got, "alpha") || !slices.Contains(got, "beta") {
+		t.Fatalf("agent 未全部注册: %v", got)
+	}
+	if def := m.Agents().DefaultAgent(); def == nil || def.AgentID() != "alpha" {
+		t.Fatalf("默认 agent 应为首个 agent: %+v", def)
+	}
+	mapper := m.PathMapper("alpha")
+	if mapper == nil || mapper.IsNoop() {
+		t.Fatal("应给 agent 配置路径映射")
+	}
+	if got := mapper.ToContainer(filepath.Join(workspace, "alpha", "workspace", "a.txt")); got != "/workspace/a.txt" {
+		t.Fatalf("workspace 路径映射不符: %q", got)
+	}
+	if tmpDir, ok := m.AgentTmpDir("alpha"); !ok || tmpDir != filepath.Join(workspace, "alpha", "tmp") {
+		t.Fatalf("tmp 目录不符: %q ok=%v", tmpDir, ok)
+	}
+	for _, dir := range []string{
+		filepath.Join(workspace, "alpha", "workspace"),
+		filepath.Join(workspace, "alpha", "tmp"),
+		filepath.Join(workspace, "beta", "workspace"),
+	} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("工作区目录未创建 %s: %v", dir, err)
+		}
+	}
+}
+
+func TestManagerInitFromConfigRejectsInvalidConfig(t *testing.T) {
+	m, _ := newTestManager(t)
+	defer m.Stop()
+
+	if err := m.InitFromConfig(nil); err == nil {
+		t.Fatal("空配置应报错")
+	}
+	if err := m.InitFromConfig(&agents.ManagerConfig{
+		Workspace: "/ws",
+		Provider:  "p",
+		Providers: map[string]*agents.ProviderConfig{"p": {DefaultModel: "m"}},
+		Agents:    []*agents.AgentConfig{{Name: "same"}, {Name: "same"}},
+	}); err == nil || !strings.Contains(err.Error(), "duplicated") {
+		t.Fatalf("重复 agent 名应报错: %v", err)
+	}
+	if err := m.InitFromConfig(&agents.ManagerConfig{
+		Workspace: "/ws",
+		Provider:  "p",
+		Agent:     "missing",
+		Providers: map[string]*agents.ProviderConfig{"p": {DefaultModel: "m"}},
+		Agents:    []*agents.AgentConfig{{Name: "alpha"}},
+	}); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("默认 agent 不存在应报错: %v", err)
+	}
+}
+
 func TestManagerComposesComponents(t *testing.T) {
 	m, _ := newTestManager(t)
 	defer m.Stop()
@@ -115,6 +190,8 @@ func TestManagerStartRunsAgentAndPersistsSession(t *testing.T) {
 			state.Input.Metadata = messages.NewMetaData()
 		}
 		state.Input.Metadata.SetThreadID("th-1")
+		state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
+		state.Input.Metadata.SetValue("codex_turn_id", "run-1")
 		done := state.BuildEvent()
 		done.Type = messages.EventMessageCompleted
 		done.EventID = "item-1"
@@ -166,8 +243,9 @@ func TestManagerStartRunsAgentAndPersistsSession(t *testing.T) {
 	}
 
 	store := m.DB().Session()
-	turn := store.TurnQueryByID(ctx, "req-1")
+	turn := store.TurnQueryByID(ctx, "turn-1")
 	if turn == nil || turn.Answer != "新回答" || !turn.IsCompleted ||
+		turn.TurnID != "turn-1" || turn.RunTurnID != "run-1" ||
 		turn.ThreadID != "th-1" || turn.RecoveryStatus != db.RecoveryStatusCompleted {
 		t.Fatalf("turn 记录不符: %+v", turn)
 	}
@@ -454,6 +532,8 @@ func TestManagerConvertsUIEventMessage(t *testing.T) {
 			state.Input.Metadata = messages.NewMetaData()
 		}
 		state.Input.Metadata.SetThreadID("th-ui")
+		state.Input.Metadata.SetValue("codex_root_turn_id", "turn-ui")
+		state.Input.Metadata.SetValue("codex_turn_id", "run-ui")
 		ev := state.BuildEvent()
 		ev.EventID = "item-ui"
 		ev.Type = messages.EventUserMessageCompleted
@@ -508,7 +588,7 @@ func TestManagerConvertsUIEventMessage(t *testing.T) {
 		got.Message.ToolCalls[0].Name != "ui_event" {
 		t.Fatalf("页面事件应转换成 ui_event 工具调用事件: %+v", got)
 	}
-	events, err := m.DB().Session().TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"req-ui"}})
+	events, err := m.DB().Session().TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-ui"}})
 	if err != nil {
 		t.Fatalf("查询落库事件失败: %v", err)
 	}

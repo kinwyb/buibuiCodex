@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kinwyb/buibuiCodex/internal/agents"
 	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
@@ -119,12 +120,12 @@ func newTestClient(t *testing.T, conn rpc) *client {
 }
 
 func newTestAgent(c *client) *Agent {
-	a := NewAgent(&AgentConfig{
+	a := NewAgent(&agents.AgentConfig{
 		Name:         "codex",
 		ProviderName: "test-provider",
 		Model:        "gpt-test",
 		WorkSpace:    "/tmp/test-workspace",
-		Provider: &ProviderConfig{
+		Provider: &agents.ProviderConfig{
 			APIBaseURL: "http://127.0.0.1:1/v1",
 			APIKey:     "sk-test",
 		},

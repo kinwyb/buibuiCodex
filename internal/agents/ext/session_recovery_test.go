@@ -12,11 +12,17 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
+type trackCall struct {
+	sessionID string
+	agentID   string
+}
+
 type recoveryHost struct {
 	agents []common.IAgent
 
-	mu     sync.Mutex
-	events []*messages.Event
+	mu      sync.Mutex
+	events  []*messages.Event
+	tracked []trackCall
 }
 
 func (h *recoveryHost) Agents() []common.IAgent { return h.agents }
@@ -25,6 +31,22 @@ func (h *recoveryHost) EmitEvent(_ context.Context, _ *common.AgentMessage, _ co
 	h.mu.Lock()
 	h.events = append(h.events, event)
 	h.mu.Unlock()
+}
+
+func (h *recoveryHost) TrackSessionAgent(sessionID string, agent common.IAgent) {
+	agentID := ""
+	if agent != nil {
+		agentID = agent.AgentID()
+	}
+	h.mu.Lock()
+	h.tracked = append(h.tracked, trackCall{sessionID: sessionID, agentID: agentID})
+	h.mu.Unlock()
+}
+
+func (h *recoveryHost) trackedCalls() []trackCall {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]trackCall(nil), h.tracked...)
 }
 
 func (h *recoveryHost) recordedEvents() []*messages.Event {
@@ -54,7 +76,7 @@ func seedRecoverableTurn(t *testing.T, store db.ISession, reqID string) {
 		t.Fatalf("保存请求失败: %v", err)
 	}
 	if err := store.TurnSave(ctx, &db.SessionTurn{
-		ReqID: reqID, TurnID: reqID, RunTurnID: "run-1", ThreadID: "th-1",
+		ReqID: reqID, TurnID: "turn-" + reqID, RunTurnID: "run-1", ThreadID: "th-1",
 	}); err != nil {
 		t.Fatalf("保存 turn 失败: %v", err)
 	}
@@ -75,6 +97,9 @@ func TestSessionRecoveryContinuesInterruptedTurn(t *testing.T) {
 	var gotState *common.AgentMessage
 	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
 		gotState = state
+		// 模拟 codex 续跑：root 仍是首次问答的 TurnID，run 是新的执行 ID
+		state.Input.Metadata.SetValue("codex_root_turn_id", "turn-req-1")
+		state.Input.Metadata.SetValue("codex_turn_id", "run-2")
 		state.AddNewMessage(&messages.Message{Role: messages.RoleAssistant, Content: "恢复完成"})
 		out := state.BuildEvent()
 		out.Type = messages.EventMessageCompleted
@@ -91,8 +116,9 @@ func TestSessionRecoveryContinuesInterruptedTurn(t *testing.T) {
 	}
 	ext.Wait()
 
-	turn := store.TurnQueryByID(ctx, "req-1")
+	turn := store.TurnQueryByID(ctx, "turn-req-1")
 	if turn == nil || !turn.IsCompleted || turn.Answer != "恢复完成" ||
+		turn.TurnID != "turn-req-1" || turn.RunTurnID != "run-2" ||
 		turn.RecoveryStatus != db.RecoveryStatusCompleted {
 		t.Fatalf("恢复后 turn 不符: %+v", turn)
 	}
@@ -100,8 +126,14 @@ func TestSessionRecoveryContinuesInterruptedTurn(t *testing.T) {
 		t.Fatalf("恢复续跑应使用恢复提示词: %+v", gotState)
 	}
 	if gotState.Input.ThreadID() != "th-1" ||
-		gotState.Input.Metadata.GetString(messages.MetaDataRecoveryTurnID) != "req-1" {
+		gotState.Input.Metadata.GetString(messages.MetaDataRecoveryTurnID) != "turn-req-1" {
 		t.Fatalf("恢复续跑应挂回原 thread/turn: %+v", gotState.Input.Metadata)
+	}
+
+	tracked := host.trackedCalls()
+	if len(tracked) != 2 || tracked[0].sessionID != "s-1" || tracked[0].agentID != "codex" ||
+		tracked[1].sessionID != "s-1" || tracked[1].agentID != "" {
+		t.Fatalf("恢复续跑应登记并清理 session→agent: %+v", tracked)
 	}
 
 	events := host.recordedEvents()
@@ -137,7 +169,7 @@ func TestSessionRecoveryFinalizesCompletedTurn(t *testing.T) {
 	if prompted {
 		t.Fatal("app-server 上已完成的 turn 不应再续跑")
 	}
-	turn := store.TurnQueryByID(ctx, "req-1")
+	turn := store.TurnQueryByID(ctx, "turn-req-1")
 	if turn == nil || !turn.IsCompleted || turn.Answer != "已完成" ||
 		turn.RecoveryStatus != db.RecoveryStatusCompleted {
 		t.Fatalf("已完成 turn 收尾不符: %+v", turn)
@@ -167,7 +199,7 @@ func TestSessionRecoveryMarksFailedTurn(t *testing.T) {
 	if prompted {
 		t.Fatal("失败的 turn 不应续跑")
 	}
-	turn := store.TurnQueryByID(ctx, "req-1")
+	turn := store.TurnQueryByID(ctx, "turn-req-1")
 	if turn == nil || turn.RecoveryStatus != db.RecoveryStatusFailed || turn.RecoveryError != "模型出错" {
 		t.Fatalf("失败 turn 记录不符: %+v", turn)
 	}
@@ -196,7 +228,7 @@ func TestSessionRecoverySkipsActiveThread(t *testing.T) {
 	if prompted {
 		t.Fatal("仍在执行的 thread 不应自动续跑")
 	}
-	turn := store.TurnQueryByID(ctx, "req-1")
+	turn := store.TurnQueryByID(ctx, "turn-req-1")
 	if turn == nil || turn.RecoveryStatus != db.RecoveryStatusRecovering ||
 		!strings.Contains(turn.RecoveryError, "still active") {
 		t.Fatalf("活跃 thread 应保持 recovering: %+v", turn)
@@ -226,7 +258,7 @@ func TestSessionRecoveryExceededAttempts(t *testing.T) {
 	if inspected {
 		t.Fatal("超过重试次数不应再检查/续跑")
 	}
-	turn := store.TurnQueryByID(ctx, "req-1")
+	turn := store.TurnQueryByID(ctx, "turn-req-1")
 	if turn == nil || turn.RecoveryStatus != db.RecoveryStatusFailed ||
 		!strings.Contains(turn.RecoveryError, "recovery attempts exceeded") {
 		t.Fatalf("超限应标记失败: %+v", turn)
