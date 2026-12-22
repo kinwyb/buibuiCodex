@@ -611,3 +611,182 @@ func TestManagerRunsBackgroundExtensionLifecycle(t *testing.T) {
 		}
 	}
 }
+
+// 页面事件（<ui_events>）在会话运行中直接 steer 进当前 turn，不新建轮次、不发 busy 提示。
+func TestManagerSteersUIEventIntoRunningTurn(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	agent := newFakeAgent("codex")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseFn()
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		if state.ReqID == "req-1" {
+			close(started)
+			<-release
+		}
+		return nil
+	}
+
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	uiContent := `<ui_events>{"v":1,"events":[{"ts":1,"view":"V1","event":"selection.change"}]}</ui_events>`
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "你好"))
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Prompt 未开始")
+	}
+
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-ui", "s-1", uiContent))
+	waitFor(t, func() bool { return agent.steeredCount() == 1 })
+	agent.mu.Lock()
+	steered := agent.steered[0]
+	agent.mu.Unlock()
+	if steered.Input.Content != uiContent {
+		t.Fatalf("UI 事件应原样注入当前 turn: %q", steered.Input.Content)
+	}
+	if status := mgr.SessionStatus("s-1"); status.Pending != 0 {
+		t.Fatalf("steer 成功后不应排队: %+v", status)
+	}
+
+	releaseFn()
+	if ev := nextEvent(t, events); ev.Type != messages.EventFinished || ev.ReqID != "req-1" {
+		t.Fatalf("UI 事件不应产生 busy 提示或新轮次: %+v", ev)
+	}
+	waitFor(t, func() bool { return !mgr.SessionStatus("s-1").Busy() })
+}
+
+// steer 失败时页面事件排队等待，但不发「请求繁忙」提示。
+func TestManagerQueuesUIEventWithoutBusyNoticeWhenSteerFails(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	agent := newFakeAgent("codex")
+	agent.steerErr = errors.New("no running turn")
+	prompted := make(chan *common.AgentMessage, 2)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseFn()
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		prompted <- state
+		if state.ReqID == "req-1" {
+			<-release
+		}
+		return nil
+	}
+
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	uiContent := `<ui_events>{"v":1,"events":[{"ts":1,"view":"V1","event":"selection.change"}]}</ui_events>`
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "你好"))
+	select {
+	case got := <-prompted:
+		if got.ReqID != "req-1" {
+			t.Fatalf("首个 Prompt 不符: %s", got.ReqID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Prompt 未开始")
+	}
+
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-ui", "s-1", uiContent))
+	waitFor(t, func() bool {
+		status := mgr.SessionStatus("s-1")
+		return status.Running && status.Pending == 1
+	})
+
+	releaseFn()
+	if ev := nextEvent(t, events); ev.Type != messages.EventFinished || ev.ReqID != "req-1" {
+		t.Fatalf("UI 事件排队不应产生请求繁忙提示: %+v", ev)
+	}
+	select {
+	case got := <-prompted:
+		if got.ReqID != "req-ui" || got.Input.Content != uiContent {
+			t.Fatalf("排队的 UI 事件应按原内容处理: %+v", got.Input)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("排队的 UI 事件未被处理")
+	}
+	if ev := nextEvent(t, events); ev.Type != messages.EventFinished || ev.ReqID != "req-ui" {
+		t.Fatalf("UI 事件轮次应收尾: %+v", ev)
+	}
+}
+
+// Worker 配置排队上限后，超过上限的消息被拒绝并回终态「请求繁忙」提示。
+func TestManagerWorkerLimitsRejectsWithBusyNotice(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	agent := newFakeAgent("codex")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseFn()
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		if state.ReqID == "req-1" {
+			close(started)
+			<-release
+		}
+		return nil
+	}
+
+	mgr := NewManager(bus, WithWorkerLimits(common.WorkerLimits{MaxPendingPerKey: 1}))
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "第一条"))
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Prompt 未开始")
+	}
+
+	// req-2 入队等待：收到非终态的排队提示
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-2", "s-1", "第二条"))
+	queued := nextEvent(t, events)
+	if queued.Type != messages.EventError || queued.Terminal || queued.Message == nil ||
+		!strings.Contains(queued.Message.Content, "已进入队列") {
+		t.Fatalf("排队提示不符: %+v", queued)
+	}
+
+	// req-3 超过单会话排队上限：拒绝并回终态提示
+	_ = bus.PushInptMessage(context.Background(), newTestInput("req-3", "s-1", "第三条"))
+	rejected := nextEvent(t, events)
+	if rejected.Type != messages.EventError || !rejected.Terminal || rejected.ReqID != "req-3" ||
+		rejected.Message == nil || rejected.Message.Content != "请求繁忙,请稍后再试" {
+		t.Fatalf("超限拒绝提示不符: %+v", rejected)
+	}
+	if status := mgr.SessionStatus("s-1"); status.Pending != 1 {
+		t.Fatalf("被拒绝的消息不应计入 pending: %+v", status)
+	}
+
+	releaseFn()
+	if ev := nextEvent(t, events); ev.Type != messages.EventFinished || ev.ReqID != "req-1" {
+		t.Fatalf("req-1 应收尾: %+v", ev)
+	}
+	if ev := nextEvent(t, events); ev.Type != messages.EventFinished || ev.ReqID != "req-2" {
+		t.Fatalf("req-2 应收尾: %+v", ev)
+	}
+	waitFor(t, func() bool { return !mgr.SessionStatus("s-1").Busy() })
+}

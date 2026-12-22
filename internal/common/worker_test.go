@@ -289,3 +289,132 @@ func TestWorkerCloseWithoutFlushDropsPending(t *testing.T) {
 		t.Fatalf("未 flush 时应只处理当前任务, got=%d", got)
 	}
 }
+
+func TestWorkerDefaultUnlimitedPending(t *testing.T) {
+	const total = 100
+
+	var (
+		mu        sync.Mutex
+		processed int
+	)
+	done := make(chan struct{})
+	worker := NewWorker(func(workerTestItem) {
+		mu.Lock()
+		processed++
+		if processed == total {
+			close(done)
+		}
+		mu.Unlock()
+	})
+
+	for i := 0; i < total; i++ {
+		if !worker.Push(workerTestItem{key: "k", value: i}) {
+			t.Fatalf("默认不限制排队，第 %d 条不应被拒绝", i)
+		}
+	}
+	worker.Start(1, 10)
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待任务处理超时")
+	}
+	worker.Close(false)
+}
+
+func TestWorkerPendingLimitsPerKeyAndTotal(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		received []int
+	)
+	worker := NewWorker(func(item workerTestItem) {
+		mu.Lock()
+		received = append(received, item.value)
+		mu.Unlock()
+	}, WithWorkerLimits(WorkerLimits{MaxPendingPerKey: 2, MaxPendingTotal: 3}))
+
+	// 单 key 上限 2：第 3 条被拒绝
+	if !worker.Push(workerTestItem{key: "a", value: 1}) || !worker.Push(workerTestItem{key: "a", value: 2}) {
+		t.Fatal("前两条应入队")
+	}
+	if worker.Push(workerTestItem{key: "a", value: 3}) {
+		t.Fatal("超过单 key 上限应被拒绝")
+	}
+	// 全局上限 3：key b 只能再进一条
+	if !worker.Push(workerTestItem{key: "b", value: 4}) {
+		t.Fatal("第 3 条应入队")
+	}
+	if worker.Push(workerTestItem{key: "b", value: 5}) {
+		t.Fatal("超过全局上限应被拒绝")
+	}
+
+	worker.Start(1, 10)
+	worker.Close(true)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 3 {
+		t.Fatalf("应只处理 3 条，实际 %v", received)
+	}
+}
+
+func TestWorkerPendingLimitReleasesAfterPop(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseFn()
+
+	processed := make(chan int, 4)
+	worker := NewWorker(func(item workerTestItem) {
+		processed <- item.value
+		if item.value == 1 {
+			close(started)
+			<-release
+		}
+	}, WithWorkerLimits(WorkerLimits{MaxPendingPerKey: 1}))
+	worker.Start(1, 10)
+
+	if !worker.Push(workerTestItem{key: "k", value: 1}) {
+		t.Fatal("首条应入队")
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("任务未开始")
+	}
+	// 运行中该 key 的排队数为 0：可再排 1 条，第 3 条被拒绝
+	if !worker.Push(workerTestItem{key: "k", value: 2}) {
+		t.Fatal("运行中应允许再排 1 条")
+	}
+	if worker.Push(workerTestItem{key: "k", value: 3}) {
+		t.Fatal("超过单 key 上限应被拒绝")
+	}
+
+	releaseFn()
+	if got := <-processed; got != 1 {
+		t.Fatalf("第 1 条不符: %d", got)
+	}
+	select {
+	case got := <-processed:
+		if got != 2 {
+			t.Fatalf("第 2 条不符: %d", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待第 2 条处理超时")
+	}
+
+	// 队列被消费后额度释放，可继续入队
+	if !worker.Push(workerTestItem{key: "k", value: 4}) {
+		t.Fatal("队列消费后应允许继续入队")
+	}
+	worker.Close(true)
+	select {
+	case got := <-processed:
+		if got != 4 {
+			t.Fatalf("第 4 条不符: %d", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待第 4 条处理超时")
+	}
+}

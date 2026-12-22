@@ -27,6 +27,7 @@ type fakeAgent struct {
 	promptFn func(ctx context.Context, state *common.AgentMessage) error
 
 	mu        sync.Mutex
+	steerErr  error
 	steered   []*common.AgentMessage
 	cancelled []string
 	approved  []approvalCall
@@ -82,6 +83,9 @@ func (a *fakeAgent) AnswerUserInput(id any, answers map[string][]string) error {
 func (a *fakeAgent) Steer(_ context.Context, state *common.AgentMessage) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.steerErr != nil {
+		return a.steerErr
+	}
 	a.steered = append(a.steered, state)
 	return nil
 }

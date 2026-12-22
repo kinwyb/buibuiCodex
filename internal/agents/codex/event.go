@@ -159,7 +159,7 @@ func parseItemEvent(event *messages.Event, notification *clientEvent) {
 		eType = messages.EventToolStart
 	case rpcitem.UserMessage:
 		// userMessage 按原样回显（正文 + 附件）；页面事件批次（ui_event）属于前端协议语义，
-		// 由上层转换层解析，agent 不感知。
+		// 由上层 UIEventExtension 解析，agent 不感知。
 		msg.Media = mediaFromAttachments(item.UserAttachments)
 		msg.Role = messages.RoleUser
 		msg.Content = item.Text

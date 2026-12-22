@@ -48,6 +48,9 @@ type Options struct {
 	Workers int
 	// MaxBurstPerKey 同一会话连续处理条数上限；<=0 使用 agents 默认值。
 	MaxBurstPerKey int
+	// WorkerLimits 排队上限；零值表示不限制（默认行为）。
+	// 要对齐旧 sessionSequence 的限流，可设 {MaxPendingPerKey: 32, MaxPendingTotal: 1024}。
+	WorkerLimits common.WorkerLimits
 	// CodexRoot Codex 会话文件根目录，用于新 thread 首轮的历史摘要注入；
 	// 为空或 HistoryTurns<=0 时不启用历史注入。
 	CodexRoot string
@@ -130,6 +133,7 @@ func New(opts Options) *Manager {
 		agents.WithLogger(logger),
 		agents.WithWorkers(opts.Workers),
 		agents.WithMaxBurstPerKey(opts.MaxBurstPerKey),
+		agents.WithWorkerLimits(opts.WorkerLimits),
 	)
 	m.tasks = delegation.NewManager(m.channels, m.agents)
 	layer := delegation.New(m.delegation, m.agents, m.channels, logger,
@@ -150,6 +154,8 @@ func New(opts Options) *Manager {
 	// 入站先由数字分身分流；BeforePrompt 先等同会话恢复完成，再落库 / 绑定 thread、注入历史；
 	// 事件补充链先补元数据，再跟踪生命周期与自动应答。
 	exts := []agents.Extension{
+		// 页面事件先转成 ui_event 工具调用，后续扩展（落库/元数据）看到的就是转换后的形态。
+		ext.NewUIEventExtension(),
 		&agents.ExtensionFuncs{HandleInputFn: layer.Handle},
 		recovery,
 		ext.NewSessionExtension(store),

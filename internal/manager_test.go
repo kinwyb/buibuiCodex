@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -439,5 +440,86 @@ func TestManagerSetDelegationResumer(t *testing.T) {
 	}
 	if !m.DelegationTasks().HasActiveTask("u1") {
 		t.Fatal("恢复后任务应重新纳入跟踪")
+	}
+}
+
+// 组合根挂载的 UIEventExtension 把 userMessage 页面事件批次转成 ui_event 工具调用，
+// 落库事件也应是转换后的形态。
+func TestManagerConvertsUIEventMessage(t *testing.T) {
+	m, _ := newTestManager(t)
+	uiContent := `<ui_events>{"v":1,"events":[{"ts":1,"view":"V1","event":"selection.change"}]}</ui_events>`
+	agent := newFakeAgent("codex")
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		if state.Input.Metadata == nil {
+			state.Input.Metadata = messages.NewMetaData()
+		}
+		state.Input.Metadata.SetThreadID("th-ui")
+		ev := state.BuildEvent()
+		ev.EventID = "item-ui"
+		ev.Type = messages.EventUserMessageCompleted
+		ev.Message = &messages.Message{Role: messages.RoleUser, Content: uiContent}
+		state.EventHandler(ev)
+		return nil
+	}
+	m.Agents().RegisterAgent(agent, true)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := m.Start(ctx); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer m.Stop()
+
+	sub, err := m.Bus().SubEvent()
+	if err != nil {
+		t.Fatalf("订阅事件失败: %v", err)
+	}
+	defer sub.Close()
+
+	input := &messages.InputMessage{
+		ID:      "req-ui",
+		Content: uiContent,
+		Sender: &messages.Sender{
+			Session:   "s-ui",
+			Channel:   "ws",
+			AccountID: "web",
+			SenderID:  "u1",
+			ChatID:    "c1",
+		},
+	}
+	if err := m.Bus().PushInptMessage(ctx, input); err != nil {
+		t.Fatalf("推送入站消息失败: %v", err)
+	}
+
+	waitCtx, waitCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer waitCancel()
+	var got *messages.Event
+	for {
+		ev, ok := sub.Consume(waitCtx)
+		if !ok || ev == nil {
+			t.Fatal("等待事件超时")
+		}
+		if ev.EventID == "item-ui" {
+			got = ev
+			break
+		}
+	}
+	if got.Type != messages.EventToolCompleted || len(got.Message.ToolCalls) != 1 ||
+		got.Message.ToolCalls[0].Name != "ui_event" {
+		t.Fatalf("页面事件应转换成 ui_event 工具调用事件: %+v", got)
+	}
+	events, err := m.DB().Session().TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"req-ui"}})
+	if err != nil {
+		t.Fatalf("查询落库事件失败: %v", err)
+	}
+	found := false
+	for _, row := range events {
+		if strings.Contains(row.RawData, `"ui_event"`) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("落库事件应保存转换后的 ui_event 形态: %+v", events)
 	}
 }

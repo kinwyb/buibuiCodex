@@ -13,7 +13,7 @@ var _ agents.Extension = (*MetadataExtension)(nil)
 // MetadataExtension 事件元数据扩展：把 agent 侧运行信息补进事件 Metadata。
 //
 // 只补充 agent 功能范围内的信息（agent 名、线程标识、token 用量）；
-// ws 页面事件（ui_event）等前端协议语义由 ws 层自己处理，不在这里嵌入。
+// 页面事件（ui_event）等前端协议语义由 UIEventExtension 统一转换，不在这里嵌入。
 type MetadataExtension struct {
 	agents.BaseExtension
 }

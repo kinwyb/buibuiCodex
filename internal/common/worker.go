@@ -13,6 +13,25 @@ type WorkItem interface {
 // defaultMaxBurstPerKey 未指定时单个 Key 连续处理的默认条数。
 const defaultMaxBurstPerKey = 10
 
+// WorkerLimits 是 Worker 的可选排队上限；零值表示不限制（默认行为）。
+type WorkerLimits struct {
+	// MaxPendingPerKey 单个 Key 最多排队的任务数（正在执行的不计入）；<=0 不限制。
+	MaxPendingPerKey int
+	// MaxPendingTotal 全局最多排队的任务数；<=0 不限制。
+	MaxPendingTotal int
+}
+
+// WorkerOption 定制 Worker 的排队上限。
+type WorkerOption func(*WorkerLimits)
+
+// WithWorkerLimits 设置排队上限；零值不限制。
+// 对齐旧 sessionSequence 的限流时使用 {MaxPendingPerKey: 32, MaxPendingTotal: 1024}。
+func WithWorkerLimits(limits WorkerLimits) WorkerOption {
+	return func(l *WorkerLimits) {
+		*l = limits
+	}
+}
+
 // Worker 按 Key 分区调度任务：相同 Key 串行且保序，不同 Key 并行处理。
 type Worker[T WorkItem] struct {
 	doAction func(item T)
@@ -28,16 +47,26 @@ type Worker[T WorkItem] struct {
 	closed   bool
 	flush    bool
 	maxBurst int
+	limits   WorkerLimits
+	pending  int
 	wg       sync.WaitGroup
 }
 
 // NewWorker 创建任务调度器，Start 之前也可以先 Push。
-func NewWorker[T WorkItem](doAction func(T)) *Worker[T] {
+// 默认不限制排队数量；需要对齐旧 sessionSequence 的限流时传 WithWorkerLimits。
+func NewWorker[T WorkItem](doAction func(T), opts ...WorkerOption) *Worker[T] {
+	var limits WorkerLimits
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&limits)
+		}
+	}
 	w := &Worker[T]{
 		doAction: doAction,
 		queues:   make(map[string][]T),
 		readySet: make(map[string]bool),
 		running:  make(map[string]bool),
+		limits:   limits,
 	}
 	w.cond = sync.NewCond(&w.mu)
 	return w
@@ -69,22 +98,31 @@ func (w *Worker[T]) Start(threads, maxBurstPerKey int) {
 	}
 }
 
-// Push 入队一条任务，Worker 关闭后任务会被丢弃。
-func (w *Worker[T]) Push(item T) {
+// Push 入队一条任务，返回是否入队成功。
+// Worker 已关闭或排队数量达到配置上限时返回 false（默认不限制）。
+func (w *Worker[T]) Push(item T) bool {
 	key := item.Key()
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
-		return
+		return false
+	}
+	if w.limits.MaxPendingPerKey > 0 && len(w.queues[key]) >= w.limits.MaxPendingPerKey {
+		return false
+	}
+	if w.limits.MaxPendingTotal > 0 && w.pending >= w.limits.MaxPendingTotal {
+		return false
 	}
 	w.queues[key] = append(w.queues[key], item)
+	w.pending++
 	if w.running[key] || w.readySet[key] {
-		return
+		return true
 	}
 	w.ready = append(w.ready, key)
 	w.readySet[key] = true
 	w.cond.Signal()
+	return true
 }
 
 // Close 停止接收新任务并等待调度线程结束。
@@ -165,6 +203,7 @@ func (w *Worker[T]) popItem(key string) (T, bool) {
 	}
 	item := queue[0]
 	w.queues[key] = queue[1:]
+	w.pending--
 	return item, true
 }
 

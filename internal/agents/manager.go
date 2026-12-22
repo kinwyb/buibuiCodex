@@ -55,9 +55,10 @@ type Manager struct {
 	worker   *common.Worker[*common.AgentMessage]
 	wg       sync.WaitGroup
 
-	cancelCh chan string
-	workers  int
-	maxBurst int
+	cancelCh     chan string
+	workers      int
+	maxBurst     int
+	workerLimits common.WorkerLimits
 }
 
 // turnRun 是一轮正在处理的会话上下文。
@@ -94,6 +95,14 @@ func WithMaxBurstPerKey(n int) Option {
 		if n > 0 {
 			m.maxBurst = n
 		}
+	}
+}
+
+// WithWorkerLimits 设置 Worker 的排队上限；零值表示不限制（默认）。
+// 对齐旧 sessionSequence 的限流时使用 {MaxPendingPerKey: 32, MaxPendingTotal: 1024}。
+func WithWorkerLimits(limits common.WorkerLimits) Option {
+	return func(m *Manager) {
+		m.workerLimits = limits
 	}
 }
 
@@ -261,7 +270,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.ctx, m.cancel = context.WithCancel(ctx)
 	m.sub = sub
 	m.stopping.Store(false)
-	m.worker = common.NewWorker[*common.AgentMessage](m.process)
+	m.worker = common.NewWorker[*common.AgentMessage](m.process, common.WithWorkerLimits(m.workerLimits))
 	m.worker.Start(m.workers, m.maxBurst)
 	m.started = true
 
@@ -381,6 +390,16 @@ func (m *Manager) consume(ctx context.Context, sub common.InputMessageSubscriber
 			m.steerInbound(ctx, common.NewAgentMessage(msg))
 			continue
 		}
+		// 页面事件是当前轮的附加输入，不是新的对话轮次：会话运行中直接 Steer 进当前 turn，
+		// 失败再按普通消息排队（排队时不做 busy 提示）。
+		if messages.HasUIEventContent(msg.Content) && m.IsSessionRunning(msg.Sender.SessionID()) {
+			state := common.NewAgentMessage(msg)
+			if m.steerUIEvent(ctx, state) {
+				continue
+			}
+			m.enqueue(state)
+			continue
+		}
 		m.enqueue(common.NewAgentMessage(msg))
 	}
 }
@@ -416,16 +435,42 @@ func (m *Manager) steerInbound(ctx context.Context, state *common.AgentMessage) 
 	}
 }
 
+// steerUIEvent 把页面事件作为普通 user input 注入当前正在运行的 turn。
+//
+// 事件随当前 Codex turn 的 userMessage item 落库，不单独创建轮次；
+// steer 失败回到 enqueue 排队，避免事件丢失。
+func (m *Manager) steerUIEvent(ctx context.Context, state *common.AgentMessage) bool {
+	agent := m.agentForSession(state.SessionID)
+	if agent == nil {
+		return false
+	}
+	if err := agent.Steer(ctx, state); err != nil {
+		m.logger.Warn("UI event steer failed; queued as next turn",
+			"sessionID", state.SessionID, "error", err)
+		return false
+	}
+	return true
+}
+
 // enqueue 把消息交给按会话串行的 Worker；同会话有运行中或排队消息时先发排队提示。
+// 页面事件排队时不提示请求繁忙，避免用户点一个确认按钮却看到无关错误；
+// Worker 配置了排队上限且已满时拒绝入队，回一条终态的「请求繁忙」提示。
 func (m *Manager) enqueue(state *common.AgentMessage) {
+	isUIEvent := state.Input != nil && messages.HasUIEventContent(state.Input.Content)
 	m.runMu.Lock()
 	busy := m.running[state.SessionID] != nil || m.pending[state.SessionID] > 0
-	m.pending[state.SessionID]++
+	queued := m.worker.Push(state)
+	if queued {
+		m.pending[state.SessionID]++
+	}
 	m.runMu.Unlock()
-	if busy {
+	if !queued {
+		m.publishBusyRejected(state)
+		return
+	}
+	if busy && !isUIEvent {
 		m.publishBusyNotice(state)
 	}
-	m.worker.Push(state)
 }
 
 func (m *Manager) publishBusyNotice(state *common.AgentMessage) {
@@ -435,6 +480,19 @@ func (m *Manager) publishBusyNotice(state *common.AgentMessage) {
 	event.Message = &messages.Message{
 		Role:    messages.RoleSystem,
 		Content: "上一任务处理中,本次请求已进入队列等待后续执行...",
+	}
+	m.publishEvent(m.ctx, event)
+}
+
+// publishBusyRejected 排队已满、请求被直接拒绝时发布终态繁忙提示。
+func (m *Manager) publishBusyRejected(state *common.AgentMessage) {
+	event := state.BuildEvent()
+	event.EventID = "busy_" + state.ReqID
+	event.Type = messages.EventError
+	event.Terminal = true
+	event.Message = &messages.Message{
+		Role:    messages.RoleSystem,
+		Content: "请求繁忙,请稍后再试",
 	}
 	m.publishEvent(m.ctx, event)
 }
