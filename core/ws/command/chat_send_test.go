@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 func TestChatSendPublishesInput(t *testing.T) {

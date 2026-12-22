@@ -2,8 +2,8 @@ package cdm
 
 import (
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // tokenUsageOf 把上游的 token 统计转成对外事件载荷。

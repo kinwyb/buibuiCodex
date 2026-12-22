@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 const defaultConfigPath = "buibui.json"

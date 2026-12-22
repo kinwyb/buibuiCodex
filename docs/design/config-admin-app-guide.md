@@ -48,7 +48,7 @@ cmd/app/
 └── *_test.go                       headless UI、REST、E2E
 ```
 
-`cmd/app` 是独立 Go module。它通过 `replace` 在测试中依赖根模块的 `core/adminapi`、`core/config` 和 `core/db`；生产运行只依赖自己的 API DTO 与 HTTP。
+`cmd/app` 是独立 Go module。它通过 `replace` 在测试中依赖根模块的 `core/adminapi`、`core/config` 和 `internal/db`；生产运行只依赖自己的 API DTO 与 HTTP。
 
 ## 3. 运行时模型
 

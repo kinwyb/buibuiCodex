@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 type Options struct {

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // 对话列表的展示长度上限（按字符数截断，避免中文被切半个）

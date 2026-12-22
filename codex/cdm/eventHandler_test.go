@@ -7,9 +7,9 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/codex"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // TestClientEventClearsTurnDelta 覆盖增量事件的回收时机：

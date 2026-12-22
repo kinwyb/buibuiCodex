@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // LineLog 代表 JSONL 文件的单行外层封装结构

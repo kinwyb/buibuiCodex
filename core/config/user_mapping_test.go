@@ -3,7 +3,7 @@ package config
 import (
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 func TestTablesToRuntimeLoadsUnifiedUserMaps(t *testing.T) {

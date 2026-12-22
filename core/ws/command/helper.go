@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // mediaTypeByName 按扩展名判断媒体类型，图片/音频单独归类，其余按文档处理

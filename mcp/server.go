@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 	"github.com/kinwyb/buibuiCodex/internal/files"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
 	"github.com/kinwyb/buibuiCodex/mcp/serv"

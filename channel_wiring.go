@@ -1,12 +1,9 @@
 package main
 
 import (
-	"context"
-
 	coreconfig "github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/internal/channel"
 	channelconfig "github.com/kinwyb/buibuiCodex/internal/channel/config"
-	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // channelConfigFromCore 把 core/config 的通道配置转换为 internal/channel 配置。
@@ -79,13 +76,4 @@ func channelDigitalTwinFromCore(cfg *coreconfig.DigitalTwinConfig) *channelconfi
 		}
 	}
 	return out
-}
-
-// channelInboundRouter 把 core/cron 的 PublishInbound 适配到 internal/channel.PushInputMessage。
-type channelInboundRouter struct {
-	channels *channel.Manager
-}
-
-func (r channelInboundRouter) PublishInbound(ctx context.Context, msg *messages.InputMessage) error {
-	return r.channels.PushInputMessage(ctx, msg)
 }

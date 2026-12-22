@@ -14,7 +14,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/cmd/app/internal/api"
 	"github.com/kinwyb/buibuiCodex/core/adminapi"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 func TestConfigAdminE2EFromMyGoViewThroughRestart(t *testing.T) {

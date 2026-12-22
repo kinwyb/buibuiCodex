@@ -1036,7 +1036,7 @@ r.Register(protocol.TypeSessionPin, r.sessionPin)
 ## 9. 测试
 
 ```bash
-go test -race ./core/db/ ./core/ws/...
+go test -race ./internal/db/ ./core/ws/...
 ```
 
 | 包 | 覆盖 |

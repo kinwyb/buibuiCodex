@@ -16,10 +16,10 @@ import (
 	"github.com/kinwyb/buibuiCodex/codex/proc"
 	"github.com/kinwyb/buibuiCodex/codex/proc/docker"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 	"github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 

@@ -8,7 +8,7 @@ import (
 	"io"
 	"sort"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 const (

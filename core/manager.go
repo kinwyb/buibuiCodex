@@ -15,11 +15,11 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/codex/cdm"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/cron"
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/cron"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 	"github.com/kinwyb/buibuiCodex/internal/delegation"
 	"github.com/kinwyb/buibuiCodex/internal/files"
 )
@@ -184,8 +184,9 @@ func (m *Manager) InitFromConfig(ctx context.Context, cfg *config.ManagerConfig)
 		return errors.New("no agents in config")
 	}
 
-	m.cronManager = cron.NewManager(ctx, m.dataStorage.Cron(), m.bus)
-	RegisterToolGroup("cron", "定时任务相关工具,允许添加,查询,删除定时任务", m.cronManager.Tools()...)
+	m.cronManager = cron.NewManager(m.dataStorage.Task(), m.bus)
+	cronGroup := m.cronManager.Tools()
+	RegisterToolGroup(cronGroup.Namespace, cronGroup.Desc, cronGroup.Tools...)
 
 	// 解析所有 agent 配置
 	agentNames := make([]string, 0, len(cfg.Agents))
@@ -443,7 +444,9 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 
 	if m.cronManager != nil {
-		m.cronManager.Start()
+		if err := m.cronManager.Start(m.ctx); err != nil {
+			return fmt.Errorf("start cron manager: %w", err)
+		}
 	}
 
 	return nil

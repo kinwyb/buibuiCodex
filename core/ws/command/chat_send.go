@@ -12,10 +12,10 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // chatSend 把用户消息投递到消息总线，由 core.Manager 交给 agent 处理

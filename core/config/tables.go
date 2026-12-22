@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 func runtimeToTables(runtime *RuntimeConfig, key []byte) (*db.ConfigTables, error) {

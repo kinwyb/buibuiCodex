@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/core/ws/replay"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // eventsBatchSize 拉取执行过程时单次查询覆盖的轮次数量。

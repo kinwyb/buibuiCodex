@@ -10,12 +10,12 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/channel"
 	channelconfig "github.com/kinwyb/buibuiCodex/internal/channel/config"
 	_ "github.com/kinwyb/buibuiCodex/internal/channel/wxcom"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 func TestNewManager(t *testing.T) {

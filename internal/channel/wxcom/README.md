@@ -134,7 +134,7 @@ Agent 事件（*messages.Event）
 
 ### 定时任务等内部触发
 
-`core/cron` 或 `internal/cron` 产生的消息通过
+`internal/cron` 产生的消息通过
 `channel.Manager.PushInputMessage(ctx, msg)` 回到来源渠道：
 
 - 来源不是已注册渠道（如 `ws`）时，直接投递消息总线。

@@ -6,10 +6,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/core/ws/replay"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // turnReplay 回放单轮的完整执行过程。

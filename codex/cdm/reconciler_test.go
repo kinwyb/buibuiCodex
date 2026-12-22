@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 func newReconcileTestStore(t *testing.T) db.ISession {

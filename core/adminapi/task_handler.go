@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/cron"
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/cron"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 // TaskService 是管理端配置定时任务所需的最小接口。

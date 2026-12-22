@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 func listRequest(t *testing.T, reg *Registry, c *conn.Client, data protocol.SessionListData) *protocol.Envelope {

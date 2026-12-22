@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 const (

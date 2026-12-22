@@ -7,8 +7,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
 func TestSessionHistoryExposesTokenUsage(t *testing.T) {
