@@ -52,6 +52,7 @@ func (a *fakeAgent) AnswerUserInput(any, map[string][]string) error    { return 
 func (a *fakeAgent) Steer(context.Context, *common.AgentMessage) error { return nil }
 func (a *fakeAgent) Cancel(context.Context, string) error              { return nil }
 func (a *fakeAgent) Stop() error                                       { a.stopped = true; return nil }
+func (a *fakeAgent) SetRawEventHandler(common.RawEventHandler)         {}
 
 // toolRegistrarAgent 记录挂到 agent 上的工具组。
 type toolRegistrarAgent struct {
@@ -94,10 +95,10 @@ func TestManagerInitFromConfigRegistersCodexAgents(t *testing.T) {
 		Workspace:   workspace,
 		Provider:    "openai",
 		DockerImage: "codex:test",
-		Providers: map[string]*agents.ProviderConfig{
+		Providers: map[string]*common.ProviderConfig{
 			"openai": {DefaultModel: "gpt-test"},
 		},
-		Agents: []*agents.AgentConfig{
+		Agents: []*common.AgentConfig{
 			{Name: "alpha"},
 			{Name: "beta", Model: "gpt-test-mini"},
 		},
@@ -143,8 +144,8 @@ func TestManagerInitFromConfigRejectsInvalidConfig(t *testing.T) {
 	if err := m.InitFromConfig(&agents.ManagerConfig{
 		Workspace: "/ws",
 		Provider:  "p",
-		Providers: map[string]*agents.ProviderConfig{"p": {DefaultModel: "m"}},
-		Agents:    []*agents.AgentConfig{{Name: "same"}, {Name: "same"}},
+		Providers: map[string]*common.ProviderConfig{"p": {DefaultModel: "m"}},
+		Agents:    []*common.AgentConfig{{Name: "same"}, {Name: "same"}},
 	}); err == nil || !strings.Contains(err.Error(), "duplicated") {
 		t.Fatalf("重复 agent 名应报错: %v", err)
 	}
@@ -152,8 +153,8 @@ func TestManagerInitFromConfigRejectsInvalidConfig(t *testing.T) {
 		Workspace: "/ws",
 		Provider:  "p",
 		Agent:     "missing",
-		Providers: map[string]*agents.ProviderConfig{"p": {DefaultModel: "m"}},
-		Agents:    []*agents.AgentConfig{{Name: "alpha"}},
+		Providers: map[string]*common.ProviderConfig{"p": {DefaultModel: "m"}},
+		Agents:    []*common.AgentConfig{{Name: "alpha"}},
 	}); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("默认 agent 不存在应报错: %v", err)
 	}

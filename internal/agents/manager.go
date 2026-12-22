@@ -140,10 +140,24 @@ func (m *Manager) RegisterAgent(agent common.IAgent, isDefault bool) {
 		return
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.agents[agent.AgentID()] = agent
 	if isDefault {
 		m.defaultAgent = agent
+	}
+	m.mu.Unlock()
+	agent.SetRawEventHandler(m.RecordRawEvent)
+}
+
+// RecordRawEvent 把 agent 的原始协议事件分发给实现 RawEventRecorder 的扩展。
+// 这条链路只用于原始事件落库，不发布到总线。
+func (m *Manager) RecordRawEvent(event *common.RawEvent) {
+	if m == nil || event == nil {
+		return
+	}
+	for _, ext := range m.extensions() {
+		if rec, ok := ext.(RawEventRecorder); ok {
+			rec.RecordRawEvent(event)
+		}
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/files"
@@ -917,5 +918,50 @@ func TestManagerRawEventsPersistButDoNotPublish(t *testing.T) {
 	defer cancel()
 	if extra, ok := events.Consume(ctx); ok {
 		t.Fatalf("内部原始事件不应发布到总线: %+v", extra)
+	}
+}
+
+type rawEventAgent struct {
+	*fakeAgent
+	handler common.RawEventHandler
+}
+
+func (a *rawEventAgent) SetRawEventHandler(handler common.RawEventHandler) {
+	a.handler = handler
+}
+
+type rawEventExtension struct {
+	BaseExtension
+
+	mu     sync.Mutex
+	events []*common.RawEvent
+}
+
+func (e *rawEventExtension) RecordRawEvent(event *common.RawEvent) {
+	e.mu.Lock()
+	e.events = append(e.events, event)
+	e.mu.Unlock()
+}
+
+func TestManagerWiresRawEventHandler(t *testing.T) {
+	bus := common.NewMessageBus(8)
+	defer bus.Close()
+
+	rec := &rawEventExtension{}
+	mgr := NewManager(bus, WithExtension(rec))
+	agent := &rawEventAgent{fakeAgent: newFakeAgent("codex")}
+	mgr.RegisterAgent(agent, true)
+	if agent.handler == nil {
+		t.Fatal("RegisterAgent 应注入 RawEventHandler")
+	}
+
+	raw := &common.RawEvent{ThreadID: "th-1", TurnID: "turn-1", RunTurnID: "run-1", Method: string(rpcitem.ItemStarted), RawData: "{}"}
+	agent.handler(raw)
+
+	rec.mu.Lock()
+	got := append([]*common.RawEvent(nil), rec.events...)
+	rec.mu.Unlock()
+	if len(got) != 1 || got[0] != raw {
+		t.Fatalf("原始事件未转发到扩展: %+v", got)
 	}
 }

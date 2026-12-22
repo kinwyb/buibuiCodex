@@ -13,6 +13,7 @@ import (
 	"uuid"
 
 	"github.com/kinwyb/buibuiCodex/internal/agents"
+	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/db"
@@ -22,6 +23,19 @@ import (
 const defaultThreadTTL = time.Hour
 
 var _ agents.Extension = (*SessionExtension)(nil)
+var _ agents.RawEventRecorder = (*SessionExtension)(nil)
+
+// rawDeltaEventMethods 与旧版 clientEvent 一致：item/completed 后删除逐 token / 输出流增量事件。
+var rawDeltaEventMethods = []string{
+	string(rpcitem.ItemAgentMessageDelta),
+	string(rpcitem.ItemReasoningTextDelta),
+	string(rpcitem.ItemReasoningSummaryTextDelta),
+	string(rpcitem.ItemPlanDelta),
+	string(rpcitem.ItemCommandExecutionOutputDelta),
+	string(rpcitem.ItemFileChangeOutputDelta),
+	string(rpcitem.CommandExecOutputDelta),
+	string(rpcitem.ProcessOutputDelta),
+}
 
 // SessionExtension 会话生命周期扩展：把会话 / 请求 / thread / turn / 事件记录落到 sessionDB。
 //
@@ -193,8 +207,12 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 	}
 
 	eventID := stableEventID(state.ReqID, event)
-	if (method == "item/started" || method == "item/completed") && event.EventID != "" {
-		eventID = stableLifecycleEventID(turnEventRunID, event.EventID, method)
+	if method != "" && turnEventRunID != "" {
+		if (method == string(rpcitem.ItemStarted) || method == string(rpcitem.ItemCompleted)) && event.EventID != "" {
+			eventID = stableLifecycleEventID(turnEventRunID, event.EventID, method)
+		} else {
+			eventID = stableRawEventID(turnEventRunID, method, rawData)
+		}
 	}
 	if err := e.store.TurnEventUpsert(dbCtx, &db.TurnEvent{
 		ID:         eventID,
@@ -207,6 +225,11 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 		CreateTime: e.now(),
 	}); err != nil {
 		slog.Warn("save turn event failed", "reqID", state.ReqID, "type", event.Type, "error", err)
+	}
+	if method == string(rpcitem.ItemCompleted) && turnEventRunID != "" {
+		if err := e.store.TurnEventDeleteByRun(dbCtx, turnEventRunID, rawDeltaEventMethods); err != nil {
+			slog.Warn("delete delta turn events failed", "runTurnID", turnEventRunID, "error", err)
+		}
 	}
 
 	if event.Type == messages.EventTokenUsage && event.Usage != nil {
@@ -224,6 +247,50 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 			if err := e.store.ThreadTokenUsage(dbCtx, threadID, dbTokenUsage(event.Usage.Total)); err != nil {
 				slog.Warn("save thread token usage failed", "threadID", threadID, "error", err)
 			}
+		}
+	}
+}
+
+// RecordRawEvent 按旧版 clientEvent 语义持久化所有原始 codex 协议事件。
+// 原始事件不经过业务事件映射，也不发布到总线；未知 turn、迟到事件和 error 通知都会落库。
+func (e *SessionExtension) RecordRawEvent(ev *common.RawEvent) {
+	if e == nil || e.store == nil || ev == nil {
+		return
+	}
+	eventID := ""
+	if ev.Method == string(rpcitem.ItemStarted) || ev.Method == string(rpcitem.ItemCompleted) {
+		if ev.ItemID != "" {
+			eventID = stableLifecycleEventID(ev.RunTurnID, ev.ItemID, ev.Method)
+		}
+	}
+	if eventID == "" {
+		if ev.RunTurnID != "" {
+			eventID = stableRawEventID(ev.RunTurnID, ev.Method, ev.RawData)
+		} else {
+			// 无 run turn ID 的事件（如 error 通知）与旧版一致使用随机 ID。
+			eventID = uuid.NewV4().String()
+		}
+	}
+	created := ev.Timestamp
+	if created.IsZero() {
+		created = e.now()
+	}
+	if err := e.store.TurnEventUpsert(context.Background(), &db.TurnEvent{
+		ID:         eventID,
+		ThreadID:   ev.ThreadID,
+		TurnID:     ev.TurnID,
+		RunTurnID:  ev.RunTurnID,
+		Type:       ev.Type,
+		Method:     ev.Method,
+		RawData:    ev.RawData,
+		CreateTime: created,
+	}); err != nil {
+		slog.Warn("save raw turn event failed", "threadID", ev.ThreadID, "turnID", ev.TurnID,
+			"runTurnID", ev.RunTurnID, "method", ev.Method, "error", err)
+	}
+	if ev.Method == string(rpcitem.ItemCompleted) && ev.RunTurnID != "" {
+		if err := e.store.TurnEventDeleteByRun(context.Background(), ev.RunTurnID, rawDeltaEventMethods); err != nil {
+			slog.Warn("delete raw delta events failed", "runTurnID", ev.RunTurnID, "error", err)
 		}
 	}
 }
@@ -419,6 +486,12 @@ func stableEventID(turnID string, event *messages.Event) string {
 // stableLifecycleEventID 与旧链路一致：item 生命周期事件使用 (method, runTurnID, itemID) 生成稳定 ID。
 func stableLifecycleEventID(runTurnID, itemID, method string) string {
 	sum := sha256.Sum256([]byte(method + "\x00" + runTurnID + "\x00" + itemID))
+	return "evt:" + hex.EncodeToString(sum[:16])
+}
+
+// stableRawEventID 为原始协议事件生成稳定 ID，保证原始落库通道与扩展落库幂等。
+func stableRawEventID(runTurnID, method, rawData string) string {
+	sum := sha256.Sum256([]byte(method + "\x00" + runTurnID + "\x00" + rawData))
 	return "evt:" + hex.EncodeToString(sum[:16])
 }
 

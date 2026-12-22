@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/internal/agents"
 	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -502,7 +502,7 @@ func TestBuildInputIncludesSkillsMediaAndLocale(t *testing.T) {
 }
 
 func TestAgentStopWaitsForActiveTurn(t *testing.T) {
-	a := NewAgent(&agents.AgentConfig{Name: "codex"})
+	a := NewAgent(&common.AgentConfig{Name: "codex"})
 	if err := a.beginTurn(); err != nil {
 		t.Fatalf("登记活跃 turn 失败: %v", err)
 	}
@@ -532,7 +532,7 @@ func TestAgentStopWaitsForActiveTurn(t *testing.T) {
 }
 
 func TestAgentStopForcesAfterDrainTimeout(t *testing.T) {
-	a := NewAgent(&agents.AgentConfig{Name: "codex"})
+	a := NewAgent(&common.AgentConfig{Name: "codex"})
 	a.stopDrain = 20 * time.Millisecond
 	a.stopForceWait = 20 * time.Millisecond
 	if err := a.beginTurn(); err != nil {
@@ -822,5 +822,72 @@ func TestPromptRecoveryLink(t *testing.T) {
 	}
 	if got := state.Input.Metadata.GetString("codex_turn_id"); got != "tu-1" {
 		t.Fatalf("恢复续跑应记录新的 RunTurnID，实际 %q", got)
+	}
+}
+
+func TestClientEventForwardsAllRawCodexEvents(t *testing.T) {
+	agent := NewAgent(&common.AgentConfig{Name: "codex"})
+	var mu sync.Mutex
+	var raw []*common.RawEvent
+	agent.SetRawEventHandler(func(ev *common.RawEvent) {
+		mu.Lock()
+		raw = append(raw, ev)
+		mu.Unlock()
+	})
+
+	agent.runMu.Lock()
+	agent.turnRoots["run-1"] = "turn-1"
+	agent.runMu.Unlock()
+
+	agent.clientEvent(&clientEvent{
+		Type: EventTypeNotification, Method: string(rpcitem.ItemStarted), ThreadID: "th-1", TurnID: "run-1",
+		RawData: json.RawMessage(`{"threadId":"th-1","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":""}}`),
+	})
+	agent.clientEvent(&clientEvent{
+		Type: EventTypeNotification, Method: string(rpcitem.ItemPlanDelta), ThreadID: "th-1", TurnID: "run-1",
+		RawData: json.RawMessage(`{"threadId":"th-1","turnId":"run-1","delta":"x"}`),
+	})
+	agent.clientEvent(&clientEvent{
+		Type: EventTypeNotification, Method: string(rpcitem.TurnStarted), ThreadID: "th-2", TurnID: "run-2",
+		RawData: json.RawMessage(`{"threadId":"th-2","turn":{"id":"run-2","rootTurnId":"logical-2"}}`),
+	})
+	agent.clientEvent(&clientEvent{
+		Type: EventTypeNotification, Method: string(rpcitem.ItemStarted), ThreadID: "th-2", TurnID: "run-2",
+		RawData: json.RawMessage(`{"threadId":"th-2","turnId":"run-2","item":{"id":"item-2","type":"reasoning","summary":[]}}`),
+	})
+	agent.clientEvent(&clientEvent{
+		Method:  string(rpcitem.NotificationMethodError),
+		RawData: json.RawMessage(`{"error":{"message":"boom"}}`),
+	})
+	// server/request/resolved 与旧版一样不落库
+	agent.clientEvent(&clientEvent{
+		Method:  string(rpcitem.ServerRequestResolved),
+		RawData: json.RawMessage(`{"requestId":"req-1"}`),
+	})
+
+	mu.Lock()
+	got := append([]*common.RawEvent(nil), raw...)
+	mu.Unlock()
+	if len(got) != 5 {
+		t.Fatalf("应上送 5 条原始事件（resolved 不落库），实际 %d", len(got))
+	}
+	if got[0].TurnID != "turn-1" || got[0].RunTurnID != "run-1" || got[0].ItemID != "item-1" ||
+		got[0].Method != string(rpcitem.ItemStarted) || got[0].Type != string(EventTypeNotification) {
+		t.Fatalf("item 原始事件不符: %+v", got[0])
+	}
+	if got[1].Method != string(rpcitem.ItemPlanDelta) || got[1].TurnID != "turn-1" ||
+		got[1].RunTurnID != "run-1" || got[1].ItemID != "" {
+		t.Fatalf("未映射的 delta 事件也应上送: %+v", got[1])
+	}
+	if got[2].Method != string(rpcitem.TurnStarted) || got[2].TurnID != "logical-2" || got[2].RunTurnID != "run-2" {
+		t.Fatalf("turn/started 应从 payload 补全逻辑 TurnID: %+v", got[2])
+	}
+	if got[3].Method != string(rpcitem.ItemStarted) || got[3].TurnID != "logical-2" ||
+		got[3].RunTurnID != "run-2" || got[3].ItemID != "item-2" {
+		t.Fatalf("后续事件应复用 run→root 映射: %+v", got[3])
+	}
+	if got[4].Method != string(rpcitem.NotificationMethodError) || got[4].Type != "" ||
+		got[4].ThreadID != "" || got[4].TurnID != "" {
+		t.Fatalf("error 通知原始事件不符: %+v", got[4])
 	}
 }

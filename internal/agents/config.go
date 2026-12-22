@@ -4,22 +4,24 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+
+	"github.com/kinwyb/buibuiCodex/internal/common"
 )
 
 // ManagerConfig 是 agents.Manager 的多 agent 配置及默认值来源。
 // Workspace 由上层注入，agent 的工作区为 <Workspace>/<agent name>。
 type ManagerConfig struct {
-	Providers   map[string]*ProviderConfig `json:"providers"`
-	Provider    string                     `json:"provider"`
-	Agent       string                     `json:"agent"`
-	Workspace   string                     `json:"-"`
-	Agents      []*AgentConfig             `json:"agents"`
-	MCP         []*MCPConfig               `json:"mcp"`
-	DockerImage string                     `json:"docker_image"`
+	Providers   map[string]*common.ProviderConfig `json:"providers"`
+	Provider    string                            `json:"provider"`
+	Agent       string                            `json:"agent"`
+	Workspace   string                            `json:"-"`
+	Agents      []*common.AgentConfig             `json:"agents"`
+	MCP         []*common.MCPConfig               `json:"mcp"`
+	DockerImage string                            `json:"docker_image"`
 }
 
 // GetAgent 获取指定名称的 agent 配置。
-func (cfg *ManagerConfig) GetAgent(name string) *AgentConfig {
+func (cfg *ManagerConfig) GetAgent(name string) *common.AgentConfig {
 	for _, agent := range cfg.Agents {
 		if agent != nil && agent.Name == name {
 			return agent
@@ -30,7 +32,7 @@ func (cfg *ManagerConfig) GetAgent(name string) *AgentConfig {
 
 // ResolveAgentConfig 解析 agent 的最终配置：处理 provider / model 默认值继承、
 // workspace 与 MCP 配置合并。返回的 AgentConfig 可直接交给具体 agent 实现。
-func (cfg *ManagerConfig) ResolveAgentConfig(name string) (*AgentConfig, error) {
+func (cfg *ManagerConfig) ResolveAgentConfig(name string) (*common.AgentConfig, error) {
 	agent := cfg.GetAgent(name)
 	if agent == nil {
 		return nil, fmt.Errorf("agent '%s' not found in config", name)
@@ -65,7 +67,7 @@ func (cfg *ManagerConfig) ResolveAgentConfig(name string) (*AgentConfig, error) 
 		description = fmt.Sprintf("Agent %s for general tasks", name)
 	}
 
-	mcpProviders := make(map[string]*MCPConfig, len(agent.MCPProvider)+len(cfg.MCP))
+	mcpProviders := make(map[string]*common.MCPConfig, len(agent.MCPProvider)+len(cfg.MCP))
 	for mcpName, server := range agent.MCPProvider {
 		if server == nil {
 			continue
@@ -82,7 +84,7 @@ func (cfg *ManagerConfig) ResolveAgentConfig(name string) (*AgentConfig, error) 
 		}
 		merged := *server
 		if override := mcpProviders[merged.Name]; override != nil {
-			merged.merger(override)
+			merged.Merge(override)
 		}
 		mcpProviders[server.Name] = &merged
 	}
@@ -92,7 +94,7 @@ func (cfg *ManagerConfig) ResolveAgentConfig(name string) (*AgentConfig, error) 
 		dockerImage = cfg.DockerImage
 	}
 
-	return &AgentConfig{
+	return &common.AgentConfig{
 		Name:         agent.Name,
 		Description:  description,
 		WorkSpace:    workspace,
@@ -104,61 +106,4 @@ func (cfg *ManagerConfig) ResolveAgentConfig(name string) (*AgentConfig, error) 
 		DockerImage:  dockerImage,
 		EnableMemory: agent.EnableMemory,
 	}, nil
-}
-
-// AgentConfig 单个 agent 的最终配置，由 ManagerConfig.ResolveAgentConfig 产出。
-type AgentConfig struct {
-	Name         string                `json:"name"`
-	Description  string                `json:"description"` // Agent 描述
-	ProviderName string                `json:"provider"`
-	Model        string                `json:"model"`
-	Mcp          []string              `json:"mcp,omitempty"` //mcp配置
-	MCPProvider  map[string]*MCPConfig `json:"mcp_provider,omitempty"`
-	DockerImage  string                `json:"docker_image"`
-	EnableMemory bool                  `json:"enable_memory"`
-	WorkSpace    string                `json:"-"` //agent工作区
-	Provider     *ProviderConfig       `json:"-"` //供应商配置
-	SkillDir     string                `json:"-"`
-}
-
-// ProviderConfig 供应商配置
-type ProviderConfig struct {
-	Provider     string `json:"provider"` // 可选：openai,anthropic
-	APIKey       string `json:"api_key"`
-	APIBaseURL   string `json:"api_base_url"`
-	DefaultModel string `json:"default_model"`
-}
-
-type MCPConfig struct {
-	Name string `json:"name"`
-	// Stdio 模式字段
-	Enabled bool              `json:"enabled,omitempty"`
-	Command string            `json:"command,omitempty"`
-	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	Auth    string            `json:"auth,omitempty"`
-	// HTTP/SSE 模式字段
-	URL     string            `json:"url,omitempty"`
-	Headers map[string]string `json:"http_headers,omitempty"`
-}
-
-func (m *MCPConfig) merger(s *MCPConfig) {
-	if s.Command != "" {
-		m.Command = s.Command
-	}
-	if len(s.Args) > 0 {
-		m.Args = s.Args
-	}
-	if s.Env != nil {
-		m.Env = s.Env
-	}
-	if s.Auth != "" {
-		m.Auth = s.Auth
-	}
-	if s.URL != "" {
-		m.URL = s.URL
-	}
-	if s.Headers != nil {
-		m.Headers = s.Headers
-	}
 }

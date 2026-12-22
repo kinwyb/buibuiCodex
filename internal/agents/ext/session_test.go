@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/db"
 )
@@ -374,5 +376,80 @@ func TestSessionExtensionPersistsRawCodexEvent(t *testing.T) {
 	if row.Type != "request" || row.Method != "item/tool/call" || row.RawData != raw ||
 		row.ThreadID != "th-1" || row.TurnID != "turn-1" || row.RunTurnID != "run-1" {
 		t.Fatalf("原始事件记录不符: %+v", row)
+	}
+}
+
+func TestSessionExtensionRecordRawEventPersistsAllAndCleansDeltas(t *testing.T) {
+	ctx := context.Background()
+	store := newTestSessionDB(t)
+	ext := NewSessionExtension(store)
+
+	startRaw := `{"threadId":"th-1","turnId":"tu-1","item":{"id":"item-1","type":"agentMessage","text":""}}`
+	deltaRaw := `{"threadId":"th-1","turnId":"tu-1","itemId":"item-1","delta":"你"}`
+	completeRaw := `{"threadId":"th-1","turnId":"tu-1","item":{"id":"item-1","type":"agentMessage","text":"你好"}}`
+	turnDoneRaw := `{"threadId":"th-1","turn":{"id":"tu-1","rootTurnId":"turn-1","status":"completed"}}`
+	errorRaw := `{"error":{"message":"boom"}}`
+
+	ext.RecordRawEvent(&common.RawEvent{
+		ThreadID: "th-1", TurnID: "turn-1", RunTurnID: "tu-1",
+		Type: "notification", Method: string(rpcitem.ItemStarted), RawData: startRaw, ItemID: "item-1",
+	})
+	ext.RecordRawEvent(&common.RawEvent{
+		ThreadID: "th-1", TurnID: "turn-1", RunTurnID: "tu-1",
+		Type: "notification", Method: string(rpcitem.ItemAgentMessageDelta), RawData: deltaRaw,
+	})
+	ext.RecordRawEvent(&common.RawEvent{
+		ThreadID: "th-1", TurnID: "turn-1", RunTurnID: "tu-1",
+		Type: "notification", Method: string(rpcitem.ItemCompleted), RawData: completeRaw, ItemID: "item-1",
+	})
+	ext.RecordRawEvent(&common.RawEvent{
+		ThreadID: "th-1", TurnID: "turn-1", RunTurnID: "tu-1",
+		Type: "notification", Method: string(rpcitem.TurnCompleted), RawData: turnDoneRaw,
+	})
+	ext.RecordRawEvent(&common.RawEvent{
+		Type: "", Method: string(rpcitem.NotificationMethodError), RawData: errorRaw,
+	})
+
+	rows, err := store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-1"}})
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("原始事件落库不符（delta 应在 item/completed 后清理）: %+v err=%v", rows, err)
+	}
+	if rows[0].Method != string(rpcitem.ItemStarted) || rows[1].Method != string(rpcitem.ItemCompleted) ||
+		rows[2].Method != string(rpcitem.TurnCompleted) {
+		t.Fatalf("原始事件顺序/内容不符: %+v", rows)
+	}
+	if rows[0].ID != stableLifecycleEventID("tu-1", "item-1", string(rpcitem.ItemStarted)) ||
+		rows[1].ID != stableLifecycleEventID("tu-1", "item-1", string(rpcitem.ItemCompleted)) ||
+		rows[2].ID != stableRawEventID("tu-1", string(rpcitem.TurnCompleted), turnDoneRaw) {
+		t.Fatalf("原始事件 ID 不符: %+v", rows)
+	}
+	if rows[2].ThreadID != "th-1" || rows[2].TurnID != "turn-1" || rows[2].RunTurnID != "tu-1" ||
+		rows[2].Type != "notification" || rows[2].RawData != turnDoneRaw {
+		t.Fatalf("turn/completed 原始记录不符: %+v", rows[2])
+	}
+
+	// error 通知没有 turn 归属，与旧版一致仍落库（TurnID 为空）
+	errorRows, err := store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{""}})
+	if err != nil || len(errorRows) != 1 || errorRows[0].Method != string(rpcitem.NotificationMethodError) ||
+		errorRows[0].Type != "" || errorRows[0].RawData != errorRaw {
+		t.Fatalf("error 通知原始记录不符: %+v err=%v", errorRows, err)
+	}
+
+	// 同一条 codex 事件再经 SupplementEvent 落库应幂等（事件 ID 相同）
+	state := newTestState("req-1", "s-1", "你好")
+	state.Input.Metadata.SetThreadID("th-1")
+	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
+	state.Input.Metadata.SetValue("codex_turn_id", "tu-1")
+	event := state.BuildEvent()
+	event.EventID = "item-1"
+	event.Metadata.SetValue("codex_event_type", "notification")
+	event.Metadata.SetValue("codex_event_method", string(rpcitem.ItemCompleted))
+	event.Metadata.SetValue("codex_thread_id", "th-1")
+	event.Metadata.SetValue("codex_raw_data", completeRaw)
+	ext.SupplementEvent(ctx, state, &fakeAgent{id: "codex"}, event)
+
+	rows, err = store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-1"}})
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("原始落库与扩展落库应幂等: %+v err=%v", rows, err)
 	}
 }

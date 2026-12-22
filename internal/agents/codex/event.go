@@ -15,15 +15,96 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
-// clientEvent 是 client 的默认事件回调，只处理不挂在具体 turn 上的全局通知。
-// 挂在 turn 上的事件会由 turn 订阅再分发一次，这里不能重复处理。
+// clientEvent 是 client 的默认事件回调：处理不挂在具体 turn 上的全局通知，
+// 并把所有原始协议事件交给落库通道（与旧版 clientEvent 的全量落库语义一致）。
 func (a *Agent) clientEvent(event *clientEvent) {
 	if event == nil {
 		return
 	}
 	if event.Method == string(rpcitem.ServerRequestResolved) {
 		a.serverRequestResolved(event)
+		return
 	}
+	a.persistRawEvent(event)
+}
+
+// persistRawEvent 把所有原始 codex 协议事件交给上层落库通道。
+// 不依赖 turn/thread 订阅与业务事件映射，未知 turn、迟到事件和 error 通知也能落库。
+func (a *Agent) persistRawEvent(event *clientEvent) {
+	handler := a.currentRawEventHandler()
+	if handler == nil || event == nil {
+		return
+	}
+	itemID := ""
+	if event.Method == string(rpcitem.ItemStarted) || event.Method == string(rpcitem.ItemCompleted) {
+		itemID = rawItemID(event)
+	}
+	handler(&common.RawEvent{
+		ThreadID:  event.ThreadID,
+		TurnID:    a.logicalTurnID(event),
+		RunTurnID: event.TurnID,
+		Type:      string(event.Type),
+		Method:    event.Method,
+		RawData:   string(event.RawData),
+		ItemID:    itemID,
+		Timestamp: time.Now(),
+	})
+	if event.Method == string(rpcitem.TurnCompleted) && event.TurnID != "" {
+		// 与旧版 turnRootMap 一致：turn 完成后回收映射。
+		a.runMu.Lock()
+		delete(a.turnRoots, event.TurnID)
+		a.runMu.Unlock()
+	}
+}
+
+// logicalTurnID 把实际 run turn ID 映射回首次问答的逻辑 TurnID（与旧 turnRootMap 一致）。
+func (a *Agent) logicalTurnID(event *clientEvent) string {
+	if event == nil {
+		return ""
+	}
+	runTurnID := event.TurnID
+	if runTurnID != "" {
+		a.runMu.Lock()
+		logical := a.turnRoots[runTurnID]
+		a.runMu.Unlock()
+		if logical != "" {
+			return logical
+		}
+	}
+	if event.Method == string(rpcitem.TurnStarted) || event.Method == string(rpcitem.TurnCompleted) {
+		var turnEvt rpcitem.TurnEvent
+		if err := json.Unmarshal(event.RawData, &turnEvt); err == nil && turnEvt.Turn.RootTurnID != "" {
+			logical := turnEvt.Turn.RootTurnID
+			if runTurnID != "" {
+				a.runMu.Lock()
+				if a.turnRoots == nil {
+					a.turnRoots = make(map[string]string)
+				}
+				a.turnRoots[runTurnID] = logical
+				a.runMu.Unlock()
+			}
+			return logical
+		}
+	}
+	return runTurnID
+}
+
+func rawItemID(event *clientEvent) string {
+	if event == nil {
+		return ""
+	}
+	if itemEvt, ok := event.Raw.(rpcitem.ItemLifecycleEvent); ok {
+		return itemEvt.Item.ID
+	}
+	var payload struct {
+		Item struct {
+			ID string `json:"id"`
+		} `json:"item"`
+	}
+	if len(event.RawData) > 0 && json.Unmarshal(event.RawData, &payload) == nil {
+		return payload.Item.ID
+	}
+	return ""
 }
 
 // turnEventHandler 把 codex turn 事件转成对外消息事件，并在 turn 结束时通知 Prompt。
@@ -50,9 +131,9 @@ func (a *Agent) turnEventHandler(state *common.AgentMessage, finish func(error))
 	}
 }
 
-// emitRawEvent 把只用于原始协议落库的 codex 事件交给上层扩展链路。
-// Type 留空：Manager 只执行扩展补充（SessionExtension 按 codex 元数据写 TurnEvent），
-// 不发布到总线，对应旧链路 clientEvent 的原始落库行为。
+// emitRawEvent 把需要上层扩展感知的 codex 事件（如 turn 边界、动态工具请求）交给扩展链路，
+// 用于绑定 TurnID / RunTurnID 及扩展侧补全。Type 留空：Manager 只执行扩展补充与幂等落库，
+// 不发布到总线；原始事件的全量落库由 clientEvent → RawEventHandler 负责。
 func (a *Agent) emitRawEvent(state *common.AgentMessage, notification *clientEvent, eventID string) {
 	if state == nil || state.EventHandler == nil || notification == nil {
 		return

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/internal/agents"
+	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/db"
 )
@@ -149,6 +150,7 @@ func NewEventReconcileExtension(store db.ISession, host AgentProvider, opts ...R
 }
 
 var _ agents.Background = (*EventReconcileExtension)(nil)
+var _ agents.RawEventRecorder = (*EventReconcileExtension)(nil)
 
 // Start 启动对账调度与启动扫描（Background 窗口）。
 func (e *EventReconcileExtension) Start(ctx context.Context) error {
@@ -189,6 +191,14 @@ func (e *EventReconcileExtension) Wait() {
 		return
 	}
 	e.wg.Wait()
+}
+
+// RecordRawEvent 在所有原始 turn/completed 到达时加入对账队列，与旧版 clientEvent 一致。
+func (e *EventReconcileExtension) RecordRawEvent(ev *common.RawEvent) {
+	if e == nil || ev == nil || ev.Method != string(rpcitem.TurnCompleted) {
+		return
+	}
+	e.Enqueue(ev.ThreadID, ev.TurnID, ev.RunTurnID)
 }
 
 // AfterPrompt 在普通轮次结束时把本轮加入对账队列，补齐运行期丢失的 completed 事件。

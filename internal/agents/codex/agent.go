@@ -14,7 +14,6 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/codex/proc"
 	"github.com/kinwyb/buibuiCodex/codex/proc/docker"
-	"github.com/kinwyb/buibuiCodex/internal/agents"
 	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/common"
@@ -32,7 +31,7 @@ var _ common.IAgent = (*Agent)(nil)
 // 上层通过输入消息的 thread_id 指定本轮使用的 thread；未指定时 Agent 新建 thread
 // 并把新 thread ID 回写到输入元数据，供上层绑定。
 type Agent struct {
-	cfg     *agents.AgentConfig
+	cfg     *common.AgentConfig
 	process proc.Process
 	tools   *tools.Registry
 
@@ -50,10 +49,15 @@ type Agent struct {
 	stopDrain       time.Duration
 	stopForceWait   time.Duration
 
-	// runMu 保护本地运行中的 turn 与挂起的服务端请求。
-	runMu   sync.Mutex
-	turns   map[string]*localTurn           // sessionID -> 运行中的 turn
-	pending map[string]*common.AgentMessage // 挂起的审批/询问 requestID -> 发起该请求的消息
+	// runMu 保护本地运行中的 turn、挂起的服务端请求与 run→root turn 映射。
+	runMu     sync.Mutex
+	turns     map[string]*localTurn           // sessionID -> 运行中的 turn
+	pending   map[string]*common.AgentMessage // 挂起的审批/询问 requestID -> 发起该请求的消息
+	turnRoots map[string]string               // runTurnID -> 逻辑 turn ID
+
+	// rawHandler 由 agents.Manager 注册时注入，用于全量原始协议事件落库。
+	rawHandlerMu sync.RWMutex
+	rawHandler   common.RawEventHandler
 }
 
 // localTurn 是本地正在运行的一个 turn。
@@ -64,12 +68,13 @@ type localTurn struct {
 }
 
 // NewAgent 创建 Agent
-func NewAgent(cfg *agents.AgentConfig) *Agent {
+func NewAgent(cfg *common.AgentConfig) *Agent {
 	a := &Agent{
 		cfg:           cfg,
 		tools:         tools.NewRegistry(),
 		turns:         make(map[string]*localTurn),
 		pending:       make(map[string]*common.AgentMessage),
+		turnRoots:     make(map[string]string),
 		stopDrain:     30 * time.Second,
 		stopForceWait: 5 * time.Second,
 	}
@@ -105,6 +110,19 @@ func (a *Agent) endTurn() {
 
 func (a *Agent) AgentID() string {
 	return a.cfg.Name
+}
+
+// SetRawEventHandler 注册原始协议事件回调（由 agents.Manager 注册时接入）。
+func (a *Agent) SetRawEventHandler(handler common.RawEventHandler) {
+	a.rawHandlerMu.Lock()
+	a.rawHandler = handler
+	a.rawHandlerMu.Unlock()
+}
+
+func (a *Agent) currentRawEventHandler() common.RawEventHandler {
+	a.rawHandlerMu.RLock()
+	defer a.rawHandlerMu.RUnlock()
+	return a.rawHandler
 }
 
 // RegisterTool 在指定命名空间下注册本地动态工具，模型通过 item/tool/call 调用。
@@ -391,6 +409,12 @@ func (a *Agent) Prompt(ctx context.Context, state *common.AgentMessage) error {
 	}
 	meta.SetValue("codex_turn_id", turn.TurnID())
 	meta.SetValue("codex_root_turn_id", rootTurnID)
+	a.runMu.Lock()
+	if a.turnRoots == nil {
+		a.turnRoots = make(map[string]string)
+	}
+	a.turnRoots[turn.TurnID()] = rootTurnID
+	a.runMu.Unlock()
 
 	lt := &localTurn{thread: thread, turn: turn, state: state}
 	a.registerTurn(state.SessionID, lt)
@@ -638,6 +662,7 @@ func (a *Agent) Stop() error {
 	a.runMu.Lock()
 	clear(a.turns)
 	clear(a.pending)
+	clear(a.turnRoots)
 	a.runMu.Unlock()
 	if forced {
 		errs = append(errs, errAgentStopping)

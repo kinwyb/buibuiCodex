@@ -80,6 +80,8 @@ func (a *fakeAgent) Cancel(context.Context, string) error { return nil }
 
 func (a *fakeAgent) Stop() error { return nil }
 
+func (a *fakeAgent) SetRawEventHandler(common.RawEventHandler) {}
+
 func (a *fakeAgent) answerCalls() []fakeAnswer {
 	a.mu.Lock()
 	defer a.mu.Unlock()

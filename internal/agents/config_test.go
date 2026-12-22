@@ -3,6 +3,8 @@ package agents
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/kinwyb/buibuiCodex/internal/common"
 )
 
 func TestManagerConfigResolveAgentConfigAppliesDefaults(t *testing.T) {
@@ -10,7 +12,7 @@ func TestManagerConfigResolveAgentConfigAppliesDefaults(t *testing.T) {
 		Workspace:   "/ws",
 		Provider:    "openai",
 		DockerImage: "codex:latest",
-		Providers: map[string]*ProviderConfig{
+		Providers: map[string]*common.ProviderConfig{
 			"openai": {
 				Provider:     "openai",
 				APIKey:       "key",
@@ -18,7 +20,7 @@ func TestManagerConfigResolveAgentConfigAppliesDefaults(t *testing.T) {
 				DefaultModel: "gpt-test",
 			},
 		},
-		Agents: []*AgentConfig{{Name: "codex"}},
+		Agents: []*common.AgentConfig{{Name: "codex"}},
 	}
 
 	resolved, err := cfg.ResolveAgentConfig("codex")
@@ -46,18 +48,18 @@ func TestManagerConfigResolveAgentConfigMergesMCPOverrides(t *testing.T) {
 	cfg := &ManagerConfig{
 		Workspace: "/ws",
 		Provider:  "p",
-		Providers: map[string]*ProviderConfig{
+		Providers: map[string]*common.ProviderConfig{
 			"p": {DefaultModel: "m"},
 		},
-		MCP: []*MCPConfig{
+		MCP: []*common.MCPConfig{
 			{Name: "orders", Enabled: true, Command: "global-cmd"},
 			{Name: "disabled", Enabled: false, Command: "disabled-cmd"},
 			{Name: "filtered", Enabled: true, Command: "filtered-cmd"},
 		},
-		Agents: []*AgentConfig{{
+		Agents: []*common.AgentConfig{{
 			Name: "codex",
 			Mcp:  []string{"orders"},
-			MCPProvider: map[string]*MCPConfig{
+			MCPProvider: map[string]*common.MCPConfig{
 				"orders": {Args: []string{"--from-agent"}, Headers: map[string]string{"X-Agent": "1"}},
 			},
 		}},
@@ -82,15 +84,15 @@ func TestManagerConfigResolveAgentConfigRejectsMissingDefaults(t *testing.T) {
 	if _, err := (&ManagerConfig{
 		Workspace: "/ws",
 		Provider:  "missing",
-		Agents:    []*AgentConfig{{Name: "codex"}},
+		Agents:    []*common.AgentConfig{{Name: "codex"}},
 	}).ResolveAgentConfig("codex"); err == nil {
 		t.Fatal("provider 不存在时应报错")
 	}
 	if _, err := (&ManagerConfig{
 		Workspace: "/ws",
 		Provider:  "p",
-		Providers: map[string]*ProviderConfig{"p": {}},
-		Agents:    []*AgentConfig{{Name: "codex"}},
+		Providers: map[string]*common.ProviderConfig{"p": {}},
+		Agents:    []*common.AgentConfig{{Name: "codex"}},
 	}).ResolveAgentConfig("codex"); err == nil {
 		t.Fatal("缺少 model 且 provider 无默认模型时应报错")
 	}

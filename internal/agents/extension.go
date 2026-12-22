@@ -46,6 +46,12 @@ type Extension interface {
 	OnCancel(ctx context.Context, state *common.AgentMessage, agent common.IAgent)
 }
 
+// RawEventRecorder 由负责原始协议事件落库的扩展实现。
+// Manager 会把 agent 上报的原始事件按扩展注册顺序分发给这些扩展。
+type RawEventRecorder interface {
+	RecordRawEvent(event *common.RawEvent)
+}
+
 // Background 是扩展可选的后台生命周期窗口（如会话恢复扫描）。
 //
 // Manager.Start 时调用 Start 启动后台任务；Manager.Stop 时先调用 BeginStop
