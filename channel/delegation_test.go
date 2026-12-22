@@ -7,10 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/twinrunner"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -87,7 +86,7 @@ func (f *fakeApprovalResolver) ResolveUIApproval(channel, chatID, senderID strin
 }
 
 func TestManagerInjectsDelegatorIntoChannelFactories(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	factory := &delegatorProbeFactory{}
 	RegisterFactory(factory)
@@ -109,7 +108,7 @@ func TestManagerInjectsDelegatorIntoChannelFactories(t *testing.T) {
 }
 
 func TestBaseChannelResolvesUIApprovalWithChannelName(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	resolver := &fakeApprovalResolver{}
 	source := &textSenderChannel{
@@ -128,7 +127,7 @@ func TestBaseChannelResolvesUIApprovalWithChannelName(t *testing.T) {
 }
 
 func TestManagerRoutesDelegatedTextToSourceChannel(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	manager := NewManager(msgBus)
 	target := &textSenderChannel{
@@ -146,7 +145,7 @@ func TestManagerRoutesDelegatedTextToSourceChannel(t *testing.T) {
 }
 
 func TestManagerSwitchesDigitalTwinAtRuntime(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	manager := NewManager(msgBus)
 	target := &textSenderChannel{
@@ -165,7 +164,7 @@ func TestManagerSwitchesDigitalTwinAtRuntime(t *testing.T) {
 }
 
 func TestManagerAppliesDigitalTwinPolicyAtRuntime(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	manager := NewManager(msgBus)
 	delegator := &fakeDelegator{}
@@ -202,7 +201,7 @@ func TestManagerAppliesDigitalTwinPolicyAtRuntime(t *testing.T) {
 }
 
 func TestBaseChannelDelegatesNormalizedMessageWithMedia(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	delegator := &fakeDelegator{}
 	source := &textSenderChannel{
@@ -251,7 +250,7 @@ func TestBaseChannelDelegatesNormalizedMessageWithMedia(t *testing.T) {
 }
 
 func TestBaseChannelRejectsGroupDigitalTwinMessage(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	delegator := &fakeDelegator{}
 	source := &textSenderChannel{
@@ -305,7 +304,7 @@ func TestBaseChannelRejectsIneligibleDigitalTwinSender(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msgBus := bus.NewMessageBus(4)
+			msgBus := common.NewMessageBus(4)
 			defer msgBus.Close()
 			delegator := &fakeDelegator{}
 			source := &textSenderChannel{
@@ -334,14 +333,14 @@ func TestBaseChannelRejectsIneligibleDigitalTwinSender(t *testing.T) {
 }
 
 func TestBaseChannelKeepsChannelEventInNormalFlow(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	delegator := &fakeDelegator{}
 	source := &textSenderChannel{
 		BaseChannel: NewChannelBase("wxcom:work", "bot-1", BaseChannelConfig{Enabled: true}, msgBus, ""),
 	}
 	source.ConfigureDigitalTwin(delegator, nil, source, DigitalTwinPolicy{Enabled: true})
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -360,18 +359,19 @@ func TestBaseChannelKeepsChannelEventInNormalFlow(t *testing.T) {
 	if delegator.calls != 0 {
 		t.Fatalf("渠道事件不应委派，实际 %d", delegator.calls)
 	}
-	select {
-	case got := <-sub.Channel:
-		if got.Content != "用户反馈事件" {
-			t.Fatalf("普通流程收到的事件不正确: %+v", got)
-		}
-	case <-time.After(time.Second):
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), time.Second)
+	got, ok := sub.Consume(waitCtx)
+	waitCancel()
+	if !ok {
 		t.Fatal("渠道事件应继续进入普通流程")
+	}
+	if got.Content != "用户反馈事件" {
+		t.Fatalf("普通流程收到的事件不正确: %+v", got)
 	}
 }
 
 func TestBaseChannelStopPrefersActiveDigitalTwinTask(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	delegator := &fakeDelegator{cancelHandled: true}
 	canceller := &recordingCanceller{}
@@ -403,7 +403,7 @@ func TestBaseChannelStopPrefersActiveDigitalTwinTask(t *testing.T) {
 }
 
 func TestBaseChannelStopFallsBackToNormalSession(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	delegator := &fakeDelegator{cancelHandled: false}
 	canceller := &recordingCanceller{}
@@ -434,10 +434,10 @@ func TestDigitalTwinErrorText(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"delegation disabled", delegation.ErrDelegationDisabled, "数字分身未启用"},
-		{"identity invalid", delegation.ErrIdentityInvalid, "未找到你的 Web 账号绑定，请联系管理员"},
-		{"target unavailable", delegation.ErrTargetUnavailable, "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"},
-		{"mode unsupported", delegation.ErrExecutorModeUnsupported, "当前在线数字分身不支持可操作模式，请刷新 Web 系统后重试"},
+		{"delegation disabled", messages.ErrDelegationDisabled, "数字分身未启用"},
+		{"identity invalid", messages.ErrIdentityInvalid, "未找到你的 Web 账号绑定，请联系管理员"},
+		{"target unavailable", messages.ErrTargetUnavailable, "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"},
+		{"mode unsupported", messages.ErrExecutorModeUnsupported, "当前在线数字分身不支持可操作模式，请刷新 Web 系统后重试"},
 		{"token unavailable", twinrunner.ErrTokenUnavailable, "数字分身暂时不可用，请稍后再试"},
 		{"runner unavailable wrapped", fmt.Errorf("open: %w", twinrunner.ErrRunnerUnavailable), "数字分身启动失败，请稍后再试"},
 		{"runner open failed", twinrunner.ErrRunnerOpenFailed, "数字分身启动失败，请稍后再试"},

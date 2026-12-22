@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -37,7 +37,7 @@ func (f *recordingPreflow) calls() []*preflow.Request {
 	return append([]*preflow.Request(nil), f.reqs...)
 }
 
-func newPreflowRegistry(msgBus *bus.MessageBus, pf Preflow) (*Registry, *conn.Hub) {
+func newPreflowRegistry(msgBus *common.MessageBus, pf Preflow) (*Registry, *conn.Hub) {
 	hub := conn.NewHub()
 	return NewRegistry(Deps{
 		Bus:          msgBus,
@@ -49,7 +49,7 @@ func newPreflowRegistry(msgBus *bus.MessageBus, pf Preflow) (*Registry, *conn.Hu
 	}), hub
 }
 
-func consumeInput(t *testing.T, sub *bus.InboundSubscription) *messages.InputMessage {
+func consumeInput(t *testing.T, sub common.InputMessageSubscriber) *messages.InputMessage {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -61,9 +61,9 @@ func consumeInput(t *testing.T, sub *bus.InboundSubscription) *messages.InputMes
 }
 
 func TestChatSendPreflowAnnotatesContent(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -123,8 +123,8 @@ func TestChatSendPreflowKeepsMessageUntouched(t *testing.T) {
 		"实现返回空": nil,
 	}
 	for name, res := range cases {
-		msgBus := bus.NewMessageBus(4)
-		sub, err := msgBus.SubscribeInput()
+		msgBus := common.NewMessageBus(4)
+		sub, err := msgBus.SubInputMessage()
 		if err != nil {
 			t.Fatalf("订阅失败: %v", err)
 		}
@@ -145,9 +145,9 @@ func TestChatSendPreflowKeepsMessageUntouched(t *testing.T) {
 
 // 未配置决策模型时（Deps.Preflow 为空）走的是原来的路径
 func TestChatSendWithoutPreflow(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅失败: %v", err)
 	}

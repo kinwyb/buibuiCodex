@@ -183,6 +183,9 @@ func (b *MessageBus) RemoveSyncEventHandler(channel string) error {
 
 // SyncEvent 同步消息处理,tp消息类型
 func (b *MessageBus) SyncEvent(ctx context.Context, tp messages.SyncEventType, msg *messages.Event) (*messages.InputMessage, error) {
+	if msg == nil || msg.Sender == nil {
+		return nil, ChannelSyncHandlerNotExist
+	}
 	b.mu.RLock()
 	handler := b.syncEventHandler[msg.Sender.Channel]
 	b.mu.RUnlock()

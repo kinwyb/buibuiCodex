@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -17,27 +16,30 @@ const (
 )
 
 // ValidateDelegationRequest 校验委派请求的公共入参。
-func ValidateDelegationRequest(req messages.DelegationRequest) error {
+func ValidateDelegationRequest(req *messages.DelegationRequest) error {
+	if req == nil {
+		return messages.ErrContentRequired
+	}
 	if strings.TrimSpace(req.UserID) == "" {
-		return delegation.ErrIdentityInvalid
+		return messages.ErrIdentityInvalid
 	}
 	if strings.TrimSpace(req.Content) == "" {
-		return delegation.ErrContentRequired
+		return messages.ErrContentRequired
 	}
 	mode := req.Mode
 	if mode == "" {
 		mode = messages.DelegationModeRead
 	}
 	if !mode.Valid() {
-		return delegation.ErrExecutorModeUnsupported
+		return messages.ErrExecutorModeUnsupported
 	}
 	return nil
 }
 
 // Delegate 将一个通用委派任务投递给在线 Web 执行器并进入 Manager 输入流程。
-func (s *Server) Delegate(ctx context.Context, req messages.DelegationRequest) (*messages.DelegationResult, error) {
+func (s *Server) Delegate(ctx context.Context, req *messages.DelegationRequest) (*messages.DelegationResult, error) {
 	if !s.delegationEnabled.Load() {
-		return nil, delegation.ErrDelegationDisabled
+		return nil, messages.ErrDelegationDisabled
 	}
 	if err := ValidateDelegationRequest(req); err != nil {
 		return nil, err
@@ -45,14 +47,14 @@ func (s *Server) Delegate(ctx context.Context, req messages.DelegationRequest) (
 	content := strings.TrimSpace(req.Content)
 	executor, ok := s.hub.ActiveExecutor(req.UserID)
 	if !ok {
-		return nil, delegation.ErrTargetUnavailable
+		return nil, messages.ErrTargetUnavailable
 	}
 	mode := req.Mode
 	if mode == "" {
 		mode = messages.DelegationModeRead
 	}
 	if mode == messages.DelegationModeAction && messages.DelegationMode(executor.Mode) != messages.DelegationModeAction {
-		return nil, delegation.ErrExecutorModeUnsupported
+		return nil, messages.ErrExecutorModeUnsupported
 	}
 	if s.opts.Bus == nil {
 		return nil, errors.New("delegation message bus is unavailable")
@@ -87,22 +89,26 @@ func (s *Server) Delegate(ctx context.Context, req messages.DelegationRequest) (
 			Origin:   &origin,
 		},
 	}
-	task := &delegatedTask{
-		ReqID:     taskID,
-		UserID:    req.UserID,
-		SessionID: executor.SessionID,
-		TargetID:  executor.TargetID,
-		Origin:    req.Origin,
-	}
-	s.trackDelegatedTask(task)
-	if err := s.opts.Bus.PublishInput(ctx, msg); err != nil {
-		s.dropDelegatedTask(taskID)
+	if err := s.opts.Bus.PushInptMessage(ctx, msg); err != nil {
 		return nil, fmt.Errorf("publish delegated input: %w", err)
 	}
-	s.startDelegatedTask(task)
 	return &messages.DelegationResult{
 		TaskID:    taskID,
 		SessionID: executor.SessionID,
 		AckText:   "已转给在线数字分身，正在执行",
 	}, nil
+}
+
+// CancelLatest 取消来源会话最近创建的活动委派任务。
+// 任务状态由 internal/delegation.Manager 统一维护，这里透传以便作为执行器兜底。
+func (s *Server) CancelLatest(ctx context.Context, _ messages.ExecutorType, origin messages.DelegationOrigin) (bool, error) {
+	if s.opts.DelegationTasks == nil {
+		return false, nil
+	}
+	return s.opts.DelegationTasks.CancelLatest(ctx, origin)
+}
+
+// HasActiveDelegatedTask 返回用户是否有尚未结束的数字分身任务。
+func (s *Server) HasActiveDelegatedTask(userID string) bool {
+	return s.opts.DelegationTasks != nil && s.opts.DelegationTasks.HasActiveTask(userID)
 }

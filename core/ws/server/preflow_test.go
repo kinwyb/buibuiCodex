@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/decision"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -85,7 +85,7 @@ func replyUI(t *testing.T, conn *websocket.Conn, reqEnv *protocol.Envelope, data
 	}
 }
 
-func consumeInput(t *testing.T, sub *bus.InboundSubscription) *messages.InputMessage {
+func consumeInput(t *testing.T, sub common.InputMessageSubscriber) *messages.InputMessage {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -98,9 +98,9 @@ func consumeInput(t *testing.T, sub *bus.InboundSubscription) *messages.InputMes
 
 func TestPreflowOpensPageAndEntryBeforeAgent(t *testing.T) {
 	yes := true
-	msgBus := bus.NewMessageBus(16)
+	msgBus := common.NewMessageBus(16)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -196,9 +196,9 @@ func TestPreflowOpensPageAndEntryBeforeAgent(t *testing.T) {
 // 模型选空白项时消息必须原样进 agent
 func TestPreflowFallsThroughOnBlankChoice(t *testing.T) {
 	yes := true
-	msgBus := bus.NewMessageBus(8)
+	msgBus := common.NewMessageBus(8)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅失败: %v", err)
 	}
@@ -239,9 +239,9 @@ func TestPreflowFallsThroughOnBlankChoice(t *testing.T) {
 
 // 没配 page_router 时不应发起任何界面请求
 func TestPreflowDisabledByDefault(t *testing.T) {
-	msgBus := bus.NewMessageBus(8)
+	msgBus := common.NewMessageBus(8)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅失败: %v", err)
 	}

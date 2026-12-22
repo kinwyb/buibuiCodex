@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
@@ -42,7 +41,7 @@ func (a *blockingManagerAgent) Stop() error {
 }
 
 func TestManagerStopRejectsNewMessagesWhileDraining(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	manager := NewManager(msgBus, db.NewData(nil))
 	agent := &blockingManagerAgent{
 		started: make(chan struct{}),
@@ -52,7 +51,7 @@ func TestManagerStopRejectsNewMessagesWhileDraining(t *testing.T) {
 	if err := manager.Start(context.Background()); err != nil {
 		t.Fatalf("启动 Manager 失败: %v", err)
 	}
-	if err := msgBus.PublishInput(context.Background(), &messages.InputMessage{ID: "first", Content: "hello", Sender: &messages.Sender{Channel: "probe", AccountID: "a", SenderID: "u", ChatID: "c"}}); err != nil {
+	if err := msgBus.PushInptMessage(context.Background(), &messages.InputMessage{ID: "first", Content: "hello", Sender: &messages.Sender{Channel: "probe", AccountID: "a", SenderID: "u", ChatID: "c"}}); err != nil {
 		t.Fatalf("发布首条消息失败: %v", err)
 	}
 	select {
@@ -68,7 +67,7 @@ func TestManagerStopRejectsNewMessagesWhileDraining(t *testing.T) {
 	}()
 	time.Sleep(30 * time.Millisecond)
 
-	if err := msgBus.PublishInput(context.Background(), &messages.InputMessage{ID: "second", Content: "again", Sender: &messages.Sender{Channel: "probe", AccountID: "a", SenderID: "u", ChatID: "c"}}); err != nil {
+	if err := msgBus.PushInptMessage(context.Background(), &messages.InputMessage{ID: "second", Content: "again", Sender: &messages.Sender{Channel: "probe", AccountID: "a", SenderID: "u", ChatID: "c"}}); err != nil {
 		t.Fatalf("总线仍可发布消息，但不应被处理: %v", err)
 	}
 	time.Sleep(80 * time.Millisecond)

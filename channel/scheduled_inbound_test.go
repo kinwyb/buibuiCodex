@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestScheduledInboundStopContentIsNotTreatedAsStopCommand(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestScheduledInboundStopContentIsNotTreatedAsStopCommand(t *testing.T) {
 }
 
 func TestManagerPublishInboundRepliesWhenSenderNotAllowed(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	manager := NewManager(msgBus)
 	source := &textSenderChannel{

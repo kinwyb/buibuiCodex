@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -24,7 +23,7 @@ type StreamBuffer struct {
 	doneFunc      StreamDoneFunc
 	ctx           context.Context
 	cancel        context.CancelFunc
-	streamingMode bus.StreamingMode
+	streamingMode messages.StreamingMode
 }
 
 // replyBuffer 单个 ReplyTo 的缓冲
@@ -40,11 +39,11 @@ type replyBuffer struct {
 }
 
 // NewStreamBuffer 创建 StreamBuffer
-func NewStreamBuffer(streamingMode bus.StreamingMode, sendFunc StreamSender) *StreamBuffer {
+func NewStreamBuffer(streamingMode messages.StreamingMode, sendFunc StreamSender) *StreamBuffer {
 	return NewStreamBufferWithDone(streamingMode, sendFunc, nil)
 }
 
-func NewStreamBufferWithDone(streamingMode bus.StreamingMode, sendFunc StreamSender, doneFunc StreamDoneFunc) *StreamBuffer {
+func NewStreamBufferWithDone(streamingMode messages.StreamingMode, sendFunc StreamSender, doneFunc StreamDoneFunc) *StreamBuffer {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &StreamBuffer{
 		buffers:       make(map[string]*replyBuffer),
@@ -74,7 +73,7 @@ func (b *StreamBuffer) Push(event *messages.Event) {
 			return
 		}
 		// 首条消息：从 metadata 获取流式模式
-		isAccumulate := b.streamingMode == bus.StreamingModeAccumulate
+		isAccumulate := b.streamingMode == messages.StreamingModeAccumulate
 		rb = &replyBuffer{
 			key:            key,
 			latest:         event,

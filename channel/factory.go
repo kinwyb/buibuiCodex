@@ -3,8 +3,8 @@ package channel
 import (
 	"context"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 )
 
 // Factory Channel 工厂接口
@@ -22,7 +22,7 @@ type Factory interface {
 
 // CommonParams 创建 Channel 的公共参数
 type CommonParams struct {
-	Bus              *bus.MessageBus
+	Bus              *common.MessageBus
 	Canceller        Canceller
 	Delegator        Delegator
 	ApprovalResolver ApprovalResolver

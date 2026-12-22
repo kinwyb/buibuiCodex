@@ -4,14 +4,14 @@ import (
 	"context"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestManagerPublishInboundRoutesToRegisteredChannel(t *testing.T) {
-	msgBus := bus.NewMessageBus(8)
+	msgBus := common.NewMessageBus(8)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatal(err)
 	}

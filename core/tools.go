@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
@@ -20,12 +19,12 @@ import (
 // SendFileTool 发送文件工具
 // 允许 LLM 调用工具发送文件给用户
 type SendFileTool struct {
-	bus    *bus.MessageBus
+	bus    *common.MessageBus
 	mapper *files.PathMapper
 }
 
 // NewSendFileTool 创建发送文件工具
-func NewSendFileTool(bus *bus.MessageBus, mapper *files.PathMapper) *SendFileTool {
+func NewSendFileTool(bus *common.MessageBus, mapper *files.PathMapper) *SendFileTool {
 	return &SendFileTool{
 		bus:    bus,
 		mapper: mapper,
@@ -106,7 +105,7 @@ func (t *SendFileTool) Execute(ctx context.Context, state *common.AgentMessage, 
 		},
 	}
 	sendFile := func(target *messages.Event) (string, error) {
-		resp, err := t.bus.SyncMessage(ctx, messages.SyncEventTypeSendFile, target)
+		resp, err := t.bus.SyncEvent(ctx, messages.SyncEventTypeSendFile, target)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", target.Sender.Channel, err)
 		}

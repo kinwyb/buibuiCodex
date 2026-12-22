@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/codex/cdm"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
@@ -26,6 +25,11 @@ type SessionStatus struct {
 // Busy 表示会话正在运行或仍有待处理消息。
 func (s SessionStatus) Busy() bool {
 	return s.Running || s.Pending > 0
+}
+
+// inboundFilter 可选的入站前置过滤器：返回 true 表示消息已被消费，不再进入常规调度。
+type inboundFilter interface {
+	filterInbound(ctx context.Context, msg *messages.InputMessage) bool
 }
 
 type sessionHandler interface {
@@ -53,7 +57,7 @@ type sessionSequence struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
 	wg              sync.WaitGroup
-	inBoundSub      *bus.InboundSubscription //输入消息订阅
+	inBoundSub      common.InputMessageSubscriber //输入消息订阅
 	runningMu       sync.RWMutex
 	runningSessions map[string]string // sessionID -> reqID
 	// 并发控制
@@ -85,7 +89,7 @@ func (s *sessionSequence) agentUIEventSteer(context.Context, *common.AgentMessag
 	return false
 }
 
-func newSessionSequence(ctx context.Context, inputSub *bus.InboundSubscription) *sessionSequence {
+func newSessionSequence(ctx context.Context, inputSub common.InputMessageSubscriber) *sessionSequence {
 	nctx, cancel := context.WithCancel(ctx)
 	return &sessionSequence{
 		ctx:             nctx,
@@ -121,6 +125,9 @@ func (s *sessionSequence) Start(handler sessionHandler) error {
 		msg, ok := s.inBoundSub.Consume(s.ctx)
 		if !ok {
 			return nil
+		}
+		if f, ok := s.handler.(inboundFilter); ok && f.filterInbound(s.ctx, msg) {
+			continue
 		}
 		if msg.Content != "" {
 			cmd := cdm.CommandParse(msg.Content)

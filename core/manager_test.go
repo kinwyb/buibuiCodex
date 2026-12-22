@@ -11,9 +11,9 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/channel"
 	_ "github.com/kinwyb/buibuiCodex/channel/wxcom"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -34,7 +34,7 @@ func TestNewManager(t *testing.T) {
 		slog.Error("load config failed: ", "error", err)
 		return
 	}
-	msgBus := bus.NewMessageBus(100)
+	msgBus := common.NewMessageBus(100)
 
 	channel := channel.NewManager(msgBus)
 	err = channel.InitializeFromConfig(ctx, cfg.Channels)
@@ -61,7 +61,7 @@ func TestNewManager(t *testing.T) {
 		return
 	}
 	go func() {
-		echan, err := msgBus.SubscribeEvent()
+		echan, err := msgBus.SubEvent()
 		if err != nil {
 			slog.Error("msgBus.SubscribeEvent failed", "error", err)
 			return
@@ -116,7 +116,7 @@ func TestNewManager(t *testing.T) {
 	//	Content:   "获取当前用户的ID，使用get_user_id工具,并介绍你的身份",
 	//	Timestamp: time.Now(),
 	//}
-	//err = msgBus.PublishInput(ctx, input)
+	//err = msgBus.PushInptMessage(ctx, input)
 	//if err != nil {
 	//	slog.Error("msgBus.PublishInput failed", "error", err)
 	//	return

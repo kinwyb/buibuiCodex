@@ -13,11 +13,10 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/core/ws/server"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	delegationtypes "github.com/kinwyb/buibuiCodex/internal/delegation"
 )
@@ -33,7 +32,7 @@ func TestExecutorUsesActiveExecutorWithoutCallingRunner(t *testing.T) {
 	}))
 	t.Cleanup(runner.Close)
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +48,7 @@ func TestExecutorUsesActiveExecutorWithoutCallingRunner(t *testing.T) {
 		ReadyTimeout:   time.Second,
 		RequestTimeout: time.Second,
 	})
-	result, err := exec.Delegate(context.Background(), messages.DelegationRequest{
+	result, err := exec.Delegate(context.Background(), &messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询今天的订单",
 		Mode:    messages.DelegationModeRead,
@@ -78,7 +77,7 @@ func TestExecutorUsesActiveExecutorWithoutCallingRunner(t *testing.T) {
 
 func TestExecutorOpensRunnerAndDelegates(t *testing.T) {
 	wsServer, port, msgBus := startTwinRunnerWSServer(t, true)
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +117,7 @@ func TestExecutorOpensRunnerAndDelegates(t *testing.T) {
 	}
 	resultCh := make(chan delegateResult, 1)
 	go func() {
-		result, err := exec.Delegate(context.Background(), messages.DelegationRequest{
+		result, err := exec.Delegate(context.Background(), &messages.DelegationRequest{
 			UserID:  "u1",
 			Content: "查询今天的订单",
 			Mode:    messages.DelegationModeRead,
@@ -189,7 +188,7 @@ func TestExecutorRejectsDisabledAndInvalidRequests(t *testing.T) {
 		RequestTimeout: time.Second,
 	})
 	validReq := messages.DelegationRequest{UserID: "u1", Content: "q", Mode: messages.DelegationModeRead}
-	if _, err := exec.Delegate(context.Background(), validReq); !errors.Is(err, delegation.ErrDelegationDisabled) {
+	if _, err := exec.Delegate(context.Background(), &validReq); !errors.Is(err, messages.ErrDelegationDisabled) {
 		t.Fatalf("disabled error = %v, want ErrDelegationDisabled", err)
 	}
 
@@ -209,13 +208,13 @@ func TestExecutorRejectsDisabledAndInvalidRequests(t *testing.T) {
 		req  messages.DelegationRequest
 		want error
 	}{
-		{"empty user", messages.DelegationRequest{Content: "q"}, delegation.ErrIdentityInvalid},
-		{"empty content", messages.DelegationRequest{UserID: "u1"}, delegation.ErrContentRequired},
-		{"invalid mode", messages.DelegationRequest{UserID: "u1", Content: "q", Mode: "write"}, delegation.ErrExecutorModeUnsupported},
+		{"empty user", messages.DelegationRequest{Content: "q"}, messages.ErrIdentityInvalid},
+		{"empty content", messages.DelegationRequest{UserID: "u1"}, messages.ErrContentRequired},
+		{"invalid mode", messages.DelegationRequest{UserID: "u1", Content: "q", Mode: "write"}, messages.ErrExecutorModeUnsupported},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := exec.Delegate(context.Background(), tt.req); !errors.Is(err, tt.want) {
+			if _, err := exec.Delegate(context.Background(), &tt.req); !errors.Is(err, tt.want) {
 				t.Fatalf("Delegate error = %v, want %v", err, tt.want)
 			}
 		})
@@ -259,7 +258,7 @@ func TestExecutorTokenFailureSkipsRunner(t *testing.T) {
 				ReadyTimeout:   time.Second,
 				RequestTimeout: time.Second,
 			})
-			_, err := exec.Delegate(context.Background(), messages.DelegationRequest{
+			_, err := exec.Delegate(context.Background(), &messages.DelegationRequest{
 				UserID:  "u1",
 				Content: "查询订单",
 				Mode:    messages.DelegationModeRead,
@@ -325,7 +324,7 @@ func TestExecutorPropagatesRunnerErrors(t *testing.T) {
 				ReadyTimeout:   time.Second,
 				RequestTimeout: timeout,
 			})
-			_, err := exec.Delegate(context.Background(), messages.DelegationRequest{
+			_, err := exec.Delegate(context.Background(), &messages.DelegationRequest{
 				UserID:  "u1",
 				Content: "查询订单",
 				Mode:    messages.DelegationModeRead,
@@ -373,7 +372,7 @@ func TestExecutorReadyTimeoutClosesRunnerPage(t *testing.T) {
 		ReadyTimeout:   30 * time.Millisecond,
 		RequestTimeout: time.Second,
 	})
-	_, err := exec.Delegate(context.Background(), messages.DelegationRequest{
+	_, err := exec.Delegate(context.Background(), &messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询订单",
 		Mode:    messages.DelegationModeRead,
@@ -405,7 +404,7 @@ func TestExecutorReadyTimeoutClosesRunnerPage(t *testing.T) {
 
 func TestExecutorSingleFlightForSameUser(t *testing.T) {
 	wsServer, port, msgBus := startTwinRunnerWSServer(t, true)
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +451,7 @@ func TestExecutorSingleFlightForSameUser(t *testing.T) {
 		Origin:  messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	}
 	go func() {
-		result, err := exec.Delegate(context.Background(), req)
+		result, err := exec.Delegate(context.Background(), &req)
 		results <- delegateResult{result: result, err: err}
 	}()
 	select {
@@ -461,7 +460,7 @@ func TestExecutorSingleFlightForSameUser(t *testing.T) {
 		t.Fatal("token 未被调用")
 	}
 	go func() {
-		result, err := exec.Delegate(context.Background(), req)
+		result, err := exec.Delegate(context.Background(), &req)
 		results <- delegateResult{result: result, err: err}
 	}()
 	time.Sleep(20 * time.Millisecond)
@@ -504,7 +503,7 @@ func TestExecutorSingleFlightForSameUser(t *testing.T) {
 		}
 	}
 
-	if _, err := exec.Delegate(context.Background(), req); err != nil {
+	if _, err := exec.Delegate(context.Background(), &req); err != nil {
 		t.Fatalf("后续 Delegate error = %v", err)
 	}
 	if openCalls.Load() != 1 {
@@ -550,7 +549,7 @@ func TestExecutorWaiterContextCancelDoesNotCancelEnsure(t *testing.T) {
 	}
 	leaderDone := make(chan error, 1)
 	go func() {
-		_, err := exec.Delegate(context.Background(), req)
+		_, err := exec.Delegate(context.Background(), &req)
 		leaderDone <- err
 	}()
 	<-tokenStarted
@@ -558,7 +557,7 @@ func TestExecutorWaiterContextCancelDoesNotCancelEnsure(t *testing.T) {
 	waiterCtx, cancelWaiter := context.WithCancel(context.Background())
 	waiterDone := make(chan error, 1)
 	go func() {
-		_, err := exec.Delegate(waiterCtx, req)
+		_, err := exec.Delegate(waiterCtx, &req)
 		waiterDone <- err
 	}()
 	time.Sleep(20 * time.Millisecond)
@@ -631,14 +630,14 @@ func TestExecutorLeaderContextCancelDoesNotCancelEnsure(t *testing.T) {
 	leaderCtx, cancelLeader := context.WithCancel(context.Background())
 	leaderDone := make(chan error, 1)
 	go func() {
-		_, err := exec.Delegate(leaderCtx, req)
+		_, err := exec.Delegate(leaderCtx, &req)
 		leaderDone <- err
 	}()
 	<-tokenStarted
 
 	waiterDone := make(chan error, 1)
 	go func() {
-		_, err := exec.Delegate(context.Background(), req)
+		_, err := exec.Delegate(context.Background(), &req)
 		waiterDone <- err
 	}()
 	time.Sleep(20 * time.Millisecond)
@@ -704,7 +703,7 @@ func TestEnsureReusesActiveExecutorInsideSingleflight(t *testing.T) {
 
 func TestExecutorSupersededByEmployeeBrowser(t *testing.T) {
 	wsServer, port, msgBus := startTwinRunnerWSServer(t, true)
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -747,7 +746,7 @@ func TestExecutorSupersededByEmployeeBrowser(t *testing.T) {
 	}
 	resultCh := make(chan delegateResult, 1)
 	go func() {
-		result, err := exec.Delegate(context.Background(), messages.DelegationRequest{
+		result, err := exec.Delegate(context.Background(), &messages.DelegationRequest{
 			UserID:  "u1",
 			Content: "查询今天的订单",
 			Mode:    messages.DelegationModeRead,
@@ -794,9 +793,9 @@ func TestExecutorSupersededByEmployeeBrowser(t *testing.T) {
 	}
 }
 
-func startTwinRunnerWSServer(t *testing.T, delegationEnabled bool) (*server.Server, int, *bus.MessageBus) {
+func startTwinRunnerWSServer(t *testing.T, delegationEnabled bool) (*server.Server, int, *common.MessageBus) {
 	t.Helper()
-	msgBus := bus.NewMessageBus(16)
+	msgBus := common.NewMessageBus(16)
 	t.Cleanup(func() { _ = msgBus.Close() })
 	port := freeTCPPort(t)
 	wsServer := server.New(server.Options{
@@ -974,9 +973,6 @@ func TestResumeDelegationReusesRunnerSession(t *testing.T) {
 	if tokenCalls.Load() != 0 || openCalls.Load() != 0 {
 		t.Fatalf("复用 runner 会话不应取 token/重新 open: token=%d open=%d", tokenCalls.Load(), openCalls.Load())
 	}
-	if !wsServer.HasActiveDelegatedTask("u1") {
-		t.Fatal("恢复后应重新登记委派任务")
-	}
 }
 
 func TestResumeDelegationOpensWhenRunnerSessionMissing(t *testing.T) {
@@ -1051,8 +1047,5 @@ func TestResumeDelegationOpensWhenRunnerSessionMissing(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("ResumeDelegation 未返回")
-	}
-	if !wsServer.HasActiveDelegatedTask("u1") {
-		t.Fatal("恢复后应重新登记委派任务")
 	}
 }

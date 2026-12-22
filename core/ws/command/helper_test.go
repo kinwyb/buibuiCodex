@@ -5,9 +5,9 @@ package command
 import (
 	"context"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -18,11 +18,11 @@ func (f fakeAgents) AgentSkills(context.Context, string) ([]messages.Skill, erro
 	return nil, nil
 }
 
-func newTestRegistry(msgBus *bus.MessageBus, agents AgentSource) (*Registry, *conn.Hub) {
+func newTestRegistry(msgBus *common.MessageBus, agents AgentSource) (*Registry, *conn.Hub) {
 	return newTestRegistryWithTurns(msgBus, agents, nil)
 }
 
-func newTestRegistryWithTurns(msgBus *bus.MessageBus, agents AgentSource, turns TurnReader) (*Registry, *conn.Hub) {
+func newTestRegistryWithTurns(msgBus *common.MessageBus, agents AgentSource, turns TurnReader) (*Registry, *conn.Hub) {
 	hub := conn.NewHub()
 	return NewRegistry(Deps{
 		Bus:          msgBus,

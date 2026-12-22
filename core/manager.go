@@ -14,7 +14,6 @@ import (
 	"uuid"
 
 	"github.com/kinwyb/buibuiCodex/codex/cdm"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/cron"
 	"github.com/kinwyb/buibuiCodex/core/db"
@@ -46,7 +45,7 @@ type AgentProcessHandler interface {
 type Manager struct {
 	agents          map[string]common.IAgent // agentID -> Agent
 	defaultAgent    common.IAgent            // 默认 Agent
-	bus             *bus.MessageBus
+	bus             *common.MessageBus
 	workspace       string // 工作区根目录
 	mu              sync.RWMutex
 	cancelCh        chan string // sessionID 取消信号 channel
@@ -66,10 +65,12 @@ type Manager struct {
 	// recoveryGate 关闭前各 Agent 不扫描待恢复对话，等 ws/runner 链路就绪后由 main 放行。
 	recoveryGate       <-chan struct{}
 	delegationRecovery delegation.Recovery
+	// inboundFilter 入站消息前置过滤器（如数字分身分流），返回 true 表示已被消费。
+	inboundFilter func(ctx context.Context, msg *messages.InputMessage) bool
 }
 
 // NewManager 创建 Agent 管理器
-func NewManager(msgBus *bus.MessageBus, dbStorage *db.Data) *Manager {
+func NewManager(msgBus *common.MessageBus, dbStorage *db.Data) *Manager {
 	if dbStorage == nil {
 		dbStorage = db.NewData(nil)
 	}
@@ -96,7 +97,7 @@ func (m *Manager) MarkInteractive(channel string) {
 }
 
 // MessageBus 消息总线
-func (m *Manager) MessageBus() *bus.MessageBus {
+func (m *Manager) MessageBus() *common.MessageBus {
 	return m.bus
 }
 
@@ -105,6 +106,21 @@ func (m *Manager) SetRecoveryGate(gate <-chan struct{}) {
 	m.mu.Lock()
 	m.recoveryGate = gate
 	m.mu.Unlock()
+}
+
+// SetInboundFilter 注入入站消息前置过滤器（如数字分身分流）。
+// 返回 true 表示消息已被消费，不再进入常规会话调度。
+func (m *Manager) SetInboundFilter(fn func(ctx context.Context, msg *messages.InputMessage) bool) {
+	m.mu.Lock()
+	m.inboundFilter = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) filterInbound(ctx context.Context, msg *messages.InputMessage) bool {
+	m.mu.RLock()
+	fn := m.inboundFilter
+	m.mu.RUnlock()
+	return fn != nil && fn(ctx, msg)
 }
 
 // SetDelegationRecovery 注入数字分身恢复协调器，必须在放行恢复门闩之前调用。
@@ -133,13 +149,13 @@ func (m *Manager) log(ctx context.Context, level, source, message string) {
 	if m.bus == nil {
 		return
 	}
-	event := &bus.Log{
+	event := &messages.LogMessage{
 		Level:     level,
 		Source:    source,
 		Message:   message,
 		Timestamp: time.Now(),
 	}
-	_ = m.bus.PublishLog(ctx, event)
+	_ = m.bus.PushLog(ctx, event)
 }
 
 // RegisterAgent 注册 Agent
@@ -276,7 +292,7 @@ func (m *Manager) InitFromConfig(ctx context.Context, cfg *config.ManagerConfig)
 		m.RegisterAgent(name, ag, isDefault)
 		// agent初始化
 		ag.Init()
-		m.log(ctx, bus.LogLevelInfo, "manager", fmt.Sprintf("Agent '%s' registered (default=%v)", name, isDefault))
+		m.log(ctx, messages.LogLevelInfo, "manager", fmt.Sprintf("Agent '%s' registered (default=%v)", name, isDefault))
 	}
 
 	return nil
@@ -405,7 +421,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.ctx, m.cancel = context.WithCancel(ctx)
 
 	// 启动消息处理器
-	inBoundSub, err := m.bus.SubscribeInput()
+	inBoundSub, err := m.bus.SubInputMessage()
 	if err != nil {
 		slog.Warn("Failed to consume inbound messages", "error", err)
 		return err
@@ -458,7 +474,7 @@ func (m *Manager) Stop() error {
 	m.mu.RLock()
 	for id, agent := range m.agents {
 		if err := agent.Stop(); err != nil {
-			m.log(context.Background(), bus.LogLevelError, "manager", fmt.Sprintf("Failed to stop agent %s: %v", id, err))
+			m.log(context.Background(), messages.LogLevelError, "manager", fmt.Sprintf("Failed to stop agent %s: %v", id, err))
 		}
 	}
 	m.mu.RUnlock()
@@ -513,7 +529,7 @@ func (m *Manager) CancelSession(sessionID string) bool {
 	}
 	if agent != nil {
 		if err := agent.Cancel(m.ctx, sessionID); err != nil {
-			m.log(m.ctx, bus.LogLevelError, "manager", fmt.Sprintf("Failed to cancel agent session %s: %v", sessionID, err))
+			m.log(m.ctx, messages.LogLevelError, "manager", fmt.Sprintf("Failed to cancel agent session %s: %v", sessionID, err))
 			return false
 		}
 		// 用户主动停止后，逻辑轮次立即收尾；不能等 app-server 的终态帧才落库，
@@ -633,7 +649,7 @@ func (m *Manager) busyNotification(ctx context.Context, msg *messages.InputMessa
 	if isStore {
 		outbound.Message.Content = "上一任务处理中,本次请求已进入队列等待后续执行..."
 	}
-	_ = m.bus.PublishEvent(ctx, outbound)
+	_ = m.bus.PushEvent(ctx, outbound)
 }
 
 // resolveAgent 在持有读锁期间选择目标 Agent，返回 (agent, skipAgent, error)
@@ -664,7 +680,7 @@ func (m *Manager) resolveAgent(ctx context.Context, msg *messages.InputMessage) 
 		if ag, exists := m.agents[msg.AgentName]; exists {
 			agent = ag
 		} else {
-			m.log(ctx, bus.LogLevelWarn, "manager", fmt.Sprintf("Target agent '%s' not found, using default", msg.AgentName))
+			m.log(ctx, messages.LogLevelWarn, "manager", fmt.Sprintf("Target agent '%s' not found, using default", msg.AgentName))
 		}
 	}
 
@@ -735,7 +751,7 @@ func (m *Manager) agentDo(ctx context.Context, state *common.AgentMessage, agent
 				IsDetla: false,
 				Content: reply,
 			}
-			_ = m.bus.PublishEvent(ctx, outbound)
+			_ = m.bus.PushEvent(ctx, outbound)
 			dbErr = m.dataStorage.Session().TurnSave(ctx, &db.SessionTurn{
 				ReqID:       state.ReqID,
 				SessionID:   state.SessionID,
@@ -798,8 +814,8 @@ func (m *Manager) agentDo(ctx context.Context, state *common.AgentMessage, agent
 			Role:    messages.RoleSystem,
 			Content: "失败：" + err.Error(),
 		}
-		if pubErr := m.bus.PublishEvent(ctx, outBound); pubErr != nil {
-			m.log(ctx, bus.LogLevelError, "manager", fmt.Sprintf("Failed to publish error outbound: %v", pubErr))
+		if pubErr := m.bus.PushEvent(ctx, outBound); pubErr != nil {
+			m.log(ctx, messages.LogLevelError, "manager", fmt.Sprintf("Failed to publish error outbound: %v", pubErr))
 		}
 		return err
 	}
@@ -809,8 +825,8 @@ func (m *Manager) agentDo(ctx context.Context, state *common.AgentMessage, agent
 	outBound.Message = &messages.Message{
 		Role: messages.RoleSystem,
 	}
-	if pubErr := m.bus.PublishEvent(ctx, outBound); pubErr != nil {
-		m.log(ctx, bus.LogLevelError, "manager", fmt.Sprintf("Failed to publish error outbound: %v", pubErr))
+	if pubErr := m.bus.PushEvent(ctx, outBound); pubErr != nil {
+		m.log(ctx, messages.LogLevelError, "manager", fmt.Sprintf("Failed to publish error outbound: %v", pubErr))
 	}
 	return err
 }
@@ -827,7 +843,7 @@ func (m *Manager) agentSteer(ctx context.Context, state *common.AgentMessage) {
 		if ag, exists := m.agents[agentName]; exists {
 			agent = ag
 		} else {
-			m.log(ctx, bus.LogLevelWarn, "manager", fmt.Sprintf("Target agent '%s' not found, using default", msg.AgentName))
+			m.log(ctx, messages.LogLevelWarn, "manager", fmt.Sprintf("Target agent '%s' not found, using default", msg.AgentName))
 		}
 	}
 
@@ -843,8 +859,8 @@ func (m *Manager) agentSteer(ctx context.Context, state *common.AgentMessage) {
 			Role:    messages.RoleSystem,
 			Content: "失败：" + err.Error(),
 		}
-		if pubErr := m.bus.PublishEvent(ctx, outBound); pubErr != nil {
-			m.log(ctx, bus.LogLevelError, "manager", fmt.Sprintf("Failed to publish error outbound: %v", pubErr))
+		if pubErr := m.bus.PushEvent(ctx, outBound); pubErr != nil {
+			m.log(ctx, messages.LogLevelError, "manager", fmt.Sprintf("Failed to publish error outbound: %v", pubErr))
 		}
 	}
 }
@@ -896,7 +912,7 @@ func (m *Manager) handleAgentEvent(ctx context.Context, event *messages.Event, s
 	}
 	// 出站路径转换：宿主机路径（LLM 产生） -> 本地路径（channel 可用）
 	m.mapEventMediaToHost(agentName, event)
-	_ = m.bus.PublishEvent(ctx, event)
+	_ = m.bus.PushEvent(ctx, event)
 }
 
 // mapMediaToContainer 将入站消息中的本地路径转换为宿主机路径（供 LLM 使用）

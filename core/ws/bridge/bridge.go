@@ -9,8 +9,8 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -21,7 +21,7 @@ type Dispatcher interface {
 
 // Options 桥接参数
 type Options struct {
-	Bus        *bus.MessageBus
+	Bus        *common.MessageBus
 	Dispatcher Dispatcher
 	Channel    string // 需要转发的来源渠道
 	ForwardAll bool   // 是否转发所有渠道的事件
@@ -36,7 +36,7 @@ type Bridge struct {
 	opts Options
 
 	mu     sync.Mutex
-	sub    *bus.EventSubscription
+	sub    common.EventSubscriber
 	closed bool
 
 	// coalescer 增量帧合并；所有下行事件都从它过一道（见 delta_coalescer.go）
@@ -73,7 +73,7 @@ func (b *Bridge) Run(ctx context.Context) {
 		b.opts.Logger.Error("websocket bridge: message bus is required")
 		return
 	}
-	sub, err := b.opts.Bus.SubscribeEvent()
+	sub, err := b.opts.Bus.SubEvent()
 	if err != nil {
 		b.opts.Logger.Error("websocket subscribe events failed", "error", err)
 		return
@@ -90,15 +90,11 @@ func (b *Bridge) Run(ctx context.Context) {
 	b.coalescer.Start(ctx)
 
 	for {
-		select {
-		case <-ctx.Done():
+		event, ok := sub.Consume(ctx)
+		if !ok {
 			return
-		case event, ok := <-sub.Channel:
-			if !ok {
-				return
-			}
-			b.forward(event)
 		}
+		b.forward(event)
 	}
 }
 

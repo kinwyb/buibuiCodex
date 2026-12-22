@@ -6,13 +6,13 @@ import (
 	"context"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestDispatchRejectsNonClientKind(t *testing.T) {
-	msgBus := bus.NewMessageBus(2)
+	msgBus := common.NewMessageBus(2)
 	defer msgBus.Close()
 
 	reg, hub := newTestRegistry(msgBus, nil)
@@ -30,7 +30,7 @@ func TestDispatchRejectsNonClientKind(t *testing.T) {
 }
 
 func TestDispatchRejectsUnknownType(t *testing.T) {
-	msgBus := bus.NewMessageBus(2)
+	msgBus := common.NewMessageBus(2)
 	defer msgBus.Close()
 
 	reg, hub := newTestRegistry(msgBus, nil)

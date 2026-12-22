@@ -7,17 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestChatSendPublishesInput(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	defer msgBus.Close()
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestChatSendPublishesInput(t *testing.T) {
 }
 
 func TestChatSendRejectsEmptyContent(t *testing.T) {
-	msgBus := bus.NewMessageBus(2)
+	msgBus := common.NewMessageBus(2)
 	defer msgBus.Close()
 
 	reg, hub := newTestRegistry(msgBus, nil)
@@ -96,7 +96,7 @@ func TestChatSendRejectsEmptyContent(t *testing.T) {
 }
 
 func TestChatSendRejectsUnknownAgent(t *testing.T) {
-	msgBus := bus.NewMessageBus(2)
+	msgBus := common.NewMessageBus(2)
 	defer msgBus.Close()
 
 	reg, hub := newTestRegistry(msgBus, fakeAgents{"codex"})
@@ -116,10 +116,10 @@ func TestChatSendRejectsUnknownAgent(t *testing.T) {
 }
 
 func TestChatSendLocalePassedThrough(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	defer msgBus.Close()
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestChatSendLocalePassedThrough(t *testing.T) {
 }
 
 func TestChatSendRejectsUnknownLocale(t *testing.T) {
-	msgBus := bus.NewMessageBus(2)
+	msgBus := common.NewMessageBus(2)
 	defer msgBus.Close()
 
 	reg, hub := newTestRegistry(msgBus, fakeAgents{"codex"})
@@ -167,10 +167,10 @@ func TestChatSendRejectsUnknownLocale(t *testing.T) {
 }
 
 func TestChatSendPassesValidatedSkills(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	defer msgBus.Close()
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -213,10 +213,10 @@ func TestChatSendPassesValidatedSkills(t *testing.T) {
 }
 
 func TestChatSendPassesSkillInSteerMessage(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	defer msgBus.Close()
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -256,10 +256,10 @@ func TestChatSendPassesSkillInSteerMessage(t *testing.T) {
 }
 
 func TestChatSendPassesSkillInSteerMessageWithoutSpace(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	defer msgBus.Close()
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestChatSendPassesSkillInSteerMessageWithoutSpace(t *testing.T) {
 }
 
 func TestChatSendRejectsSkillNotEnabledForAgent(t *testing.T) {
-	msgBus := bus.NewMessageBus(2)
+	msgBus := common.NewMessageBus(2)
 	defer msgBus.Close()
 
 	reg, hub := newTestRegistry(msgBus, fakeSkillAgents{
@@ -332,7 +332,7 @@ func TestChatSendRejectsSkillNotEnabledForAgent(t *testing.T) {
 }
 
 func TestChatSendRejectsUnknownSkillPrefix(t *testing.T) {
-	msgBus := bus.NewMessageBus(2)
+	msgBus := common.NewMessageBus(2)
 	defer msgBus.Close()
 
 	reg, hub := newTestRegistry(msgBus, fakeSkillAgents{names: []string{"codex"}})
@@ -356,10 +356,10 @@ func TestChatSendRejectsUnknownSkillPrefix(t *testing.T) {
 }
 
 func TestChatSendIsolatesUsers(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	defer msgBus.Close()
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -404,10 +404,10 @@ func TestChatSendRejectsForeignSession(t *testing.T) {
 }
 
 func TestChatSendUsesClientChatID(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	defer msgBus.Close()
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -438,10 +438,10 @@ func TestChatSendUsesClientChatID(t *testing.T) {
 }
 
 func TestChatSendSwitchesChatID(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	defer msgBus.Close()
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
@@ -471,10 +471,10 @@ func TestChatSendSwitchesChatID(t *testing.T) {
 }
 
 func TestChatSendRestoresSelectedThread(t *testing.T) {
-	msgBus := bus.NewMessageBus(10)
+	msgBus := common.NewMessageBus(10)
 	defer msgBus.Close()
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}

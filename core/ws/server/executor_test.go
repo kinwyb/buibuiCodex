@@ -6,14 +6,14 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 )
 
 func executorTestServer(t *testing.T) *Server {
 	t.Helper()
-	msgBus := bus.NewMessageBus(8)
+	msgBus := common.NewMessageBus(8)
 	t.Cleanup(func() { msgBus.Close() })
 	return New(Options{
 		Config:     &config.WebSocketConfig{Enabled: true, SendBuffer: 8},
@@ -47,7 +47,7 @@ func sendExecutorReady(t *testing.T, conn *websocket.Conn, data protocol.Executo
 }
 
 func TestExecutorReadyRequiresEnabledPageBridge(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	t.Cleanup(func() { msgBus.Close() })
 	s := New(Options{
 		Config:  &config.WebSocketConfig{Enabled: true, SendBuffer: 8},

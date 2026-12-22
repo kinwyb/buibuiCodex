@@ -12,17 +12,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/twinrunner"
 	"github.com/kinwyb/buibuiCodex/core/ws"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 
 func newWiringWebServer(t *testing.T) *ws.Server {
 	t.Helper()
-	msgBus := bus.NewMessageBus(8)
+	msgBus := common.NewMessageBus(8)
 	t.Cleanup(func() { _ = msgBus.Close() })
 	return ws.New(ws.Options{
 		Config:     &config.WebSocketConfig{Enabled: true, SendBuffer: 8},
@@ -47,12 +47,12 @@ func TestRegisterWebDelegationDisabledUsesWebServer(t *testing.T) {
 	if _, err := registerWebDelegation(bus, web, &config.TwinRunnerConfig{Enabled: false}, nil, tokens, discardSlog()); err != nil {
 		t.Fatalf("registerWebDelegation error = %v", err)
 	}
-	_, err := bus.Delegate(context.Background(), messages.DelegationRequest{
+	_, err := bus.Delegate(context.Background(), &messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询订单",
 		Mode:    messages.DelegationModeRead,
 	})
-	if !errors.Is(err, delegation.ErrTargetUnavailable) {
+	if !errors.Is(err, messages.ErrTargetUnavailable) {
 		t.Fatalf("Delegate error = %v, want ErrTargetUnavailable from direct ws server", err)
 	}
 	if tokenCalls.Load() != 0 {
@@ -101,7 +101,7 @@ func TestRegisterWebDelegationEnabledUsesRunnerWrapper(t *testing.T) {
 		t.Fatalf("registration must not call runner open, got %d", openCalls.Load())
 	}
 
-	_, err := delegationBus.Delegate(context.Background(), messages.DelegationRequest{
+	_, err := delegationBus.Delegate(context.Background(), &messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询订单",
 		Mode:    messages.DelegationModeRead,

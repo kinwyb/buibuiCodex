@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestChannelBase(t *testing.T) {
-	bus := bus.NewMessageBus(10)
+	bus := common.NewMessageBus(10)
 
 	config := BaseChannelConfig{
 		Enabled:    true,
@@ -64,9 +64,9 @@ func TestChannelBase(t *testing.T) {
 }
 
 func TestBaseChannelPublishInboundHonorsAllowedIDs(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput("test")
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestBaseChannelPublishInboundHonorsAllowedIDs(t *testing.T) {
 }
 
 func TestManager(t *testing.T) {
-	bus := bus.NewMessageBus(10)
+	bus := common.NewMessageBus(10)
 	manager := NewManager(bus)
 
 	// Test initial state

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
@@ -20,14 +19,14 @@ func TestWebExecutorDelegatesToActiveExecutor(t *testing.T) {
 		UIReady:       true,
 		BridgeVersion: 1,
 	})
-	sub, err := s.opts.Bus.SubscribeInput()
+	sub, err := s.opts.Bus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
 	defer sub.Close()
 	ctx := context.Background()
 
-	result, err := s.Delegate(ctx, messages.DelegationRequest{
+	result, err := s.Delegate(ctx, &messages.DelegationRequest{
 		UserID:    "u1",
 		Executor:  messages.ExecutorWeb,
 		Content:   "查询今天的订单",
@@ -83,13 +82,13 @@ func TestWebExecutorDelegatesActionMode(t *testing.T) {
 		UIReady:       true,
 		BridgeVersion: 1,
 	})
-	sub, err := s.opts.Bus.SubscribeInput()
+	sub, err := s.opts.Bus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅入站消息失败: %v", err)
 	}
 	defer sub.Close()
 
-	result, err := s.Delegate(context.Background(), messages.DelegationRequest{
+	result, err := s.Delegate(context.Background(), &messages.DelegationRequest{
 		UserID:   "u1",
 		Executor: messages.ExecutorWeb,
 		Mode:     messages.DelegationModeAction,
@@ -120,17 +119,17 @@ func TestWebExecutorRejectsActionModeForReadExecutor(t *testing.T) {
 		BridgeVersion: 1,
 	})
 
-	_, err := s.Delegate(context.Background(), messages.DelegationRequest{
+	_, err := s.Delegate(context.Background(), &messages.DelegationRequest{
 		UserID:   "u1",
 		Executor: messages.ExecutorWeb,
 		Mode:     messages.DelegationModeAction,
 		Content:  "提交订单",
 		Origin:   messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	})
-	if !errors.Is(err, delegation.ErrExecutorModeUnsupported) {
+	if !errors.Is(err, messages.ErrExecutorModeUnsupported) {
 		t.Fatalf("只读执行器应拒绝 action 任务，实际 %v", err)
 	}
-	if got := s.opts.Bus.InboundCount(); got != 0 {
+	if got := s.opts.Bus.InputMessageWaitCount(); got != 0 {
 		t.Fatalf("拒绝后不应发布任务，实际队列长度 %d", got)
 	}
 }
@@ -143,10 +142,10 @@ func TestWebExecutorRejectsMissingTarget(t *testing.T) {
 		Content:  "查询订单",
 		Origin:   messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	}
-	if _, err := s.Delegate(context.Background(), req); !errors.Is(err, delegation.ErrTargetUnavailable) {
+	if _, err := s.Delegate(context.Background(), &req); !errors.Is(err, messages.ErrTargetUnavailable) {
 		t.Fatalf("无在线执行器应返回 ErrTargetUnavailable，实际 %v", err)
 	}
-	if got := s.opts.Bus.InboundCount(); got != 0 {
+	if got := s.opts.Bus.InputMessageWaitCount(); got != 0 {
 		t.Fatalf("无在线执行器时不应发布 InputMessage，实际队列长度 %d", got)
 	}
 }

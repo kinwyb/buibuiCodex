@@ -12,7 +12,7 @@
 //
 // 数据流：
 //
-//	浏览器 <--WS--> server/conn <--bridge--> core/bus.MessageBus <--> core.Manager
+//	浏览器 <--WS--> server/conn <--bridge--> internal/common.MessageBus <--> core.Manager
 //	                        ^
 //	                        └── replay（历史帧，与实时帧同一结构）
 //

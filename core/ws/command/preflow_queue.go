@@ -146,7 +146,7 @@ func (q *preflowQueue) publish(msg *messages.InputMessage) {
 		// 已经应答过受理，退出时也别把消息悄悄吞掉
 		ctx = context.Background()
 	}
-	if err := q.deps.Bus.PublishInput(ctx, msg); err != nil {
+	if err := q.deps.Bus.PushInptMessage(ctx, msg); err != nil {
 		slog.Error("ws 前置路由后投递消息失败", "session", msg.Sender.SessionID(), "reqID", msg.ID, "error", err.Error())
 	}
 }

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -76,7 +76,7 @@ type BaseChannel struct {
 	name         string
 	accountID    string
 	config       BaseChannelConfig
-	bus          *bus.MessageBus
+	bus          *common.MessageBus
 	running      bool
 	stopChan     chan struct{}
 	mu           sync.RWMutex
@@ -91,7 +91,7 @@ type BaseChannel struct {
 }
 
 // NewChannelBase 创建通道基础实现
-func NewChannelBase(name string, accountID string, config BaseChannelConfig, bus *bus.MessageBus, defaultAgent string) *BaseChannel {
+func NewChannelBase(name string, accountID string, config BaseChannelConfig, bus *common.MessageBus, defaultAgent string) *BaseChannel {
 	return &BaseChannel{
 		name:         name,
 		accountID:    accountID,
@@ -177,7 +177,7 @@ func (c *BaseChannel) PublishInbound(ctx context.Context, msg *messages.InputMes
 	if c.tryCancelDigitalTwin(ctx, msg) || c.tryDelegate(ctx, msg) {
 		return nil
 	}
-	return c.bus.PublishInput(ctx, msg)
+	return c.bus.PushInptMessage(ctx, msg)
 }
 
 // PublishInboundEvent 发布不参与数字分身分流的渠道事件。
@@ -193,7 +193,7 @@ func (c *BaseChannel) PublishInboundEvent(ctx context.Context, msg *messages.Inp
 	if c.defaultAgent != "" {
 		msg.AgentName = c.defaultAgent
 	}
-	return c.bus.PublishInput(ctx, msg)
+	return c.bus.PushInptMessage(ctx, msg)
 }
 
 // WaitForStop 等待停止信号
@@ -202,7 +202,7 @@ func (c *BaseChannel) WaitForStop() <-chan struct{} {
 }
 
 // GetBus 获取消息总线
-func (c *BaseChannel) GetBus() *bus.MessageBus {
+func (c *BaseChannel) GetBus() *common.MessageBus {
 	return c.bus
 }
 

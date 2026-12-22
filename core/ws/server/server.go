@@ -15,7 +15,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/ws/bridge"
 	"github.com/kinwyb/buibuiCodex/core/ws/command"
@@ -23,6 +22,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/ws/filestore"
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/files"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
@@ -51,10 +51,8 @@ func DefaultAuthenticator(token string) (string, string, bool) {
 	return user.EmpID, "", true
 }
 
-// DelegationObserver 数字分身任务与执行器状态变化回调，可为空。
+// DelegationObserver 接收执行器接管事件，可为空；任务起止由 internal/delegation.Manager 的 TaskObserver 通知。
 type DelegationObserver interface {
-	TaskStarted(userID string)
-	TaskEnded(userID string)
 	ExecutorRevoked(userID, targetID string)
 }
 
@@ -62,7 +60,7 @@ type DelegationObserver interface {
 type Options struct {
 	Config        *config.WebSocketConfig  // 服务配置
 	Delegation    *config.DelegationConfig // 数字分身总开关，可为空
-	Bus           *bus.MessageBus          // 消息总线
+	Bus           *common.MessageBus       // 消息总线
 	Canceller     command.Canceller        // 会话取消能力，可为空
 	Approver      command.Approver         // 审批回传能力，可为空
 	Agents        command.AgentSource      // agent 列表来源，可为空
@@ -83,15 +81,16 @@ type Options struct {
 	// AgentFiles 提供 agent 工作区访问能力，正常传 *core.Manager。
 	// 只有 cfg.AgentFiles 为 true 时才会注册对应端点；为空表示没接。
 	AgentFiles AgentFileSource
-	// DelegationReplies 把数字分身最终结果发回来源渠道，正常传 *channel.Manager。
-	DelegationReplies DelegationReplySink
-	// DelegationObserver 接收数字分身任务开始/结束与执行器接管事件，可为空。
+	// DelegationTasks 提供数字分身任务状态查询与取消，正常传 *delegation.Manager。
+	DelegationTasks DelegationTasks
+	// DelegationObserver 接收执行器接管事件，可为空；任务起止由 internal/delegation.Manager 通知。
 	DelegationObserver DelegationObserver
 }
 
-// DelegationReplySink 把数字分身最终文本发送回来源渠道。
-type DelegationReplySink interface {
-	SendDelegatedText(ctx context.Context, channel string, chatID string, text string) error
+// DelegationTasks 由 internal/delegation.Manager 实现，供 ws 查询活动任务与兜底取消。
+type DelegationTasks interface {
+	HasActiveTask(userID string) bool
+	CancelLatest(ctx context.Context, origin messages.DelegationOrigin) (bool, error)
 }
 
 // AgentFileSource 提供 agent 工作区访问能力，由 core.Manager 实现。
@@ -129,11 +128,6 @@ type Server struct {
 	uiTimeout time.Duration
 
 	delegationEnabled atomic.Bool
-
-	// 数字分身任务：reqID -> 来源与最后完整回答。
-	delegationMu   sync.Mutex
-	delegatedTasks map[string]*delegatedTask
-	delegationWG   sync.WaitGroup
 
 	// 文件收发：存储按需初始化（见 files.go）
 	fileStore *filestore.Store
@@ -236,14 +230,13 @@ func New(opts Options) *Server {
 	}
 
 	s := &Server{
-		opts:           opts,
-		cfg:            opts.Config,
-		log:            opts.Logger,
-		hub:            conn.NewHub(),
-		auth:           opts.Authenticator,
-		uiPending:      make(map[string]*uiPending),
-		uiTimeout:      opts.UIRequestTimeout,
-		delegatedTasks: make(map[string]*delegatedTask),
+		opts:      opts,
+		cfg:       opts.Config,
+		log:       opts.Logger,
+		hub:       conn.NewHub(),
+		auth:      opts.Authenticator,
+		uiPending: make(map[string]*uiPending),
+		uiTimeout: opts.UIRequestTimeout,
 		clientCfg: conn.Config{
 			PongWait:   pongWait,
 			PingPeriod: pingPeriod,
@@ -339,8 +332,6 @@ func (s *Server) Start(ctx context.Context) error {
 	}()
 
 	go msgBridge.Run(ctx)
-	s.delegationWG.Add(1)
-	go s.runDelegationResults(ctx)
 
 	// 接管本通道的同步请求：agent 的 send_file 按 channel 路由到这里，
 	// 由 ws 登记文件并把下载地址推回浏览器。换个渠道标识就等于关掉这个能力。
@@ -364,7 +355,7 @@ func (s *Server) attachSyncHandler() error {
 	s.syncHandlerRegistered = true
 	s.mu.Unlock()
 
-	if err := s.opts.Bus.SubscribeSyncHandler(s.opts.Channel, s.handleSyncRequest); err != nil {
+	if err := s.opts.Bus.RegisterSyncEventHandler(s.opts.Channel, s.handleSyncRequest); err != nil {
 		s.mu.Lock()
 		s.syncHandlerRegistered = false
 		s.mu.Unlock()
@@ -380,7 +371,7 @@ func (s *Server) detachSyncHandler() {
 	s.syncHandlerRegistered = false
 	s.mu.Unlock()
 	if registered && s.opts.Bus != nil {
-		_ = s.opts.Bus.UnsubscribeSyncHandler(s.opts.Channel)
+		_ = s.opts.Bus.RemoveSyncEventHandler(s.opts.Channel)
 	}
 }
 
@@ -400,7 +391,6 @@ func (s *Server) Stop(ctx context.Context) error {
 	if cancel != nil {
 		cancel()
 	}
-	s.delegationWG.Wait()
 	// 先撤同步请求订阅：服务要停了，send_file 不该再往这里路由
 	s.detachSyncHandler()
 	if msgBridge != nil {

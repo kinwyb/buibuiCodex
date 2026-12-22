@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
@@ -32,10 +31,10 @@ func (a *terminalErrorAgent) Cancel(context.Context, string) error              
 func (a *terminalErrorAgent) Stop() error                                       { return nil }
 
 func TestBusyNotificationTerminalOnlyWhenRejected(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	manager := NewManager(msgBus, db.NewData(nil))
-	sub, err := msgBus.SubscribeEvent()
+	sub, err := msgBus.SubEvent()
 	if err != nil {
 		t.Fatalf("订阅事件失败: %v", err)
 	}
@@ -65,12 +64,12 @@ func TestBusyNotificationTerminalOnlyWhenRejected(t *testing.T) {
 }
 
 func TestAgentPromptFinalErrorIsTerminal(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	manager := NewManager(msgBus, db.NewData(nil))
 	agent := &terminalErrorAgent{err: errors.New("boom")}
 	manager.RegisterAgent(agent.AgentID(), agent, true)
-	sub, err := msgBus.SubscribeEvent()
+	sub, err := msgBus.SubEvent()
 	if err != nil {
 		t.Fatalf("订阅事件失败: %v", err)
 	}

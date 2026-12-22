@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
@@ -40,7 +40,7 @@ type agentEnv struct {
 // 对应配置里 agent_files 关着的情况。
 func newAgentEnv(t *testing.T, enabled bool) *agentEnv {
 	t.Helper()
-	msgBus := bus.NewMessageBus(8)
+	msgBus := common.NewMessageBus(8)
 	t.Cleanup(func() { _ = msgBus.Close() })
 
 	root := t.TempDir()

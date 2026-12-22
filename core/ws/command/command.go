@@ -11,12 +11,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/filestore"
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -56,7 +56,7 @@ type TurnReader interface {
 
 // Deps 命令执行依赖
 type Deps struct {
-	Bus          *bus.MessageBus
+	Bus          *common.MessageBus
 	Hub          *conn.Hub
 	Canceller    Canceller
 	Approver     Approver

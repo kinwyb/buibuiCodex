@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -46,14 +46,14 @@ type uiApprovalRoute struct {
 // 审批 ID 由本门生成（不占用上游 JSON-RPC 的请求号），因此 chat.approval
 // 和来源渠道回执都需要先查这里；查到就消费，查不到再走原有流程。
 type UIActionApprovalGate struct {
-	bus     *bus.MessageBus
+	bus     *common.MessageBus
 	mu      sync.Mutex
 	pending map[string]*uiApprovalWaiter
 	seq     atomic.Int64
 }
 
 // NewUIActionApprovalGate 创建审批门；bus 用于把 approval 事件投递给当前界面或来源渠道。
-func NewUIActionApprovalGate(messageBus *bus.MessageBus) *UIActionApprovalGate {
+func NewUIActionApprovalGate(messageBus *common.MessageBus) *UIActionApprovalGate {
 	return &UIActionApprovalGate{
 		bus:     messageBus,
 		pending: make(map[string]*uiApprovalWaiter),
@@ -131,7 +131,7 @@ func (g *UIActionApprovalGate) Wait(
 		},
 		Timestamp: time.Now(),
 	}
-	if err := g.bus.PublishEvent(ctx, event); err != nil {
+	if err := g.bus.PushEvent(ctx, event); err != nil {
 		return "", fmt.Errorf("发送审批请求失败: %w", err)
 	}
 
@@ -165,7 +165,7 @@ func (g *UIActionApprovalGate) publishResolved(sessionID string, route uiApprova
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_ = g.bus.PublishEvent(ctx, &messages.Event{
+	_ = g.bus.PushEvent(ctx, &messages.Event{
 		EventID: id,
 		Type:    messages.EventRequestResolved,
 		Sender: &messages.Sender{
@@ -233,6 +233,36 @@ func (g *UIActionApprovalGate) ResolveUIApproval(
 		return true, err
 	}
 	return true, nil
+}
+
+// HandleSyncInput 处理来源渠道回传的同步输入事件（界面动作审批回执）。
+// 该入口使新通道层可以通过总线同步回调认领审批，与旧通道的 ResolveUIApproval 等价。
+func (g *UIActionApprovalGate) HandleSyncInput(_ context.Context, event *messages.InputEvent) (*messages.InputEventResult, error) {
+	if event == nil {
+		return nil, nil
+	}
+	result := &messages.InputEventResult{
+		InputEventID: event.InputEventID,
+		ApprovalID:   event.ApprovalID,
+	}
+	if event.EventType != messages.InputEventTypeApproval || event.Sender == nil {
+		return result, nil
+	}
+	decision := event.ApprovalResult
+	if decision == "" {
+		if event.ApprovalDecision {
+			decision = string(messages.ApprovalAccept)
+		} else {
+			decision = string(messages.ApprovalReject)
+		}
+	}
+	handled, err := g.ResolveUIApproval(
+		event.Sender.Channel, event.Sender.ChatID, event.Sender.SenderID, event.ApprovalID, decision)
+	if err != nil {
+		return result, err
+	}
+	result.ApprovalRecived = handled
+	return result, nil
 }
 
 func (g *UIActionApprovalGate) deliverDecision(waiter *uiApprovalWaiter, decision string) error {

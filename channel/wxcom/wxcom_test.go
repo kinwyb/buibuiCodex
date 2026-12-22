@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/channel"
-	"github.com/kinwyb/buibuiCodex/core/bus"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -73,7 +73,7 @@ func TestWxComConfigValidation(t *testing.T) {
 }
 
 func TestWxComChannelAllowedIDs(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	cfg := &WxComConfig{Enabled: true, BotID: "test_bot", Secret: "test_secret"}
 	ch, err := NewWxComChannelWithAccount(
@@ -785,7 +785,7 @@ func TestUploadMediaSmallFile(t *testing.T) {
 	//	BotID:   "aibAnLYMK4TgdOkkhCCYZabAtOGE64ouXFV",
 	//	Secret:  "krmWVv9crsg52IkvabpS0h8NQzV1X6Yk0yNIsiyeObX",
 	//}
-	//mbus := bus.NewMessageBus(10)
+	//mbus := common.NewMessageBus(10)
 	//channel, err := NewWxComChannel(mbus, &cfg)
 	//if err != nil {
 	//	t.Fatal(err)

@@ -541,7 +541,7 @@ core.Manager          mapMediaToContainer 把文件移到该 agent 的 <WorkSpac
 ```
 agent 调 send_file 工具
   ↓ 工具层已做 ToHost（容器路径 → 宿主机路径）
-  ├─ bus.SyncMessage(channel=ws)
+  ├─ bus.SyncEvent(channel=ws)
   │    ↓
   │  server.handleSyncRequest  登记文件 → 推一帧 kind=agent / type=tool_completed
   │    ↓                        data.media[0].url = /ws/files/<id>
@@ -633,7 +633,7 @@ curl -X PUT --data-binary @report.md \
 
 ### 3.10 数字分身执行器
 
-WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根配置：
+WebSocket 可作为 `internal/delegation.Bus` 的 `web` 执行器；总开关在根配置：
 
 ```json
 {
@@ -650,7 +650,7 @@ WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根
 - 委派任务使用独立会话 `ws_<userID>_twin_<viewerID>`。
 - 委派任务固定加载 `digital-twin-response` 技能，最终回复只包含业务结果，不描述页面和界面操作。
 - UI 请求携带 `targetID/mode`，只投递给目标 `clientID`。
-- 任务按 `reqID` 收集最后一条完整回答，在 finished 或终态 error 时回传来源渠道。
+- 任务跟踪与结果回传由 `internal/delegation.Manager` 负责：WS 只作为执行器投递任务，任务按 `reqID` 收集最后一条完整回答，在 finished 或终态 error 时回传来源渠道。
 - 停止命令按来源匹配最近任务，只取消当前目标 turn，不清空已排队消息。
 - 任务模式由来源 channel 配置；页面桥按 `read/state/action` 动作分级强制，`read` 任务拒绝 `effect=action`。它不限制 shell/MCP 工具，生产使用需受信用户灰度。
 
@@ -669,7 +669,7 @@ WebSocket 可作为通用 `delegation.Bus` 的 `web` 执行器；总开关在根
   │  chat.send {chatID:"c1",content:"你好"}  │                              │
   ├────────────────────────────────────────>│                              │
   │                                         │ 构造 InputMessage{Channel:"ws"}
-  │                                         │ PublishInput ────────────────>│
+  │                                         │ PushInptMessage ─────────────>│
   │  ack {sessionID:"ws_web_c1",reqID:"r1"} │                              │
   │<────────────────────────────────────────┤                              │
   │                                         │        user_message_start    │
@@ -1019,7 +1019,7 @@ r.Register(protocol.TypeSessionPin, r.sessionPin)
     在 `chat.send` 里直接 `Request` 会稳定超时（本项目实现时踩过：现象是「页面没反应」，日志只有
     `ui request timeout after 2s`）。正确做法是 `routeQueue.submit` 排队，见 3.7 与 `command/preflow_queue.go`。
     同理，agent 的界面工具走的是另一条链路（`core.UIBridge` → `Server.Request`），不在读循环上，才允许同步等。
-13. **`channel` 不要随便改**。它同时是会话键前缀和 `bus.SyncMessage` 的路由键（见 3.8）。
+13. **`channel` 不要随便改**。它同时是会话键前缀和 `bus.SyncEvent` 的路由键（见 3.8）。
     改成 `wxcom:work` 之类会导致历史会话因为前缀不一致而查不出来。数字分身任务的文件
     双投递由 `SendFileTool` 根据 `Delegation.Origin` 单独路由，不靠修改 WS channel。
 14. **文件路径不要在命令层转成容器路径**。`chat.send` 执行时还不知道最终哪个 agent 处理，

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/server"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
@@ -52,9 +51,9 @@ func NewExecutor(opts ExecutorOptions) *Executor {
 }
 
 // Delegate 优先复用在线执行器，否则按需打开 runner 页面并等待就绪。
-func (e *Executor) Delegate(ctx context.Context, req messages.DelegationRequest) (*messages.DelegationResult, error) {
+func (e *Executor) Delegate(ctx context.Context, req *messages.DelegationRequest) (*messages.DelegationResult, error) {
 	if !e.opts.Web.DelegationEnabled() {
-		return nil, delegation.ErrDelegationDisabled
+		return nil, messages.ErrDelegationDisabled
 	}
 	if err := server.ValidateDelegationRequest(req); err != nil {
 		return nil, err
@@ -177,13 +176,13 @@ func hasRunnerSession(sessions []SessionInfo, userID string) bool {
 }
 
 // ResumeDelegation 在服务重启后恢复数字分身任务：确保执行器在线（优先复用 runner 已有页面），
-// 并把任务重新纳入结果回发跟踪。
+// 并返回最新的委派上下文；任务跟踪与结果回发由 internal/delegation.Manager 负责。
 func (e *Executor) ResumeDelegation(ctx context.Context, req delegationtypes.ResumeRequest) (messages.DelegationContext, error) {
 	if !e.opts.Web.DelegationEnabled() {
-		return messages.DelegationContext{}, delegation.ErrDelegationDisabled
+		return messages.DelegationContext{}, messages.ErrDelegationDisabled
 	}
 	if req.Delegation.Executor != "" && req.Delegation.Executor != messages.ExecutorWeb {
-		return messages.DelegationContext{}, delegation.ErrExecutorUnavailable
+		return messages.DelegationContext{}, messages.ErrExecutorUnavailable
 	}
 	binding, err := e.ensure(ctx, req.UserID, req.Delegation.Mode, true)
 	if errors.Is(err, errActiveExecutor) {
@@ -195,19 +194,11 @@ func (e *Executor) ResumeDelegation(ctx context.Context, req delegationtypes.Res
 		return messages.DelegationContext{}, err
 	}
 	if req.Delegation.Mode == messages.DelegationModeAction && messages.DelegationMode(binding.Mode) != messages.DelegationModeAction {
-		return messages.DelegationContext{}, delegation.ErrExecutorModeUnsupported
+		return messages.DelegationContext{}, messages.ErrExecutorModeUnsupported
 	}
 	d := req.Delegation
 	d.TargetID = binding.TargetID
-	e.opts.Web.RestoreDelegatedTask(req.ReqID, req.UserID, req.SessionID, binding.TargetID, d.Origin, req.CreatedAt)
 	return d, nil
-}
-
-// ReplyDelegation 把无需继续执行的任务结果或失败原因回发来源渠道。
-func (e *Executor) ReplyDelegation(ctx context.Context, origin messages.DelegationOrigin, content string) error {
-	replyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.opts.RequestTimeout)
-	defer cancel()
-	return e.opts.Web.SendDelegationReply(replyCtx, origin, content)
 }
 
 // closeWithTimeout 用后台超时上下文关闭 runner 页面，失败只记日志。
@@ -219,7 +210,7 @@ func (e *Executor) closeWithTimeout(userID, reason string) {
 	}
 }
 
-// CancelLatest 透传到现有 Web 委派链路。
-func (e *Executor) CancelLatest(ctx context.Context, origin messages.DelegationOrigin) (bool, error) {
-	return e.opts.Web.CancelLatest(ctx, origin)
+// CancelLatest 透传给 Web 执行器，兜底取消来源会话最近任务。
+func (e *Executor) CancelLatest(ctx context.Context, kind messages.ExecutorType, origin messages.DelegationOrigin) (bool, error) {
+	return e.opts.Web.CancelLatest(ctx, kind, origin)
 }

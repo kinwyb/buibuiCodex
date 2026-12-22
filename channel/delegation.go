@@ -5,8 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/kinwyb/buibuiCodex/core/delegation"
-	"github.com/kinwyb/buibuiCodex/core/twinrunner"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -64,20 +62,20 @@ func senderAllowed(allowed []string, senderID string) bool {
 
 func digitalTwinErrorText(err error) string {
 	switch {
-	case errors.Is(err, delegation.ErrDelegationDisabled):
+	case errors.Is(err, messages.ErrDelegationDisabled):
 		return "数字分身未启用"
-	case errors.Is(err, delegation.ErrIdentityInvalid):
+	case errors.Is(err, messages.ErrIdentityInvalid):
 		return "未找到你的 Web 账号绑定，请联系管理员"
-	case errors.Is(err, delegation.ErrTargetUnavailable), errors.Is(err, delegation.ErrExecutorUnavailable):
+	case errors.Is(err, messages.ErrTargetUnavailable), errors.Is(err, messages.ErrExecutorUnavailable):
 		return "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"
-	case errors.Is(err, delegation.ErrExecutorModeUnsupported):
+	case errors.Is(err, messages.ErrExecutorModeUnsupported):
 		return "当前在线数字分身不支持可操作模式，请刷新 Web 系统后重试"
-	case errors.Is(err, twinrunner.ErrTokenUnavailable):
+	case errors.Is(err, messages.ErrTokenUnavailable):
 		return "数字分身暂时不可用，请稍后再试"
-	case errors.Is(err, twinrunner.ErrRunnerUnavailable),
-		errors.Is(err, twinrunner.ErrRunnerOpenFailed),
-		errors.Is(err, twinrunner.ErrRunnerCapacityExhausted),
-		errors.Is(err, twinrunner.ErrRunnerReadyTimeout):
+	case errors.Is(err, messages.ErrRunnerUnavailable),
+		errors.Is(err, messages.ErrRunnerOpenFailed),
+		errors.Is(err, messages.ErrRunnerCapacityExhausted),
+		errors.Is(err, messages.ErrRunnerReadyTimeout):
 		return "数字分身启动失败，请稍后再试"
 	default:
 		return "数字分身暂时不可用，请稍后再试"

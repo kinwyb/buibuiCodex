@@ -234,7 +234,7 @@ func (r *Registry) chatSend(ctx context.Context, c *conn.Client, env *protocol.E
 		return
 	}
 
-	if err := r.deps.Bus.PublishInput(ctx, msg); err != nil {
+	if err := r.deps.Bus.PushInptMessage(ctx, msg); err != nil {
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeInternal, Message: "消息投递失败", Detail: err.Error()})
 		return
 	}

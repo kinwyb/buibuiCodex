@@ -9,9 +9,9 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/robfig/cron/v3"
 )
@@ -34,7 +34,7 @@ type Manager struct {
 	cronEngine *cron.Cron
 	jobMap     map[string]cron.EntryID
 	mu         sync.Mutex
-	bus        *bus.MessageBus
+	bus        *common.MessageBus
 	router     InboundRouter
 	ctx        context.Context
 }
@@ -46,7 +46,7 @@ type InboundRouter interface {
 	PublishInbound(ctx context.Context, msg *messages.InputMessage) error
 }
 
-func NewManager(ctx context.Context, store db.ITask, bus *bus.MessageBus) *Manager {
+func NewManager(ctx context.Context, store db.ITask, bus *common.MessageBus) *Manager {
 	c := cron.New(cron.WithSeconds()) // 开启秒级支持
 	return &Manager{
 		store:      store,
@@ -194,7 +194,7 @@ func (m *Manager) executeRealLogic(task *db.Task) {
 	if m.router != nil {
 		err = m.router.PublishInbound(context.Background(), inbound)
 	} else {
-		err = m.bus.PublishInput(context.Background(), inbound)
+		err = m.bus.PushInptMessage(context.Background(), inbound)
 	}
 	if err != nil {
 		slog.Error("Failed to publish scheduled task",

@@ -59,7 +59,7 @@ func (m *Manager) Register(ch base.IChannel) error {
 //	}
 //
 //	m.channels[name] = ch
-//	m.bus.SubscribeSyncHandler(string(name), ch.HandleRequest)
+//	m.bus.RegisterSyncEventHandler(string(name), ch.HandleRequest)
 //	return nil
 //}
 

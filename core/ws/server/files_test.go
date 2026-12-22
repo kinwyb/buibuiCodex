@@ -18,23 +18,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type fileTestEnv struct {
 	server *Server
 	ts     *httptest.Server
-	bus    *bus.MessageBus
+	bus    *common.MessageBus
 }
 
 // newFileTestEnv 起一个带文件端点的测试服务：文件端点与 ws 挂在同一个 mux 上，
 // 与实际部署一致（同一个端口）。
 func newFileTestEnv(t *testing.T) *fileTestEnv {
 	t.Helper()
-	msgBus := bus.NewMessageBus(8)
+	msgBus := common.NewMessageBus(8)
 	t.Cleanup(func() { _ = msgBus.Close() })
 
 	s := New(Options{
@@ -301,7 +301,7 @@ func TestChatSendWithFileID(t *testing.T) {
 	env := newFileTestEnv(t)
 	_, data := upload(t, env.ts, "alice", "报表.xlsx", []byte("fake-xlsx"))
 
-	sub, err := env.bus.SubscribeInput()
+	sub, err := env.bus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅失败: %v", err)
 	}
@@ -315,8 +315,13 @@ func TestChatSendWithFileID(t *testing.T) {
 		t.Fatalf("发送失败: %v", err)
 	}
 
-	select {
-	case msg := <-sub.Channel:
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	msg, ok := sub.Consume(waitCtx)
+	waitCancel()
+	if !ok {
+		t.Fatal("未收到投递的消息")
+	}
+	{
 		if len(msg.Media) != 1 {
 			t.Fatalf("应还原出 1 个 media，实际 %d", len(msg.Media))
 		}
@@ -336,8 +341,6 @@ func TestChatSendWithFileID(t *testing.T) {
 		if _, err := os.Stat(media.URL); err != nil {
 			t.Fatalf("media 指向的文件应存在: %v", err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("未收到投递的消息")
 	}
 	_ = hello
 }

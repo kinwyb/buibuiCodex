@@ -3,12 +3,12 @@ package channel
 import (
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 )
 
 func TestManagerReplacesThreadBindings(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	manager := NewManager(msgBus)
 	manager.ReplaceThreadBindings([]config.ThreadBindingConfig{{

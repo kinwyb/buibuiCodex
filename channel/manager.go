@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -16,12 +16,12 @@ import (
 type Manager struct {
 	channels  map[string]Channel // type -> Channel
 	bindings  *ThreadBindingService
-	bus       *bus.MessageBus
+	bus       *common.MessageBus
 	canceler  Canceller // session 取消器
 	delegator Delegator // Web 数字分身委派能力
 	approvals ApprovalResolver
 	// 订阅事件信息
-	outSub *bus.EventSubscription
+	outSub common.EventSubscriber
 
 	mu     sync.RWMutex
 	ctx    context.Context
@@ -29,7 +29,7 @@ type Manager struct {
 }
 
 // NewManager 创建通道管理器
-func NewManager(msgBus *bus.MessageBus) *Manager {
+func NewManager(msgBus *common.MessageBus) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{
 		channels: make(map[string]Channel),
@@ -51,7 +51,7 @@ func (m *Manager) Register(ch Channel) error {
 	}
 
 	m.channels[channelName] = ch
-	m.bus.SubscribeSyncHandler(string(channelName), ch.HandleRequest)
+	m.bus.RegisterSyncEventHandler(string(channelName), ch.HandleRequest)
 	return nil
 }
 
@@ -65,7 +65,7 @@ func (m *Manager) RegisterWithType(ch Channel, name string) error {
 	}
 
 	m.channels[name] = ch
-	m.bus.SubscribeSyncHandler(string(name), ch.HandleRequest)
+	m.bus.RegisterSyncEventHandler(string(name), ch.HandleRequest)
 	return nil
 }
 
@@ -84,7 +84,7 @@ func (m *Manager) Unregister(name string) error {
 		ch.Stop()
 	}
 
-	m.bus.UnsubscribeSyncHandler(name)
+	m.bus.RemoveSyncEventHandler(name)
 
 	delete(m.channels, name)
 	return nil
@@ -158,61 +158,57 @@ func (m *Manager) StopAll() error {
 // startDispatchers 启动消息分发器
 func (m *Manager) startDispatchers(ctx context.Context) error {
 	// 订阅出站消息（订阅所有）
-	outSub, err := m.bus.SubscribeEvent()
+	outSub, err := m.bus.SubEvent()
 	if err != nil {
 		return err
 	}
 	m.outSub = outSub
 
 	// 启动分发 goroutine
-	go m.dispatchOutbound(ctx)
+	go m.dispatchOutbound(ctx, outSub)
 	return nil
 }
 
 // dispatchOutbound 分发出站消息
-func (m *Manager) dispatchOutbound(ctx context.Context) {
+func (m *Manager) dispatchOutbound(ctx context.Context, sub common.EventSubscriber) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("Recovered in dispatchOutbound", "error", r)
-			go m.dispatchOutbound(ctx)
+			go m.dispatchOutbound(ctx, sub)
 		}
 	}()
 	for {
-		select {
-		case <-ctx.Done():
+		msg, ok := sub.Consume(ctx)
+		if !ok {
 			return
-		case msg, ok := <-m.outSub.Channel:
-			if !ok {
-				return
-			}
-			// slog.Info("dispatch outbound", "msg.id", msg.ID, "msg.seq", msg.ChunkIndex)
+		}
+		// slog.Info("dispatch outbound", "msg.id", msg.ID, "msg.seq", msg.ChunkIndex)
 
-			// 使用 ThreadBinding 解析目标通道
-			targetChan := m.bindings.ResolveChannel(msg)
+		// 使用 ThreadBinding 解析目标通道
+		targetChan := m.bindings.ResolveChannel(msg)
 
-			// 获取对应通道
-			ch, ok := m.Get(targetChan)
-			if !ok {
-				// 通道不存在，跳过
+		// 获取对应通道
+		ch, ok := m.Get(targetChan)
+		if !ok {
+			// 通道不存在，跳过
+			continue
+		}
+		switch msg.Type {
+		case messages.EventReasoningDelta,
+			messages.EventReasoningCompleted,
+			messages.EventMessageDelta,
+			messages.EventMessageCompleted,
+			messages.EventFinished:
+			if err := ch.Send(ctx, msg); err != nil {
+				slog.Error("failed to send message to channel", "channel", ch.Name(), "err", err)
+				// 记录错误，但不中断分发
 				continue
 			}
-			switch msg.Type {
-			case messages.EventReasoningDelta,
-				messages.EventReasoningCompleted,
-				messages.EventMessageDelta,
-				messages.EventMessageCompleted,
-				messages.EventFinished:
-				if err := ch.Send(ctx, msg); err != nil {
-					slog.Error("failed to send message to channel", "channel", ch.Name(), "err", err)
-					// 记录错误，但不中断分发
-					continue
-				}
-			default:
-				if err := ch.HandleEvent(ctx, msg); err != nil {
-					slog.Error("failed to handle event", "type", msg.Type, "err", err)
-					// 记录错误，但不中断分发
-					continue
-				}
+		default:
+			if err := ch.HandleEvent(ctx, msg); err != nil {
+				slog.Error("failed to handle event", "type", msg.Type, "err", err)
+				// 记录错误，但不中断分发
+				continue
 			}
 		}
 	}
@@ -234,7 +230,7 @@ func (m *Manager) UnbindSession(sessionKey string) error {
 }
 
 // GetBus 获取消息总线
-func (m *Manager) GetBus() *bus.MessageBus {
+func (m *Manager) GetBus() *common.MessageBus {
 	return m.bus
 }
 
@@ -247,11 +243,11 @@ func (m *Manager) PublishInbound(ctx context.Context, msg *messages.InputMessage
 	}
 	ch, ok := m.Get(msg.Sender.Channel)
 	if !ok {
-		return m.bus.PublishInput(ctx, msg)
+		return m.bus.PushInptMessage(ctx, msg)
 	}
 	receiver, ok := ch.(InboundReceiver)
 	if !ok {
-		return m.bus.PublishInput(ctx, msg)
+		return m.bus.PushInptMessage(ctx, msg)
 	}
 	err := receiver.PublishInbound(ctx, msg)
 	if errors.Is(err, ErrSenderNotAllowed) {
@@ -286,6 +282,11 @@ func (m *Manager) SetDelegator(d Delegator) {
 // SetApprovalResolver 注入来源渠道审批回执的处理能力。
 func (m *Manager) SetApprovalResolver(r ApprovalResolver) {
 	m.approvals = r
+}
+
+// SendText 向指定通道的会话发送一段文本（internal/delegation.TextSender 接口）。
+func (m *Manager) SendText(ctx context.Context, channelName, chatID, content string) error {
+	return m.SendDelegatedText(ctx, channelName, chatID, content)
 }
 
 // SendDelegatedText 把数字分身最终结果发回指定来源通道。

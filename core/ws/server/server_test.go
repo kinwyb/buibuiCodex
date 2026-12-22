@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
 )
@@ -62,7 +62,7 @@ func readEnvelope(t *testing.T, conn *websocket.Conn) *protocol.Envelope {
 }
 
 func TestHandshakeAndPing(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 
 	s := New(Options{
@@ -119,7 +119,7 @@ func TestHandshakeAndPing(t *testing.T) {
 }
 
 func TestMultipleConnectionsUsePrimaryAndTemporarySessions(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 
 	s := New(Options{
@@ -206,7 +206,7 @@ func waitHubCount(t *testing.T, s *Server, want int) {
 }
 
 func TestAgentList(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 
 	s := New(Options{
@@ -269,7 +269,7 @@ func TestDefaultAuthenticatorUsesEDPUserInfo(t *testing.T) {
 	defer userInfoServer.Close()
 	edp.NewAPIClient(userInfoServer.URL)
 
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 
 	s := New(Options{
@@ -299,7 +299,7 @@ func TestDefaultAuthenticatorUsesEDPUserInfo(t *testing.T) {
 }
 
 func TestCustomAuthenticator(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 
 	s := New(Options{
@@ -342,7 +342,7 @@ func TestCustomAuthenticator(t *testing.T) {
 }
 
 func TestRejectsTooManyClients(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 
 	s := New(Options{

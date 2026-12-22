@@ -14,13 +14,12 @@ import (
 	"github.com/kinwyb/buibuiCodex/channel"
 	_ "github.com/kinwyb/buibuiCodex/channel/wxcom"
 	"github.com/kinwyb/buibuiCodex/core"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/twinrunner"
 	"github.com/kinwyb/buibuiCodex/core/ws"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
-	delegationtypes "github.com/kinwyb/buibuiCodex/internal/delegation"
+	"github.com/kinwyb/buibuiCodex/internal/delegation"
 	"github.com/kinwyb/buibuiCodex/mcp"
 )
 
@@ -76,7 +75,7 @@ func main() {
 	}
 	runtimeCfg := loaded.Config
 	dataStorage := loaded.Data
-	msgBus := bus.NewMessageBus(100)
+	msgBus := common.NewMessageBus(100)
 
 	var hotRestartDigest, hotConfigDigest []byte
 	if adminServer != nil && loaded.Source == config.RuntimeConfigSourceDB {
@@ -102,6 +101,8 @@ func main() {
 	uiBridge := core.NewUIBridge()
 	uiBridge.SetAgentTmpDir(manager.AgentTmpDir)
 	uiApprovalGate := core.NewUIActionApprovalGate(msgBus)
+	// 来源渠道的审批回执经总线同步入口进来，由界面动作审批门认领。
+	_ = msgBus.RegisterSyncInput(uiApprovalGate.HandleSyncInput)
 	uiBridge.SetActionApprover(uiApprovalGate)
 	core.RegisterUITools(uiBridge)
 	err = manager.InitFromConfig(ctx, &runtimeCfg.ManagerConfig)
@@ -134,8 +135,8 @@ func main() {
 	go ms.Start(ctx)
 	defer ms.Stop(ctx)
 
-	// WS 与通道管理器先完成装配，外部通道最后启动；数字分身实现可通过
-	// channel.Manager.SetDelegator 在 StartAll 之前注入。
+	// WS 与通道管理器先完成装配，外部通道最后启动；数字分流入站策略由
+	// internal/delegation.Layer 消费，旧通道的委派调用也统一走 internal/delegation.Bus。
 	channelManager := channel.NewManager(msgBus)
 	var wsServer *ws.Server
 	var runnerClient *twinrunner.Client
@@ -149,16 +150,26 @@ func main() {
 			Logger:  slog.Default(),
 		})
 	}
+
+	delegationBus := delegation.NewBus()
+	taskOpts := make([]delegation.ManagerOption, 0, 1)
+	if runnerObserver != nil {
+		taskOpts = append(taskOpts, delegation.WithTaskObserver(runnerObserver))
+	}
+	// 数字分身任务由内部层统一跟踪、收敛结果并回发来源渠道。
+	tasks := delegation.NewManager(channelManager, manager, taskOpts...)
+	go tasks.Run(ctx, msgBus)
+
 	if runtimeCfg.WebSocket != nil && runtimeCfg.WebSocket.Enabled {
 		wsOpts := ws.Options{
-			Config:            runtimeCfg.WebSocket,
-			Delegation:        runtimeCfg.Delegation,
-			Bus:               msgBus,
-			Canceller:         manager,
-			Approver:          &uiAwareApprover{Manager: manager, gate: uiApprovalGate},
-			Agents:            manager,
-			Turns:             dataStorage.Session(),
-			DelegationReplies: channelManager,
+			Config:          runtimeCfg.WebSocket,
+			Delegation:      runtimeCfg.Delegation,
+			Bus:             msgBus,
+			Canceller:       manager,
+			Approver:        &uiAwareApprover{Manager: manager, gate: uiApprovalGate},
+			Agents:          manager,
+			Turns:           dataStorage.Session(),
+			DelegationTasks: tasks,
 			// agent 工作区浏览（配置 websocket.agent_files 才生效）
 			AgentFiles: manager,
 			Logger:     slog.Default(),
@@ -169,17 +180,19 @@ func main() {
 		wsServer = ws.New(wsOpts)
 	}
 
-	delegationBus := delegation.NewBus()
 	if wsServer != nil {
-		var delegationRecovery delegationtypes.Recovery
-		delegationRecovery, err = registerWebDelegation(delegationBus, wsServer, runtimeCfg.TwinRunner, runnerClient, twinrunner.EDPTokenProvider(), slog.Default())
-		if err != nil {
-			slog.Error("register web delegation executor failed", "error", err)
+		resumer, regErr := registerWebDelegation(
+			delegationBus, wsServer, runtimeCfg.TwinRunner, runnerClient, twinrunner.EDPTokenProvider(), slog.Default())
+		if regErr != nil {
+			slog.Error("register web delegation executor failed", "error", regErr)
 			return
 		}
-		manager.SetDelegationRecovery(delegationRecovery)
+		tasks.SetResumer(resumer)
+		manager.SetDelegationRecovery(tasks)
 	}
-	channelManager.SetDelegator(delegationBus)
+	layer := delegation.New(delegationBus, manager, channelManager, slog.Default(), delegation.WithTaskManager(tasks))
+	manager.SetInboundFilter(layer.Handle)
+	channelManager.SetDelegator(legacyChannelDelegator{bus: delegationBus, tasks: tasks})
 	channelManager.SetApprovalResolver(uiApprovalGate)
 	if err = channelManager.InitializeFromConfig(ctx, runtimeCfg.Channels); err != nil {
 		slog.Error("init channel failed", "error", err)
@@ -333,10 +346,10 @@ func initLog(cfg *config.LogConfig) {
 	}
 }
 
-func devLog(ctx context.Context, msgBus *bus.MessageBus) {
-	echan, err := msgBus.SubscribeEvent()
+func devLog(ctx context.Context, msgBus *common.MessageBus) {
+	echan, err := msgBus.SubEvent()
 	if err != nil {
-		slog.Error("msgBus.SubscribeEvent failed", "error", err)
+		slog.Error("msgBus.SubEvent failed", "error", err)
 		return
 	}
 	for {

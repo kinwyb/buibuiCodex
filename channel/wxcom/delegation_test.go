@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/channel"
-	"github.com/kinwyb/buibuiCodex/core/bus"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -37,7 +37,7 @@ func (s *fakeWxTextSender) SendText(_ context.Context, chatID, content string) e
 
 func newWxInboundTestChannel(t *testing.T, delegator channel.Delegator, sender channel.TextSender) *Channel {
 	t.Helper()
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	t.Cleanup(func() { msgBus.Close() })
 	base := channel.NewChannelBase("wxcom:work", "bot-1", channel.BaseChannelConfig{Enabled: true}, msgBus, "codex")
 	c := &Channel{

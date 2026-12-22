@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
@@ -45,7 +44,7 @@ func newSteerTestManager(t *testing.T, agent common.IAgent) (*Manager, db.IStora
 		t.Fatalf("打开测试数据库失败: %v", err)
 	}
 	t.Cleanup(func() { storage.Close() })
-	msgBus := bus.NewMessageBus(8)
+	msgBus := common.NewMessageBus(8)
 	t.Cleanup(func() { _ = msgBus.Close() })
 	manager := NewManager(msgBus, db.NewData(storage))
 	manager.RegisterAgent(agent.AgentID(), agent, true)

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -62,7 +62,7 @@ func newMsg(session, content string) *messages.InputMessage {
 	return &messages.InputMessage{ID: uuid.NewString(), Content: content, Sender: &messages.Sender{Session: session, Channel: "ws"}}
 }
 
-func drainInputs(t *testing.T, sub *bus.InboundSubscription, want int) []string {
+func drainInputs(t *testing.T, sub common.InputMessageSubscriber, want int) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -78,9 +78,9 @@ func drainInputs(t *testing.T, sub *bus.InboundSubscription, want int) []string 
 }
 
 func TestQueueSerializesAndKeepsOrder(t *testing.T) {
-	msgBus := bus.NewMessageBus(16)
+	msgBus := common.NewMessageBus(16)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅失败: %v", err)
 	}
@@ -114,9 +114,9 @@ func TestQueueSerializesAndKeepsOrder(t *testing.T) {
 }
 
 func TestQueueSessionsAreIndependent(t *testing.T) {
-	msgBus := bus.NewMessageBus(16)
+	msgBus := common.NewMessageBus(16)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅失败: %v", err)
 	}
@@ -139,9 +139,9 @@ func TestQueueSessionsAreIndependent(t *testing.T) {
 
 // 队列积压到上限后，新消息不再做界面判断，但仍然照常投递（保序）
 func TestQueueSkipsRouteWhenBacklogged(t *testing.T) {
-	msgBus := bus.NewMessageBus(64)
+	msgBus := common.NewMessageBus(64)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅失败: %v", err)
 	}
@@ -174,9 +174,9 @@ func TestQueueSkipsRouteWhenBacklogged(t *testing.T) {
 
 // 进程退出时不再做界面动作，但已排队的消息要投完
 func TestQueueShutdownPublishesBacklog(t *testing.T) {
-	msgBus := bus.NewMessageBus(16)
+	msgBus := common.NewMessageBus(16)
 	defer msgBus.Close()
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatalf("订阅失败: %v", err)
 	}
@@ -206,7 +206,7 @@ func TestQueueNilSafe(t *testing.T) {
 }
 
 // drainSoon 非阻塞地看一眼有没有消息到达
-func drainSoon(sub *bus.InboundSubscription) []string {
+func drainSoon(sub common.InputMessageSubscriber) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 	var got []string

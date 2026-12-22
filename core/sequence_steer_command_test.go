@@ -5,7 +5,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
@@ -36,10 +35,10 @@ func (h *steerCommandHandler) log(context.Context, string, string, string) {}
 
 func TestSteerCommandDoesNotDispatchAsNewTurn(t *testing.T) {
 	ctx := t.Context()
-	msgBus := bus.NewMessageBus(8)
+	msgBus := common.NewMessageBus(8)
 	defer msgBus.Close()
 
-	sub, err := msgBus.SubscribeInput()
+	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +61,7 @@ func TestSteerCommandDoesNotDispatchAsNewTurn(t *testing.T) {
 		ID:      "req-steer",
 		Content: "/steer 补充要求",
 	}
-	if err := msgBus.PublishInput(ctx, msg); err != nil {
+	if err := msgBus.PushInptMessage(ctx, msg); err != nil {
 		t.Fatal(err)
 	}
 

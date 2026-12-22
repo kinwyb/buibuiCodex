@@ -8,23 +8,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 func TestSendFileToolDelegationSendsWebAndOrigin(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	var webEvent, originEvent *messages.Event
-	if err := msgBus.SubscribeSyncHandler("ws", func(_ context.Context, _ messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
+	if err := msgBus.RegisterSyncEventHandler("ws", func(_ context.Context, _ messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
 		webEvent = event
 		return &messages.InputMessage{Content: "✅ 文件已发送: report.csv"}, nil
 	}); err != nil {
 		t.Fatalf("注册 Web 文件处理器失败: %v", err)
 	}
-	if err := msgBus.SubscribeSyncHandler("wxcom:work", func(_ context.Context, _ messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
+	if err := msgBus.RegisterSyncEventHandler("wxcom:work", func(_ context.Context, _ messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
 		originEvent = event
 		return &messages.InputMessage{Content: "✅ 文件已成功发送"}, nil
 	}); err != nil {
@@ -73,14 +72,14 @@ func TestSendFileToolDelegationSendsWebAndOrigin(t *testing.T) {
 }
 
 func TestSendFileToolDelegationIgnoresWebFailure(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
-	if err := msgBus.SubscribeSyncHandler("ws", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
+	if err := msgBus.RegisterSyncEventHandler("ws", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
 		return nil, errors.New("web observer failed")
 	}); err != nil {
 		t.Fatalf("注册 Web 文件处理器失败: %v", err)
 	}
-	if err := msgBus.SubscribeSyncHandler("wxcom:work", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
+	if err := msgBus.RegisterSyncEventHandler("wxcom:work", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
 		return &messages.InputMessage{Content: "✅ 文件已成功发送"}, nil
 	}); err != nil {
 		t.Fatalf("注册来源渠道文件处理器失败: %v", err)
@@ -111,18 +110,18 @@ func TestSendFileToolDelegationIgnoresWebFailure(t *testing.T) {
 }
 
 func TestSendFileToolDelegationAttemptsBothTargets(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	webCalls := 0
 	originCalls := 0
-	if err := msgBus.SubscribeSyncHandler("ws", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
+	if err := msgBus.RegisterSyncEventHandler("ws", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
 		webCalls++
 		return &messages.InputMessage{Content: "ok"}, nil
 	}); err != nil {
 		t.Fatalf("注册 Web 文件处理器失败: %v", err)
 	}
 	originErr := errors.New("wx upload failed")
-	if err := msgBus.SubscribeSyncHandler("wxcom:work", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
+	if err := msgBus.RegisterSyncEventHandler("wxcom:work", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
 		originCalls++
 		return nil, originErr
 	}); err != nil {
@@ -154,10 +153,10 @@ func TestSendFileToolDelegationAttemptsBothTargets(t *testing.T) {
 }
 
 func TestSendFileToolOrdinaryChatKeepsWebRoute(t *testing.T) {
-	msgBus := bus.NewMessageBus(4)
+	msgBus := common.NewMessageBus(4)
 	defer msgBus.Close()
 	var got *messages.Event
-	if err := msgBus.SubscribeSyncHandler("ws", func(_ context.Context, _ messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
+	if err := msgBus.RegisterSyncEventHandler("ws", func(_ context.Context, _ messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
 		got = event
 		return &messages.InputMessage{Content: "✅ 文件已发送: report.csv"}, nil
 	}); err != nil {

@@ -6,15 +6,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestUIActionApprovalGateResolve(t *testing.T) {
-	messageBus := bus.NewMessageBus(16)
+	messageBus := common.NewMessageBus(16)
 	gate := NewUIActionApprovalGate(messageBus)
-	sub, err := messageBus.SubscribeEvent()
+	sub, err := messageBus.SubEvent()
 	if err != nil {
 		t.Fatalf("订阅事件失败: %v", err)
 	}
@@ -40,10 +40,10 @@ func TestUIActionApprovalGateResolve(t *testing.T) {
 		done <- outcome{decision: decision, err: waitErr}
 	}()
 
-	var event *messages.Event
-	select {
-	case event = <-sub.Channel:
-	case <-time.After(time.Second):
+	waitCtx, waitCancel := context.WithTimeout(ctx, time.Second)
+	event, ok := sub.Consume(waitCtx)
+	waitCancel()
+	if !ok {
 		t.Fatal("等待审批事件超时")
 	}
 	if event == nil || event.Type != messages.EventApproval || event.Message == nil {
@@ -83,9 +83,9 @@ func TestUIActionApprovalGateResolve(t *testing.T) {
 }
 
 func TestUIActionApprovalGateRoutesDelegatedApprovalToOrigin(t *testing.T) {
-	messageBus := bus.NewMessageBus(16)
+	messageBus := common.NewMessageBus(16)
 	gate := NewUIActionApprovalGate(messageBus)
-	sub, err := messageBus.SubscribeEvent()
+	sub, err := messageBus.SubEvent()
 	if err != nil {
 		t.Fatalf("订阅事件失败: %v", err)
 	}
@@ -114,10 +114,10 @@ func TestUIActionApprovalGateRoutesDelegatedApprovalToOrigin(t *testing.T) {
 		done <- decision
 	}()
 
-	var event *messages.Event
-	select {
-	case event = <-sub.Channel:
-	case <-time.After(time.Second):
+	waitCtx, waitCancel := context.WithTimeout(ctx, time.Second)
+	event, ok := sub.Consume(waitCtx)
+	waitCancel()
+	if !ok {
 		t.Fatal("等待审批事件超时")
 	}
 	if event.Sender.Channel != origin.Channel || event.Sender.ChatID != origin.ChatID || event.Sender.SenderID != origin.SenderID {
@@ -137,5 +137,69 @@ func TestUIActionApprovalGateRoutesDelegatedApprovalToOrigin(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("审批等待未被来源渠道唤醒")
+	}
+}
+
+func TestUIActionApprovalGateHandleSyncInput(t *testing.T) {
+	messageBus := common.NewMessageBus(16)
+	gate := NewUIActionApprovalGate(messageBus)
+	if err := messageBus.RegisterSyncInput(gate.HandleSyncInput); err != nil {
+		t.Fatalf("注册审批入口失败: %v", err)
+	}
+	sub, err := messageBus.SubEvent()
+	if err != nil {
+		t.Fatalf("订阅事件失败: %v", err)
+	}
+	defer sub.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	origin := &messages.DelegationOrigin{
+		Channel:   "wxcom:work",
+		AccountID: "bot-1",
+		ChatID:    "wx-u1",
+		SenderID:  "wx-u1",
+	}
+	done := make(chan string, 1)
+	go func() {
+		decision, waitErr := gate.Wait(ctx, "ws", "ws_u1_twin_v1", origin, &protocol.UIPendingApproval{
+			ActionID: "delete",
+			Title:    "删除打样单",
+			Summary:  "删除打样单「A001」",
+		})
+		if waitErr != nil {
+			done <- waitErr.Error()
+			return
+		}
+		done <- decision
+	}()
+
+	waitCtx, waitCancel := context.WithTimeout(ctx, time.Second)
+	event, ok := sub.Consume(waitCtx)
+	waitCancel()
+	if !ok || event == nil {
+		t.Fatal("等待审批事件超时")
+	}
+	id := event.Message.ApprovalID
+	result, err := messageBus.SyncInput(context.Background(), &messages.InputEvent{
+		InputEventID:     "evt-1",
+		EventType:        messages.InputEventTypeApproval,
+		Sender:           &messages.Sender{Channel: origin.Channel, AccountID: origin.AccountID, ChatID: origin.ChatID, SenderID: origin.SenderID},
+		ApprovalID:       id,
+		ApprovalDecision: true,
+	})
+	if err != nil {
+		t.Fatalf("SyncInput 失败: %v", err)
+	}
+	if result == nil || !result.ApprovalRecived || fmt.Sprint(result.ApprovalID) != fmt.Sprint(id) {
+		t.Fatalf("审批入口返回不符: %+v", result)
+	}
+	select {
+	case decision := <-done:
+		if decision != "accept" {
+			t.Fatalf("审批决定应为 accept，实际 %s", decision)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("审批等待未被同步入口唤醒")
 	}
 }

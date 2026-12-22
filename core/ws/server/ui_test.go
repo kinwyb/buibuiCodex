@@ -10,16 +10,16 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 )
 
 // uiTestServer 起一个身份固定的服务：token 只用于握手，身份由 Authenticator 决定，
 // 这样测试不依赖 EDP 用户信息接口。
 func uiTestServer(t *testing.T, timeout time.Duration) (*Server, *websocket.Conn) {
 	t.Helper()
-	msgBus := bus.NewMessageBus(8)
+	msgBus := common.NewMessageBus(8)
 	t.Cleanup(func() { msgBus.Close() })
 
 	s := New(Options{

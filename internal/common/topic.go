@@ -98,7 +98,6 @@ func (t *Topic[T]) Push(ctx context.Context, msg *T) error {
 	subLen := len(t.subsriber)
 	defer t.subMu.RUnlock()
 	if subLen == 0 { //没有消费者数据直接丢弃
-		slog.Warn("not subscribing to topic drop message")
 		return nil
 	}
 	select {

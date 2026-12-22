@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/channel"
-	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -47,7 +47,7 @@ type Channel struct {
 }
 
 // NewWxComChannel 创建企业微信Channel
-func NewWxComChannel(msgBus *bus.MessageBus, cfg *WxComConfig, canceler channel.Canceller) (*Channel, error) {
+func NewWxComChannel(msgBus *common.MessageBus, cfg *WxComConfig, canceler channel.Canceller) (*Channel, error) {
 	return NewWxComChannelWithAccount(msgBus, cfg, "", "", canceler, nil, nil, nil)
 }
 
@@ -55,7 +55,7 @@ func NewWxComChannel(msgBus *bus.MessageBus, cfg *WxComConfig, canceler channel.
 // accountID 用于多账号场景，生成唯一 channel 名称：wxCom:accountID
 // defaultAgent 用于指定默认处理的 agent 名称
 func NewWxComChannelWithAccount(
-	msgBus *bus.MessageBus,
+	msgBus *common.MessageBus,
 	cfg *WxComConfig,
 	accountID string,
 	defaultAgent string,
@@ -114,7 +114,7 @@ func NewWxComChannelWithAccount(
 		policy.UserMap = digitalTwin.UserMap
 	}
 	base.ConfigureDigitalTwin(delegator, canceler, c, policy)
-	c.streamBuf = channel.NewStreamBufferWithDone(bus.StreamingModeAccumulate, c.sendStream, c.cleanupStreamID)
+	c.streamBuf = channel.NewStreamBufferWithDone(messages.StreamingModeAccumulate, c.sendStream, c.cleanupStreamID)
 	return c, nil
 }
 
@@ -248,7 +248,7 @@ func (c *Channel) handleEvent(frame *WsFrame) {
 		//	SenderID:      event.UserID,
 		//	ChatID:        event.ChatID,
 		//	Content:       "你好", // 空内容表示进入会话事件
-		//	StreamingMode: bus.StreamingModeAccumulate,
+		//	StreamingMode: messages.StreamingModeAccumulate,
 		//	Timestamp:     event.EventTime,
 		//	Metadata: map[string]interface{}{
 		//		"event_type": EventTypeEnterChat,

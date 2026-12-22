@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
@@ -93,18 +92,18 @@ func TestValidateDelegationRequest(t *testing.T) {
 		req  messages.DelegationRequest
 		want error
 	}{
-		{"empty user", messages.DelegationRequest{Content: "q"}, delegation.ErrIdentityInvalid},
-		{"blank user", messages.DelegationRequest{UserID: "  ", Content: "q"}, delegation.ErrIdentityInvalid},
-		{"empty content", messages.DelegationRequest{UserID: "u1"}, delegation.ErrContentRequired},
-		{"blank content", messages.DelegationRequest{UserID: "u1", Content: "  "}, delegation.ErrContentRequired},
-		{"invalid mode", messages.DelegationRequest{UserID: "u1", Content: "q", Mode: "write"}, delegation.ErrExecutorModeUnsupported},
+		{"empty user", messages.DelegationRequest{Content: "q"}, messages.ErrIdentityInvalid},
+		{"blank user", messages.DelegationRequest{UserID: "  ", Content: "q"}, messages.ErrIdentityInvalid},
+		{"empty content", messages.DelegationRequest{UserID: "u1"}, messages.ErrContentRequired},
+		{"blank content", messages.DelegationRequest{UserID: "u1", Content: "  "}, messages.ErrContentRequired},
+		{"invalid mode", messages.DelegationRequest{UserID: "u1", Content: "q", Mode: "write"}, messages.ErrExecutorModeUnsupported},
 		{"empty mode", messages.DelegationRequest{UserID: "u1", Content: "q"}, nil},
 		{"read mode", messages.DelegationRequest{UserID: "u1", Content: "q", Mode: messages.DelegationModeRead}, nil},
 		{"action mode", messages.DelegationRequest{UserID: "u1", Content: "q", Mode: messages.DelegationModeAction}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateDelegationRequest(tt.req)
+			err := ValidateDelegationRequest(&tt.req)
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("ValidateDelegationRequest() = %v, want %v", err, tt.want)
 			}
