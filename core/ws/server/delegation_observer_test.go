@@ -7,9 +7,9 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type revokedObserverCall struct {
@@ -76,26 +76,26 @@ func addTestActiveExecutor(s *Server, userID, targetID string) {
 	s.hub.SetExecutor(c, conn.ExecutorBinding{
 		TargetID:  targetID,
 		SessionID: "ws_" + userID + "_twin_" + targetID,
-		Mode:      string(types.DelegationModeRead),
+		Mode:      string(messages.DelegationModeRead),
 	})
 }
 
 func TestDelegationObserverTaskStartedAndEndedPair(t *testing.T) {
 	terminalEvents := []struct {
 		name  string
-		event func(taskID string) *types.Event
+		event func(taskID string) *messages.Event
 	}{
-		{"finished", func(taskID string) *types.Event {
-			return &types.Event{ReqID: taskID, Type: types.EventFinished}
+		{"finished", func(taskID string) *messages.Event {
+			return &messages.Event{ReqID: taskID, Type: messages.EventFinished}
 		}},
-		{"terminal error", func(taskID string) *types.Event {
-			return &types.Event{ReqID: taskID, Type: types.EventError, Terminal: true, Message: &types.Message{Content: "boom"}}
+		{"terminal error", func(taskID string) *messages.Event {
+			return &messages.Event{ReqID: taskID, Type: messages.EventError, Terminal: true, Message: &messages.Message{Content: "boom"}}
 		}},
-		{"user input fallback", func(taskID string) *types.Event {
-			return &types.Event{ReqID: taskID, Type: types.EventUserInput}
+		{"user input fallback", func(taskID string) *messages.Event {
+			return &messages.Event{ReqID: taskID, Type: messages.EventUserInput}
 		}},
-		{"approval fallback", func(taskID string) *types.Event {
-			return &types.Event{ReqID: taskID, Type: types.EventApproval}
+		{"approval fallback", func(taskID string) *messages.Event {
+			return &messages.Event{ReqID: taskID, Type: messages.EventApproval}
 		}},
 	}
 	for _, tt := range terminalEvents {
@@ -104,11 +104,11 @@ func TestDelegationObserverTaskStartedAndEndedPair(t *testing.T) {
 			s, _ := delegationObserverTestServer(t, obs)
 			addTestActiveExecutor(s, "u1", "viewer-a")
 
-			result, err := s.Delegate(context.Background(), types.DelegationRequest{
+			result, err := s.Delegate(context.Background(), messages.DelegationRequest{
 				UserID:  "u1",
 				Content: "查询订单",
-				Mode:    types.DelegationModeRead,
-				Origin:  types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+				Mode:    messages.DelegationModeRead,
+				Origin:  messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 			})
 			if err != nil {
 				t.Fatalf("Delegate error = %v", err)
@@ -143,16 +143,16 @@ func TestDelegationObserverNonTerminalErrorKeepsTask(t *testing.T) {
 	obs := &recordingDelegationObserver{}
 	s, _ := delegationObserverTestServer(t, obs)
 	addTestActiveExecutor(s, "u1", "viewer-a")
-	result, err := s.Delegate(context.Background(), types.DelegationRequest{
+	result, err := s.Delegate(context.Background(), messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询订单",
-		Mode:    types.DelegationModeRead,
-		Origin:  types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+		Mode:    messages.DelegationModeRead,
+		Origin:  messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.handleDelegationResult(&types.Event{ReqID: result.TaskID, Type: types.EventError, Terminal: false})
+	s.handleDelegationResult(&messages.Event{ReqID: result.TaskID, Type: messages.EventError, Terminal: false})
 	if started, ended := obs.counts(); started != 1 || ended != 0 {
 		t.Fatalf("非终态错误不应结束任务: started=%d ended=%d", started, ended)
 	}
@@ -165,11 +165,11 @@ func TestDelegationObserverCancelLatestEndsOnce(t *testing.T) {
 	obs := &recordingDelegationObserver{}
 	s, _ := delegationObserverTestServer(t, obs)
 	addTestActiveExecutor(s, "u1", "viewer-a")
-	origin := types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"}
-	if _, err := s.Delegate(context.Background(), types.DelegationRequest{
+	origin := messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"}
+	if _, err := s.Delegate(context.Background(), messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询订单",
-		Mode:    types.DelegationModeRead,
+		Mode:    messages.DelegationModeRead,
 		Origin:  origin,
 	}); err != nil {
 		t.Fatal(err)
@@ -202,10 +202,10 @@ func TestDelegationObserverPublishFailureDoesNotNotify(t *testing.T) {
 	if err := msgBus.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Delegate(context.Background(), types.DelegationRequest{
+	if _, err := s.Delegate(context.Background(), messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询订单",
-		Mode:    types.DelegationModeRead,
+		Mode:    messages.DelegationModeRead,
 	}); err == nil {
 		t.Fatal("PublishInput 失败时 Delegate 应返回错误")
 	}

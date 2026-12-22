@@ -10,22 +10,23 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/pathmap"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestSendFileToolDelegationSendsWebAndOrigin(t *testing.T) {
 	msgBus := bus.NewMessageBus(4)
 	defer msgBus.Close()
-	var webEvent, originEvent *types.Event
-	if err := msgBus.SubscribeSyncHandler("ws", func(_ context.Context, _ types.SyncMessageType, event *types.Event) (*types.InputMessage, error) {
+	var webEvent, originEvent *messages.Event
+	if err := msgBus.SubscribeSyncHandler("ws", func(_ context.Context, _ messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
 		webEvent = event
-		return &types.InputMessage{Content: "✅ 文件已发送: report.csv"}, nil
+		return &messages.InputMessage{Content: "✅ 文件已发送: report.csv"}, nil
 	}); err != nil {
 		t.Fatalf("注册 Web 文件处理器失败: %v", err)
 	}
-	if err := msgBus.SubscribeSyncHandler("wxcom:work", func(_ context.Context, _ types.SyncMessageType, event *types.Event) (*types.InputMessage, error) {
+	if err := msgBus.SubscribeSyncHandler("wxcom:work", func(_ context.Context, _ messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
 		originEvent = event
-		return &types.InputMessage{Content: "✅ 文件已成功发送"}, nil
+		return &messages.InputMessage{Content: "✅ 文件已成功发送"}, nil
 	}); err != nil {
 		t.Fatalf("注册来源渠道文件处理器失败: %v", err)
 	}
@@ -33,13 +34,15 @@ func TestSendFileToolDelegationSendsWebAndOrigin(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("id,name\n1,test\n"), 0o644); err != nil {
 		t.Fatalf("写测试文件失败: %v", err)
 	}
-	state := types.NewState(&types.InputMessage{
-		Channel:   "ws",
-		AccountID: "u1",
-		SenderID:  "u1",
-		ChatID:    "twin_viewer-a",
-		Delegation: &types.DelegationContext{
-			Origin: types.DelegationOrigin{
+	state := common.NewAgentMessage(&messages.InputMessage{
+		Sender: &messages.Sender{
+			Channel:   "ws",
+			AccountID: "u1",
+			SenderID:  "u1",
+			ChatID:    "twin_viewer-a",
+		},
+		Delegation: &messages.DelegationContext{
+			Origin: &messages.DelegationOrigin{
 				Channel:   "wxcom:work",
 				AccountID: "bot-1",
 				ChatID:    "wx-u1",
@@ -54,14 +57,14 @@ func TestSendFileToolDelegationSendsWebAndOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("发送文件失败: %v", err)
 	}
-	if result == nil || result.Content != "✅ 文件已成功发送" {
-		t.Fatalf("双投递结果不正确: %+v", result)
+	if result != "✅ 文件已成功发送" {
+		t.Fatalf("双投递结果不正确: %q", result)
 	}
-	if webEvent == nil || webEvent.Channel != "ws" || webEvent.ChatID != "twin_viewer-a" {
+	if webEvent == nil || webEvent.Sender == nil || webEvent.Sender.Channel != "ws" || webEvent.Sender.ChatID != "twin_viewer-a" {
 		t.Fatalf("Web 投递事件不正确: %+v", webEvent)
 	}
-	if originEvent == nil || originEvent.Channel != "wxcom:work" || originEvent.AccountID != "bot-1" ||
-		originEvent.ChatID != "wx-u1" || originEvent.SenderID != "wx-u1" {
+	if originEvent == nil || originEvent.Sender == nil || originEvent.Sender.Channel != "wxcom:work" || originEvent.Sender.AccountID != "bot-1" ||
+		originEvent.Sender.ChatID != "wx-u1" || originEvent.Sender.SenderID != "wx-u1" {
 		t.Fatalf("来源渠道投递事件不正确: %+v", originEvent)
 	}
 	if len(originEvent.Message.Media) != 1 || originEvent.Message.Media[0].URL != filePath {
@@ -72,13 +75,13 @@ func TestSendFileToolDelegationSendsWebAndOrigin(t *testing.T) {
 func TestSendFileToolDelegationIgnoresWebFailure(t *testing.T) {
 	msgBus := bus.NewMessageBus(4)
 	defer msgBus.Close()
-	if err := msgBus.SubscribeSyncHandler("ws", func(context.Context, types.SyncMessageType, *types.Event) (*types.InputMessage, error) {
+	if err := msgBus.SubscribeSyncHandler("ws", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
 		return nil, errors.New("web observer failed")
 	}); err != nil {
 		t.Fatalf("注册 Web 文件处理器失败: %v", err)
 	}
-	if err := msgBus.SubscribeSyncHandler("wxcom:work", func(context.Context, types.SyncMessageType, *types.Event) (*types.InputMessage, error) {
-		return &types.InputMessage{Content: "✅ 文件已成功发送"}, nil
+	if err := msgBus.SubscribeSyncHandler("wxcom:work", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
+		return &messages.InputMessage{Content: "✅ 文件已成功发送"}, nil
 	}); err != nil {
 		t.Fatalf("注册来源渠道文件处理器失败: %v", err)
 	}
@@ -86,11 +89,13 @@ func TestSendFileToolDelegationIgnoresWebFailure(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("id,name\n1,test\n"), 0o644); err != nil {
 		t.Fatalf("写测试文件失败: %v", err)
 	}
-	state := types.NewState(&types.InputMessage{
-		Channel: "ws",
-		ChatID:  "twin_viewer-a",
-		Delegation: &types.DelegationContext{
-			Origin: types.DelegationOrigin{Channel: "wxcom:work", ChatID: "wx-u1"},
+	state := common.NewAgentMessage(&messages.InputMessage{
+		Sender: &messages.Sender{
+			Channel: "ws",
+			ChatID:  "twin_viewer-a",
+		},
+		Delegation: &messages.DelegationContext{
+			Origin: &messages.DelegationOrigin{Channel: "wxcom:work", ChatID: "wx-u1"},
 		},
 	})
 
@@ -100,8 +105,8 @@ func TestSendFileToolDelegationIgnoresWebFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Web 观测失败不应影响来源渠道发送: %v", err)
 	}
-	if result == nil || result.Content != "✅ 文件已成功发送" {
-		t.Fatalf("应以来源渠道结果为准: %+v", result)
+	if result != "✅ 文件已成功发送" {
+		t.Fatalf("应以来源渠道结果为准: %q", result)
 	}
 }
 
@@ -110,14 +115,14 @@ func TestSendFileToolDelegationAttemptsBothTargets(t *testing.T) {
 	defer msgBus.Close()
 	webCalls := 0
 	originCalls := 0
-	if err := msgBus.SubscribeSyncHandler("ws", func(context.Context, types.SyncMessageType, *types.Event) (*types.InputMessage, error) {
+	if err := msgBus.SubscribeSyncHandler("ws", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
 		webCalls++
-		return &types.InputMessage{Content: "ok"}, nil
+		return &messages.InputMessage{Content: "ok"}, nil
 	}); err != nil {
 		t.Fatalf("注册 Web 文件处理器失败: %v", err)
 	}
 	originErr := errors.New("wx upload failed")
-	if err := msgBus.SubscribeSyncHandler("wxcom:work", func(context.Context, types.SyncMessageType, *types.Event) (*types.InputMessage, error) {
+	if err := msgBus.SubscribeSyncHandler("wxcom:work", func(context.Context, messages.SyncEventType, *messages.Event) (*messages.InputMessage, error) {
 		originCalls++
 		return nil, originErr
 	}); err != nil {
@@ -127,11 +132,13 @@ func TestSendFileToolDelegationAttemptsBothTargets(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("id,name\n1,test\n"), 0o644); err != nil {
 		t.Fatalf("写测试文件失败: %v", err)
 	}
-	state := types.NewState(&types.InputMessage{
-		Channel: "ws",
-		ChatID:  "twin_viewer-a",
-		Delegation: &types.DelegationContext{
-			Origin: types.DelegationOrigin{Channel: "wxcom:work", ChatID: "wx-u1"},
+	state := common.NewAgentMessage(&messages.InputMessage{
+		Sender: &messages.Sender{
+			Channel: "ws",
+			ChatID:  "twin_viewer-a",
+		},
+		Delegation: &messages.DelegationContext{
+			Origin: &messages.DelegationOrigin{Channel: "wxcom:work", ChatID: "wx-u1"},
 		},
 	})
 
@@ -149,10 +156,10 @@ func TestSendFileToolDelegationAttemptsBothTargets(t *testing.T) {
 func TestSendFileToolOrdinaryChatKeepsWebRoute(t *testing.T) {
 	msgBus := bus.NewMessageBus(4)
 	defer msgBus.Close()
-	var got *types.Event
-	if err := msgBus.SubscribeSyncHandler("ws", func(_ context.Context, _ types.SyncMessageType, event *types.Event) (*types.InputMessage, error) {
+	var got *messages.Event
+	if err := msgBus.SubscribeSyncHandler("ws", func(_ context.Context, _ messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
 		got = event
-		return &types.InputMessage{Content: "✅ 文件已发送: report.csv"}, nil
+		return &messages.InputMessage{Content: "✅ 文件已发送: report.csv"}, nil
 	}); err != nil {
 		t.Fatalf("注册 Web 文件处理器失败: %v", err)
 	}
@@ -160,9 +167,11 @@ func TestSendFileToolOrdinaryChatKeepsWebRoute(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("id,name\n1,test\n"), 0o644); err != nil {
 		t.Fatalf("写测试文件失败: %v", err)
 	}
-	state := types.NewState(&types.InputMessage{
-		Channel: "ws",
-		ChatID:  "chat-1",
+	state := common.NewAgentMessage(&messages.InputMessage{
+		Sender: &messages.Sender{
+			Channel: "ws",
+			ChatID:  "chat-1",
+		},
 	})
 
 	result, err := NewSendFileTool(msgBus, pathmap.New(nil)).Execute(context.Background(), state, map[string]any{
@@ -171,10 +180,10 @@ func TestSendFileToolOrdinaryChatKeepsWebRoute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("发送文件失败: %v", err)
 	}
-	if got == nil || got.Channel != "ws" || got.ChatID != "chat-1" {
+	if got == nil || got.Sender == nil || got.Sender.Channel != "ws" || got.Sender.ChatID != "chat-1" {
 		t.Fatalf("普通 Web 会话路由发生变化: %+v", got)
 	}
-	if result == nil || !strings.Contains(result.Content, "report.csv") {
-		t.Fatalf("普通 Web 会话应返回原处理器结果: %+v", result)
+	if !strings.Contains(result, "report.csv") {
+		t.Fatalf("普通 Web 会话应返回原处理器结果: %q", result)
 	}
 }

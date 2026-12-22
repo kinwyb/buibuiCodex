@@ -8,7 +8,8 @@ import (
 	"github.com/kinwyb/buibuiCodex/codex"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestMarkActiveTurnsInterruptedCompletesLogicalTurn(t *testing.T) {
@@ -41,7 +42,7 @@ func TestMarkActiveTurnsInterruptedCompletesLogicalTurn(t *testing.T) {
 	}
 	a := NewAgent(&config.AgentConfig{Name: "codex", SessionDB: sess}, 0)
 	a.eps["s1"] = &codexTurn{
-		state: types.NewState(&types.InputMessage{ID: "r1", Session: "s1"}),
+		state: common.NewAgentMessage(&messages.InputMessage{ID: "r1", Sender: &messages.Sender{Session: "s1"}}),
 		turn:  turn,
 	}
 

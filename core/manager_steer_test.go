@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type steerManagerAgent struct {
@@ -19,15 +19,16 @@ type steerManagerAgent struct {
 	cancelCalls int
 }
 
-func (a *steerManagerAgent) AgentID() string { return "steer" }
-func (a *steerManagerAgent) Init() error     { return nil }
-func (a *steerManagerAgent) Skills(context.Context) ([]types.Skill, error) {
+func (a *steerManagerAgent) AgentID() string                           { return "steer" }
+func (a *steerManagerAgent) SetRawEventHandler(common.RawEventHandler) {}
+func (a *steerManagerAgent) Init() error                               { return nil }
+func (a *steerManagerAgent) Skills(context.Context) ([]messages.Skill, error) {
 	return nil, nil
 }
-func (a *steerManagerAgent) Prompt(context.Context, *types.State) error     { return nil }
-func (a *steerManagerAgent) Approve(any, jsonRpc.ApprovalDecision) error    { return nil }
-func (a *steerManagerAgent) AnswerUserInput(any, map[string][]string) error { return nil }
-func (a *steerManagerAgent) Steer(context.Context, *types.State) error {
+func (a *steerManagerAgent) Prompt(context.Context, *common.AgentMessage) error { return nil }
+func (a *steerManagerAgent) Approve(any, messages.ApprovalDecision) error       { return nil }
+func (a *steerManagerAgent) AnswerUserInput(any, map[string][]string) error     { return nil }
+func (a *steerManagerAgent) Steer(context.Context, *common.AgentMessage) error {
 	a.steerCalls++
 	return a.steerErr
 }
@@ -37,7 +38,7 @@ func (a *steerManagerAgent) Cancel(context.Context, string) error {
 }
 func (a *steerManagerAgent) Stop() error { return nil }
 
-func newSteerTestManager(t *testing.T, agent types.Agent) (*Manager, db.IStorage) {
+func newSteerTestManager(t *testing.T, agent common.IAgent) (*Manager, db.IStorage) {
 	t.Helper()
 	storage, err := db.NewSQLiteStorage(filepath.Join(t.TempDir(), "steer.db"))
 	if err != nil {
@@ -63,9 +64,11 @@ func steerTestTurn(t *testing.T, storage db.IStorage, reqID string) db.SessionTu
 func TestAgentSteerSuccessDoesNotPersistIndependentTurn(t *testing.T) {
 	agent := &steerManagerAgent{}
 	manager, storage := newSteerTestManager(t, agent)
-	state := types.NewState(&types.InputMessage{
+	state := common.NewAgentMessage(&messages.InputMessage{
+		Sender: &messages.Sender{
+			Session: "ws_u1_c1",
+		},
 		ID:      "req-steer",
-		Session: "ws_u1_c1",
 		Content: "补充要求",
 	})
 
@@ -86,9 +89,11 @@ func TestAgentSteerSuccessDoesNotPersistIndependentTurn(t *testing.T) {
 func TestAgentSteerFailureDoesNotPersistIndependentTurn(t *testing.T) {
 	agent := &steerManagerAgent{steerErr: errors.New("no running turn")}
 	manager, storage := newSteerTestManager(t, agent)
-	state := types.NewState(&types.InputMessage{
+	state := common.NewAgentMessage(&messages.InputMessage{
+		Sender: &messages.Sender{
+			Session: "ws_u1_c1",
+		},
 		ID:      "req-steer-fail",
-		Session: "ws_u1_c1",
 		Content: "补充要求",
 	})
 
@@ -125,7 +130,7 @@ func TestCancelSessionCompletesRunningTurn(t *testing.T) {
 	}
 	manager.sequence = &sessionSequence{
 		runningSessions: map[string]string{sessionID: reqID},
-		pendingMessages: make(map[string][]*types.State),
+		pendingMessages: make(map[string][]*common.AgentMessage),
 	}
 
 	if !manager.CancelSession(sessionID) {
@@ -151,7 +156,7 @@ func TestCancelSessionFailureKeepsTurnRunning(t *testing.T) {
 	}
 	manager.sequence = &sessionSequence{
 		runningSessions: map[string]string{sessionID: reqID},
-		pendingMessages: make(map[string][]*types.State),
+		pendingMessages: make(map[string][]*common.AgentMessage),
 	}
 
 	if manager.CancelSession(sessionID) {

@@ -5,7 +5,7 @@
 //	protocol  协议定义：信封、消息类型、载荷结构、编解码校验
 //	conn      连接层：单连接读写泵、连接集合与按会话路由
 //	server    HTTP 服务：升级、鉴权、生命周期、文件端点，并组装下层
-//	bridge    消息总线桥接：types.Event -> protocol.Envelope
+//	bridge    消息总线桥接：messages.Event -> protocol.Envelope
 //	replay    历史回放：turn_events -> protocol.Envelope（产出与 bridge 同构）
 //	command   上行命令：命令注册表与内置命令
 //	filestore 文件存储：上传落盘、归属校验、过期回收

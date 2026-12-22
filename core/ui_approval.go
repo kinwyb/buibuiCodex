@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 const defaultUIActionApprovalTTL = 5 * time.Minute
@@ -25,7 +25,7 @@ const defaultUIActionApprovalTTL = 5 * time.Minute
 // UIActionApprover 界面动作审批能力；由 UIActionApprovalGate 实现，测试可注入假实现。
 type UIActionApprover interface {
 	// Wait 发布审批事件并阻塞等待用户决定，返回 accept / decline。
-	Wait(ctx context.Context, channel, sessionID string, origin *types.DelegationOrigin, pending *protocol.UIPendingApproval) (string, error)
+	Wait(ctx context.Context, channel, sessionID string, origin *messages.DelegationOrigin, pending *protocol.UIPendingApproval) (string, error)
 }
 
 type uiApprovalWaiter struct {
@@ -65,7 +65,7 @@ func (g *UIActionApprovalGate) Wait(
 	ctx context.Context,
 	channel string,
 	sessionID string,
-	origin *types.DelegationOrigin,
+	origin *messages.DelegationOrigin,
 	pending *protocol.UIPendingApproval,
 ) (string, error) {
 	if g == nil || g.bus == nil {
@@ -102,28 +102,30 @@ func (g *UIActionApprovalGate) Wait(
 	if len(pending.Target) > 0 {
 		_ = json.Unmarshal(pending.Target, &target)
 	}
-	event := &types.Event{
-		EventID:   id,
-		SessionID: sessionID,
-		Type:      types.EventApproval,
-		Channel:   route.channel,
-		AccountID: route.accountID,
-		SenderID:  route.senderID,
-		ChatID:    route.chatID,
-		Message: &types.Message{
-			Role:       types.RoleSystem,
+	event := &messages.Event{
+		EventID: id,
+		Type:    messages.EventApproval,
+		Sender: &messages.Sender{
+			Session:   sessionID,
+			Channel:   route.channel,
+			AccountID: route.accountID,
+			SenderID:  route.senderID,
+			ChatID:    route.chatID,
+		},
+		Message: &messages.Message{
+			Role:       messages.RoleSystem,
 			Content:    pending.Title,
 			ApprovalID: id,
-			Extra: map[string]any{
-				"method": "uiActApproval",
-				"reason": pending.Summary,
-				"uiAction": map[string]any{
-					"actionId": pending.ActionID,
-					"view":     pending.View,
-					"title":    pending.Title,
-					"summary":  pending.Summary,
-					"danger":   pending.Danger,
-					"target":   target,
+			Approval: &messages.MessageApproval{
+				Method: "uiActApproval",
+				Reason: pending.Summary,
+				UIAction: &messages.MessageApprovalUIAction{
+					ActionID: pending.ActionID,
+					View:     pending.View,
+					Title:    pending.Title,
+					Summary:  pending.Summary,
+					Danger:   pending.Danger,
+					Target:   target,
 				},
 			},
 		},
@@ -163,14 +165,16 @@ func (g *UIActionApprovalGate) publishResolved(sessionID string, route uiApprova
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_ = g.bus.PublishEvent(ctx, &types.Event{
-		EventID:   id,
-		SessionID: sessionID,
-		Type:      types.EventRequestResolved,
-		Channel:   route.channel,
-		AccountID: route.accountID,
-		SenderID:  route.senderID,
-		ChatID:    route.chatID,
+	_ = g.bus.PublishEvent(ctx, &messages.Event{
+		EventID: id,
+		Type:    messages.EventRequestResolved,
+		Sender: &messages.Sender{
+			Session:   sessionID,
+			Channel:   route.channel,
+			AccountID: route.accountID,
+			SenderID:  route.senderID,
+			ChatID:    route.chatID,
+		},
 		Timestamp: time.Now(),
 	})
 }

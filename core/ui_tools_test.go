@@ -9,8 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // fakeUITransport 记录收到的请求并返回预置回执
@@ -44,8 +45,8 @@ func testUIBridge(transport UITransport) *UIBridge {
 }
 
 // testState 会话键由调用方给定：工具就是拿它当路由键用的
-func testState(sessionID string) *types.State {
-	return &types.State{SessionID: sessionID}
+func testState(sessionID string) *common.AgentMessage {
+	return &common.AgentMessage{SessionID: sessionID}
 }
 
 func TestUIObserveReturnsSnapshot(t *testing.T) {
@@ -68,11 +69,11 @@ func TestUIObserveReturnsSnapshot(t *testing.T) {
 		t.Fatalf("应下发 observe 请求，实际 %+v", transport.req)
 	}
 
-	if !strings.HasPrefix(msg.Content, "ok rev=3\n") {
-		t.Fatalf("首行应是元数据头，实际 %s", msg.Content)
+	if !strings.HasPrefix(msg, "ok rev=3\n") {
+		t.Fatalf("首行应是元数据头，实际 %s", msg)
 	}
-	if !strings.Contains(msg.Content, encoded) {
-		t.Fatalf("快照应原样交给模型，实际 %s", msg.Content)
+	if !strings.Contains(msg, encoded) {
+		t.Fatalf("快照应原样交给模型，实际 %s", msg)
 	}
 }
 
@@ -80,9 +81,11 @@ func TestUIObserveUsesTrustedDelegationTarget(t *testing.T) {
 	transport := &fakeUITransport{resp: &protocol.UIResponseData{OK: true}}
 	tool := &UIObserveTool{bridge: testUIBridge(transport)}
 	state := testState("ws_u1_twin_tab-a")
-	state.Input = &types.InputMessage{
-		Channel:    "ws",
-		Delegation: &types.DelegationContext{TargetID: "tab-a", Mode: types.DelegationModeRead},
+	state.Input = &messages.InputMessage{
+		Sender: &messages.Sender{
+			Channel: "ws",
+		},
+		Delegation: &messages.DelegationContext{TargetID: "tab-a", Mode: messages.DelegationModeRead},
 	}
 
 	if _, err := tool.Execute(context.Background(), state, nil); err != nil {
@@ -91,7 +94,7 @@ func TestUIObserveUsesTrustedDelegationTarget(t *testing.T) {
 	if transport.targetID != "tab-a" {
 		t.Fatalf("应使用受信任委派 targetID，实际 %q", transport.targetID)
 	}
-	if transport.req == nil || transport.req.Mode != string(types.DelegationModeRead) {
+	if transport.req == nil || transport.req.Mode != string(messages.DelegationModeRead) {
 		t.Fatalf("应把只读模式传给页面桥，实际 %+v", transport.req)
 	}
 }
@@ -126,8 +129,8 @@ func TestUIActPassesCommandParamsAndRev(t *testing.T) {
 	if params["workPlace"] != "越南" {
 		t.Fatalf("参数应原样透传，实际 %+v", params)
 	}
-	if !strings.Contains(msg.Content, "查询条件已更新") {
-		t.Fatalf("应把执行结果交给模型，实际 %s", msg.Content)
+	if !strings.Contains(msg, "查询条件已更新") {
+		t.Fatalf("应把执行结果交给模型，实际 %s", msg)
 	}
 }
 
@@ -145,11 +148,11 @@ func TestUIActFailureIsReturnedAsContent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("业务失败不应作为工具错误返回: %v", err)
 	}
-	if !strings.Contains(msg.Content, "请重新 ui_observe") {
-		t.Fatalf("应把失败原因交给模型，实际 %s", msg.Content)
+	if !strings.Contains(msg, "请重新 ui_observe") {
+		t.Fatalf("应把失败原因交给模型，实际 %s", msg)
 	}
-	if !strings.HasPrefix(msg.Content, "err") {
-		t.Fatalf("失败回执应以 err 头开始，实际 %s", msg.Content)
+	if !strings.HasPrefix(msg, "err") {
+		t.Fatalf("失败回执应以 err 头开始，实际 %s", msg)
 	}
 }
 
@@ -169,11 +172,11 @@ func TestUIResponseEncodedSnapshotIsForwardedVerbatim(t *testing.T) {
 		t.Fatalf("取快照应成功，实际失败: %v", err)
 	}
 	// 元数据头在首行，编码文本逐字原文保留（含换行与引号，不被转义）
-	if !strings.HasPrefix(msg.Content, "ok rev=3\n") {
-		t.Fatalf("首行应是元数据头，实际 %s", msg.Content)
+	if !strings.HasPrefix(msg, "ok rev=3\n") {
+		t.Fatalf("首行应是元数据头，实际 %s", msg)
 	}
-	if !strings.Contains(msg.Content, encoded) {
-		t.Fatalf("编码文本应原样保留，实际 %s", msg.Content)
+	if !strings.Contains(msg, encoded) {
+		t.Fatalf("编码文本应原样保留，实际 %s", msg)
 	}
 }
 
@@ -251,14 +254,14 @@ func TestUIResponseForwardsPatchToModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("执行命令应成功，实际失败: %v", err)
 	}
-	if !strings.HasPrefix(msg.Content, "ok rev=5") {
-		t.Fatalf("首行应是元数据头，实际 %s", msg.Content)
+	if !strings.HasPrefix(msg, "ok rev=5") {
+		t.Fatalf("首行应是元数据头，实际 %s", msg)
 	}
-	if !strings.Contains(msg.Content, patchText) {
-		t.Fatalf("补丁应原样交给模型，实际 %s", msg.Content)
+	if !strings.Contains(msg, patchText) {
+		t.Fatalf("补丁应原样交给模型，实际 %s", msg)
 	}
-	if strings.Contains(msg.Content, "!v=") {
-		t.Fatalf("前端没回快照时不该凭空造一个，实际 %s", msg.Content)
+	if strings.Contains(msg, "!v=") {
+		t.Fatalf("前端没回快照时不该凭空造一个，实际 %s", msg)
 	}
 }
 
@@ -291,7 +294,7 @@ func (f *sequentialUITransport) next(req *protocol.UIRequestData) (*protocol.UIR
 type fakeActionApprover struct {
 	decision string
 	calls    int
-	origin   *types.DelegationOrigin
+	origin   *messages.DelegationOrigin
 	pending  *protocol.UIPendingApproval
 }
 
@@ -299,7 +302,7 @@ func (f *fakeActionApprover) Wait(
 	_ context.Context,
 	_ string,
 	_ string,
-	origin *types.DelegationOrigin,
+	origin *messages.DelegationOrigin,
 	pending *protocol.UIPendingApproval,
 ) (string, error) {
 	f.calls++
@@ -308,14 +311,16 @@ func (f *fakeActionApprover) Wait(
 	return f.decision, nil
 }
 
-func approvalTestState() *types.State {
+func approvalTestState() *common.AgentMessage {
 	state := testState("ws_u1_twin_tab-a")
-	state.Input = &types.InputMessage{
-		Channel: "ws",
-		Delegation: &types.DelegationContext{
+	state.Input = &messages.InputMessage{
+		Sender: &messages.Sender{
+			Channel: "ws",
+		},
+		Delegation: &messages.DelegationContext{
 			TargetID: "tab-a",
-			Mode:     types.DelegationModeAction,
-			Origin: types.DelegationOrigin{
+			Mode:     messages.DelegationModeAction,
+			Origin: &messages.DelegationOrigin{
 				Channel:  "wxcom:work",
 				ChatID:   "wx-u1",
 				SenderID: "wx-u1",
@@ -370,8 +375,8 @@ func TestUIActApprovalAcceptResendsWithToken(t *testing.T) {
 	if transport.requests[1].ConfirmToken != "token-1" {
 		t.Fatalf("重发应带审批令牌，实际 %+v", transport.requests[1])
 	}
-	if !strings.Contains(msg.Content, "已删除") {
-		t.Fatalf("应返回重发后的执行结果，实际 %s", msg.Content)
+	if !strings.Contains(msg, "已删除") {
+		t.Fatalf("应返回重发后的执行结果，实际 %s", msg)
 	}
 }
 
@@ -442,7 +447,7 @@ func TestUIActApprovalDeclineDoesNotExecute(t *testing.T) {
 	if len(transport.requests) != 1 {
 		t.Fatalf("用户拒绝后不应重发命令，实际请求 %d 次", len(transport.requests))
 	}
-	if !strings.Contains(msg.Content, "用户拒绝") || !strings.Contains(msg.Content, "未做任何修改") {
-		t.Fatalf("应明确告诉模型用户拒绝且未修改，实际 %s", msg.Content)
+	if !strings.Contains(msg, "用户拒绝") || !strings.Contains(msg, "未做任何修改") {
+		t.Fatalf("应明确告诉模型用户拒绝且未修改，实际 %s", msg)
 	}
 }

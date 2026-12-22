@@ -8,14 +8,31 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/codex/cdm"
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
+// SessionStatus 会话运行状态。
+//
+// Running 表示当前有消息正在 Manager/Agent 链路中处理；
+// Pending 表示同一会话仍在等待调度的消息数。
+type SessionStatus struct {
+	SessionID string `json:"sessionID"`
+	Running   bool   `json:"running"`
+	ReqID     string `json:"reqID,omitempty"`
+	Pending   int    `json:"pending"`
+}
+
+// Busy 表示会话正在运行或仍有待处理消息。
+func (s SessionStatus) Busy() bool {
+	return s.Running || s.Pending > 0
+}
+
 type sessionHandler interface {
-	messageHandler(ctx context.Context, state *types.State)
-	busyNotification(ctx context.Context, msg *types.InputMessage, isStore bool)
-	agentSteer(ctx context.Context, state *types.State)
-	agentUIEventSteer(ctx context.Context, state *types.State) bool
+	messageHandler(ctx context.Context, state *common.AgentMessage)
+	busyNotification(ctx context.Context, msg *messages.InputMessage, isStore bool)
+	agentSteer(ctx context.Context, state *common.AgentMessage)
+	agentUIEventSteer(ctx context.Context, state *common.AgentMessage) bool
 	log(ctx context.Context, level, source, message string)
 }
 
@@ -40,19 +57,19 @@ type sessionSequence struct {
 	runningMu       sync.RWMutex
 	runningSessions map[string]string // sessionID -> reqID
 	// 并发控制
-	semaphore       chan struct{}             // 限制最大并发 session 数（控制 agent.Prompt 实际执行）
-	spawnLimit      chan struct{}             // 限制 RouteInbound goroutine 总数，避免洪流尖刺
-	pendingMessages map[string][]*types.State // sessionID -> 等待消息队列
-	pendingTotal    int                       // pendingMessages 总数（受 pendingMu 保护）
+	semaphore       chan struct{}                     // 限制最大并发 session 数（控制 agent.Prompt 实际执行）
+	spawnLimit      chan struct{}                     // 限制 RouteInbound goroutine 总数，避免洪流尖刺
+	pendingMessages map[string][]*common.AgentMessage // sessionID -> 等待消息队列
+	pendingTotal    int                               // pendingMessages 总数（受 pendingMu 保护）
 	pendingMu       sync.Mutex
 	handler         sessionHandler //session消息处理器
 }
 
-func (s *sessionSequence) messageHandler(ctx context.Context, state *types.State) {
+func (s *sessionSequence) messageHandler(ctx context.Context, state *common.AgentMessage) {
 	slog.Debug("[sessionSequence] message handler")
 }
 
-func (s *sessionSequence) busyNotification(ctx context.Context, msg *types.InputMessage, isStore bool) {
+func (s *sessionSequence) busyNotification(ctx context.Context, msg *messages.InputMessage, isStore bool) {
 	slog.Debug("[sessionSequence] message busy notification")
 }
 
@@ -60,11 +77,11 @@ func (s *sessionSequence) log(ctx context.Context, level, source, message string
 	slog.Debug("[sessionSequence] message log")
 }
 
-func (s *sessionSequence) agentSteer(ctx context.Context, state *types.State) {
+func (s *sessionSequence) agentSteer(ctx context.Context, state *common.AgentMessage) {
 	slog.Debug("[sessionSequence] message agent steer")
 }
 
-func (s *sessionSequence) agentUIEventSteer(context.Context, *types.State) bool {
+func (s *sessionSequence) agentUIEventSteer(context.Context, *common.AgentMessage) bool {
 	return false
 }
 
@@ -77,7 +94,7 @@ func newSessionSequence(ctx context.Context, inputSub *bus.InboundSubscription) 
 		inBoundSub:      inputSub,
 		semaphore:       make(chan struct{}, MaxConcurrentSessions),
 		spawnLimit:      make(chan struct{}, maxInflightGoroutines),
-		pendingMessages: make(map[string][]*types.State),
+		pendingMessages: make(map[string][]*common.AgentMessage),
 	}
 }
 
@@ -109,7 +126,7 @@ func (s *sessionSequence) Start(handler sessionHandler) error {
 			cmd := cdm.CommandParse(msg.Content)
 			if cmd != nil && cmd.Steer {
 				msg.Content = cmd.Msg
-				state := types.NewState(msg)
+				state := common.NewAgentMessage(msg)
 				s.handler.agentSteer(s.ctx, state)
 				// /steer 只注入当前轮，不能继续走普通消息调度，否则会再次排队并产生 busy 提示。
 				continue
@@ -123,10 +140,10 @@ func (s *sessionSequence) Start(handler sessionHandler) error {
 			continue
 		}
 		s.wg.Add(1)
-		go func(inMsg *types.InputMessage) {
+		go func(inMsg *messages.InputMessage) {
 			defer s.wg.Done()
 			defer func() { <-s.spawnLimit }()
-			state := types.NewState(msg)
+			state := common.NewAgentMessage(msg)
 			s.handleInboundMessage(state)
 		}(msg)
 	}
@@ -145,7 +162,7 @@ func (s *sessionSequence) BeginStop() {
 
 	// 清理 pendingMessages（cancel 后不再处理新消息）
 	s.pendingMu.Lock()
-	s.pendingMessages = make(map[string][]*types.State)
+	s.pendingMessages = make(map[string][]*common.AgentMessage)
 	s.pendingTotal = 0
 	s.pendingMu.Unlock()
 }
@@ -163,10 +180,10 @@ func (s *sessionSequence) Stop() error {
 	return nil
 }
 
-func (s *sessionSequence) handleInboundMessage(state *types.State) {
+func (s *sessionSequence) handleInboundMessage(state *common.AgentMessage) {
 	msg := state.Input
 	sessionID := state.SessionID
-	isUIEvent := types.HasUIEventContent(msg.Content)
+	isUIEvent := messages.HasUIEventContent(msg.Content)
 
 	// 首次：检查 session 是否正在运行 + 获取 semaphore
 	s.runningMu.Lock()
@@ -236,8 +253,8 @@ func (s *sessionSequence) handleInboundMessage(state *types.State) {
 //
 // Running 从消息被序列接受开始，到对应的 messageHandler 返回为止；
 // Pending 是同一 sessionID 仍在等待调度的消息数。
-func (s *sessionSequence) SessionStatus(sessionID string) types.SessionStatus {
-	status := types.SessionStatus{SessionID: sessionID}
+func (s *sessionSequence) SessionStatus(sessionID string) SessionStatus {
+	status := SessionStatus{SessionID: sessionID}
 	if s == nil || sessionID == "" {
 		return status
 	}
@@ -253,7 +270,7 @@ func (s *sessionSequence) SessionStatus(sessionID string) types.SessionStatus {
 }
 
 // enqueuePending 将消息加入等待队列。返回 false 表示队列已满（单 session 32 / 全局 1024）。
-func (s *sessionSequence) enqueuePending(sessionID string, state *types.State) bool {
+func (s *sessionSequence) enqueuePending(sessionID string, state *common.AgentMessage) bool {
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
 	if s.pendingTotal >= maxPendingTotal {
@@ -270,7 +287,7 @@ func (s *sessionSequence) enqueuePending(sessionID string, state *types.State) b
 // popNextPending 从 pendingMessages 中取出一条可处理的 pending 消息
 // excludeSession: 当前正在处理的 session key，必须跳过
 // 同时跳过 runningSessions 中已有的 session（避免徒劳触发"请稍候"提示）
-func (s *sessionSequence) popNextPending(excludeSession string) (*types.State, string) {
+func (s *sessionSequence) popNextPending(excludeSession string) (*common.AgentMessage, string) {
 	// 先快照 runningSessions，避免与 enqueuePending 等函数的锁顺序冲突导致死锁
 	// (enqueuePending: runningMu → pendingMu; popNextPending: pendingMu → runningMu = 死锁)
 	s.runningMu.RLock()

@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kinwyb/buibuiCodex/core/delegation"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 const (
@@ -17,7 +17,7 @@ const (
 )
 
 // ValidateDelegationRequest 校验委派请求的公共入参。
-func ValidateDelegationRequest(req types.DelegationRequest) error {
+func ValidateDelegationRequest(req messages.DelegationRequest) error {
 	if strings.TrimSpace(req.UserID) == "" {
 		return delegation.ErrIdentityInvalid
 	}
@@ -26,7 +26,7 @@ func ValidateDelegationRequest(req types.DelegationRequest) error {
 	}
 	mode := req.Mode
 	if mode == "" {
-		mode = types.DelegationModeRead
+		mode = messages.DelegationModeRead
 	}
 	if !mode.Valid() {
 		return delegation.ErrExecutorModeUnsupported
@@ -35,7 +35,7 @@ func ValidateDelegationRequest(req types.DelegationRequest) error {
 }
 
 // Delegate 将一个通用委派任务投递给在线 Web 执行器并进入 Manager 输入流程。
-func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*types.DelegationResult, error) {
+func (s *Server) Delegate(ctx context.Context, req messages.DelegationRequest) (*messages.DelegationResult, error) {
 	if !s.delegationEnabled.Load() {
 		return nil, delegation.ErrDelegationDisabled
 	}
@@ -49,9 +49,9 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 	}
 	mode := req.Mode
 	if mode == "" {
-		mode = types.DelegationModeRead
+		mode = messages.DelegationModeRead
 	}
-	if mode == types.DelegationModeAction && types.DelegationMode(executor.Mode) != types.DelegationModeAction {
+	if mode == messages.DelegationModeAction && messages.DelegationMode(executor.Mode) != messages.DelegationModeAction {
 		return nil, delegation.ErrExecutorModeUnsupported
 	}
 	if s.opts.Bus == nil {
@@ -59,29 +59,32 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 	}
 
 	taskID := uuid.NewString()
-	msg := &types.InputMessage{
-		ID:        taskID,
-		Session:   executor.SessionID,
-		Channel:   s.opts.Channel,
-		AccountID: req.UserID,
-		SenderID:  req.UserID,
-		ChatID:    "twin_" + executor.TargetID,
+	origin := req.Origin
+	msg := &messages.InputMessage{
+		ID: taskID,
+		Sender: &messages.Sender{
+			Session:   executor.SessionID,
+			Channel:   s.opts.Channel,
+			AccountID: req.UserID,
+			SenderID:  req.UserID,
+			ChatID:    "twin_" + executor.TargetID,
+		},
 		Content:   content,
 		Media:     req.Media,
 		AgentName: req.AgentName,
 		// 分身用户看不到 Web 页面，固定加载回复规范，避免向外部渠道描述界面过程。
-		Skills: []types.Skill{{
+		Skills: []messages.Skill{{
 			Name:        digitalTwinResponseSkillName,
 			DisplayName: "数字分身回复",
 			Path:        digitalTwinResponseSkillPath,
 			Enabled:     true,
 		}},
-		Delegation: &types.DelegationContext{
+		Delegation: &messages.DelegationContext{
 			TaskID:   taskID,
-			Executor: types.ExecutorWeb,
+			Executor: messages.ExecutorWeb,
 			TargetID: executor.TargetID,
 			Mode:     mode,
-			Origin:   req.Origin,
+			Origin:   &origin,
 		},
 	}
 	task := &delegatedTask{
@@ -97,7 +100,7 @@ func (s *Server) Delegate(ctx context.Context, req types.DelegationRequest) (*ty
 		return nil, fmt.Errorf("publish delegated input: %w", err)
 	}
 	s.startDelegatedTask(task)
-	return &types.DelegationResult{
+	return &messages.DelegationResult{
 		TaskID:    taskID,
 		SessionID: executor.SessionID,
 		AckText:   "已转给在线数字分身，正在执行",

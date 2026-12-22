@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 )
 
 const (
@@ -32,7 +32,7 @@ const (
 //
 // 只处理 *.page 的固定结果形状，不解析页面其它结构：
 // result 是对象，数据行在 rows 数组里，其余字段（分页、列目录、备注）原样保留。
-func (b *UIBridge) spillPageRows(state *types.State, cmd string, raw json.RawMessage) (json.RawMessage, bool) {
+func (b *UIBridge) spillPageRows(state *common.AgentMessage, cmd string, raw json.RawMessage) (json.RawMessage, bool) {
 	var result map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, false
@@ -89,7 +89,7 @@ func (b *UIBridge) spillPageRows(state *types.State, cmd string, raw json.RawMes
 }
 
 // pageDataDir 返回 agent 的 /tmp/ui_data 宿主机目录，并确保目录存在。
-func (b *UIBridge) pageDataDir(state *types.State) (string, error) {
+func (b *UIBridge) pageDataDir(state *common.AgentMessage) (string, error) {
 	if state == nil || state.Input == nil || state.Input.AgentName == "" {
 		return "", fmt.Errorf("缺少 agent 上下文")
 	}

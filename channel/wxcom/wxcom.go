@@ -19,7 +19,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/channel"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // TempFilePath 临时文件目录
@@ -108,7 +108,7 @@ func NewWxComChannelWithAccount(
 	policy := channel.DigitalTwinPolicy{}
 	if digitalTwin != nil {
 		policy.Enabled = digitalTwin.Enabled
-		policy.Mode = types.DelegationMode(digitalTwin.ModeOrDefault())
+		policy.Mode = messages.DelegationMode(digitalTwin.ModeOrDefault())
 		policy.PrivateChatOnly = digitalTwin.PrivateChatOnlyEnabled()
 		policy.AllowedSenders = digitalTwin.AllowedSenders
 		policy.UserMap = digitalTwin.UserMap
@@ -281,39 +281,41 @@ func (c *Channel) handleEvent(frame *WsFrame) {
 			c.updateApprovalCardAsync(frame.Headers["req_id"], card, event.TaskID)
 			return
 		}
-		inbound := &types.InputMessage{
-			ID:        frame.Headers["req_id"],
-			Channel:   c.Name(),
-			AccountID: c.config.BotID,
-			SenderID:  event.UserID,
-			ChatID:    event.ChatID,
+		inbound := &messages.InputMessage{
+			ID: frame.Headers["req_id"],
+			Sender: &messages.Sender{
+				Channel:   c.Name(),
+				AccountID: c.config.BotID,
+				SenderID:  event.UserID,
+				ChatID:    event.ChatID,
+			},
 			Content:   fmt.Sprintf("模板卡片事件: %s", event.EventKey),
 			Timestamp: event.EventTime,
-			Metadata: map[string]any{
-				"event_type": EventTypeTemplateCardEvent,
-				"event_key":  event.EventKey,
-				"task_id":    event.TaskID,
-				"req_id":     frame.Headers["req_id"],
-			},
+			Metadata:  messages.NewMetaData(),
 		}
+		inbound.Metadata.SetValue("event_type", EventTypeTemplateCardEvent)
+		inbound.Metadata.SetValue("event_key", event.EventKey)
+		inbound.Metadata.SetTaskID(event.TaskID)
+		inbound.Metadata.SetRequestID(frame.Headers["req_id"])
 		c.PublishInboundEvent(context.Background(), inbound)
 	}
 
 	// 处理反馈事件
 	if event.EventType == EventTypeFeedbackEvent {
-		inbound := &types.InputMessage{
-			ID:        frame.Headers["req_id"],
-			Channel:   c.Name(),
-			AccountID: c.config.BotID,
-			SenderID:  event.UserID,
-			ChatID:    event.ChatID,
+		inbound := &messages.InputMessage{
+			ID: frame.Headers["req_id"],
+			Sender: &messages.Sender{
+				Channel:   c.Name(),
+				AccountID: c.config.BotID,
+				SenderID:  event.UserID,
+				ChatID:    event.ChatID,
+			},
 			Content:   "用户反馈事件",
 			Timestamp: event.EventTime,
-			Metadata: map[string]any{
-				"event_type": EventTypeFeedbackEvent,
-				"req_id":     frame.Headers["req_id"],
-			},
+			Metadata:  messages.NewMetaData(),
 		}
+		inbound.Metadata.SetValue("event_type", EventTypeFeedbackEvent)
+		inbound.Metadata.SetRequestID(frame.Headers["req_id"])
 		c.PublishInboundEvent(context.Background(), inbound)
 	}
 }
@@ -354,7 +356,7 @@ func (c *Channel) IsRunning() bool {
 }
 
 // Send 发送完整消息
-func (c *Channel) Send(ctx context.Context, event *types.Event) error {
+func (c *Channel) Send(ctx context.Context, event *messages.Event) error {
 	if !c.IsRunning() {
 		return nil
 	}
@@ -369,7 +371,7 @@ func (c *Channel) Send(ctx context.Context, event *types.Event) error {
 }
 
 // sendStream 发送流式消息的实际实现（作为 StreamBuffer 回调）
-func (c *Channel) sendStream(ctx context.Context, event *types.Event) error {
+func (c *Channel) sendStream(ctx context.Context, event *messages.Event) error {
 	cmd := WsCmdResponse
 
 	// 从metadata获取req_id
@@ -422,18 +424,14 @@ func (c *Channel) sendStream(ctx context.Context, event *types.Event) error {
 			return nil
 		}
 		body = c.handler.BuildMarkdownReply(msg.Content)
-		body["chatid"] = event.ChatID
+		body["chatid"] = event.Sender.ChatID
 	}
 
 	_, err := c.wsManager.SendReply(ctx, reqID, body, cmd)
 	if err != nil {
 		c.logger.Error("Failed to send stream message", "error", err)
 		if strings.Contains(err.Error(), "stream message update expired") { //如果流式输出超时不允许更新了，修改流式数据ID尝试重新发送
-			isRetryMsg := false
-			if event.Metadata != nil {
-				_, isRetryMsg = event.Metadata["is_retry"]
-			}
-			if isRetryMsg { //如果is_retry已经存在，还是提示失败就不再重复处理
+			if event.Metadata.GetBool("is_retry") { //如果is_retry已经存在，还是提示失败就不再重复处理
 				c.logger.Info("retry send by update streaming id fail")
 			} else {
 				c.logger.Info("retry send by update streaming id")
@@ -441,9 +439,9 @@ func (c *Channel) sendStream(ctx context.Context, event *types.Event) error {
 				c.streamIDMap[reqID] = c.streamIDMap[reqID] + 1
 				c.streamIDMapLock.Unlock()
 				if event.Metadata == nil {
-					event.Metadata = make(map[string]any)
+					event.Metadata = messages.NewMetaData()
 				}
-				event.Metadata["is_retry"] = true
+				event.Metadata.SetValue("is_retry", true)
 				c.sendStream(ctx, event) //尝试重新发送消息
 			}
 		}
@@ -454,18 +452,12 @@ func (c *Channel) sendStream(ctx context.Context, event *types.Event) error {
 }
 
 // getEventType 从消息元数据中获取事件类型
-func (c *Channel) getEventType(msg *types.Event) string {
-	if msg.Metadata == nil {
-		return ""
-	}
-	if et, ok := msg.Metadata["event_type"].(string); ok {
-		return et
-	}
-	return ""
+func (c *Channel) getEventType(msg *messages.Event) string {
+	return msg.Metadata.GetString("event_type")
 }
 
 // sendEventReply 使用专用回复方法回复事件
-func (c *Channel) sendEventReply(ctx context.Context, reqID, eventType string, msg *types.Message) error {
+func (c *Channel) sendEventReply(ctx context.Context, reqID, eventType string, msg *messages.Message) error {
 	content := msg.Content
 	//if msg.Error != "" {
 	//	content = msg.Error
@@ -491,7 +483,7 @@ func (c *Channel) sendEventReply(ctx context.Context, reqID, eventType string, m
 }
 
 // HandleEvent 处理聊天事件（仅状态通知）
-func (c *Channel) HandleEvent(ctx context.Context, event *types.Event) error {
+func (c *Channel) HandleEvent(ctx context.Context, event *messages.Event) error {
 	if !c.IsRunning() {
 		return nil
 	}
@@ -499,62 +491,61 @@ func (c *Channel) HandleEvent(ctx context.Context, event *types.Event) error {
 	// ChatEvent 现在只做状态通知，不携带内容
 	// 内容通过 OutboundMessage 发送，由 Send/SendStream 处理
 	switch event.Type {
-	case types.EventMessageStart:
+	case messages.EventMessageStart:
 		// 开始处理（可选：显示 loading 状态）
-		c.logger.Info("Chat message started", "chat_id", event.ChatID)
+		c.logger.Info("Chat message started", "chat_id", event.Sender.ChatID)
 
-	case types.EventReasoningStart:
+	case messages.EventReasoningStart:
 		// 开始处理（可选：显示 loading 状态）
-		c.logger.Info("Chat reasoning started", "chat_id", event.ChatID)
+		c.logger.Info("Chat reasoning started", "chat_id", event.Sender.ChatID)
 
-	case types.EventToolStart:
+	case messages.EventToolStart:
 		for _, tool := range event.Message.ToolCalls {
-			c.logger.Info("Tool started", "tool_id", tool.ID, "tool_name", tool.Name, "chat_id", event.ChatID, "args", tool.Params)
+			c.logger.Info("Tool started", "tool_id", tool.ID, "tool_name", tool.Name, "chat_id", event.Sender.ChatID, "args", tool.Params)
 		}
 
-	case types.EventToolCompleted:
+	case messages.EventToolCompleted:
 		for _, tool := range event.Message.ToolCalls {
-			c.logger.Info("Tool completed", "tool_id", tool.ID, "tool_name", tool.Name, "chat_id", event.ChatID)
+			c.logger.Info("Tool completed", "tool_id", tool.ID, "tool_name", tool.Name, "chat_id", event.Sender.ChatID)
 		}
 
-	case types.EventApproval:
+	case messages.EventApproval:
 		if isUIActionApproval(event) {
 			return c.sendUIActionApproval(ctx, event)
 		}
 
-	case types.EventRequestResolved:
-		if event.ChatID != "" {
-			return c.SendText(ctx, event.ChatID, "审批已失效，操作未执行")
+	case messages.EventRequestResolved:
+		if event.Sender.ChatID != "" {
+			return c.SendText(ctx, event.Sender.ChatID, "审批已失效，操作未执行")
 		}
 
-	case types.EventError: // 错误
-		c.logger.Error("Chat error", "error", event.Message.Content, "chat_id", event.ChatID)
+	case messages.EventError: // 错误
+		c.logger.Error("Chat error", "error", event.Message.Content, "chat_id", event.Sender.ChatID)
 		_ = c.sendStream(ctx, event)
 	}
 	return nil
 }
 
-func isUIActionApproval(event *types.Event) bool {
-	if event == nil || event.Message == nil {
+func isUIActionApproval(event *messages.Event) bool {
+	if event == nil || event.Message == nil || event.Message.Approval == nil {
 		return false
 	}
-	method, _ := event.Message.Extra["method"].(string)
-	return method == "uiActApproval"
+	return event.Message.Approval.Method == "uiActApproval"
 }
 
-func (c *Channel) sendUIActionApproval(ctx context.Context, event *types.Event) error {
-	if event.ChatID == "" {
+func (c *Channel) sendUIActionApproval(ctx context.Context, event *messages.Event) error {
+	if event.Sender.ChatID == "" {
 		return errors.New("审批事件缺少来源会话")
 	}
-	return c.SendTemplateCard(ctx, event.ChatID, uiActionApprovalCard(event))
+	return c.SendTemplateCard(ctx, event.Sender.ChatID, uiActionApprovalCard(event))
 }
 
-func uiActionApprovalCard(event *types.Event) *TemplateCard {
+func uiActionApprovalCard(event *messages.Event) *TemplateCard {
 	title := event.Message.Content
 	if title == "" {
 		title = "需要确认"
 	}
-	summary, _ := event.Message.Extra["reason"].(string)
+	summary := event.Message.Approval.Reason
 	if summary == "" {
 		summary = "数字分身准备执行一项需要确认的操作"
 	}
@@ -688,10 +679,10 @@ func (c *Channel) SendTemplateCard(ctx context.Context, chatID string, card *Tem
 }
 
 // HandleRequest 处理请求消息（如 send_file）
-func (c *Channel) HandleRequest(ctx context.Context, tp types.SyncMessageType, event *types.Event) (*types.InputMessage, error) {
+func (c *Channel) HandleRequest(ctx context.Context, tp messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
 	// 根据请求类型处理
 	switch tp {
-	case types.SyncMessageTypeSendFile:
+	case messages.SyncEventTypeSendFile:
 		return c.handleSendFileRequest(ctx, event)
 	default:
 		// 不支持的请求类型，返回 nil 表示不处理
@@ -700,7 +691,7 @@ func (c *Channel) HandleRequest(ctx context.Context, tp types.SyncMessageType, e
 }
 
 // handleSendFileRequest 处理发送文件请求
-func (c *Channel) handleSendFileRequest(ctx context.Context, event *types.Event) (*types.InputMessage, error) {
+func (c *Channel) handleSendFileRequest(ctx context.Context, event *messages.Event) (*messages.InputMessage, error) {
 	if !c.IsRunning() {
 		return nil, errors.New("发送失败：通道未连接")
 	}
@@ -712,18 +703,13 @@ func (c *Channel) handleSendFileRequest(ctx context.Context, event *types.Event)
 
 	filePath := request.Media[0].URL
 	fileType := string(request.Media[0].Type)
-	if fileType == string(types.MediaTypeFile) {
+	if fileType == string(messages.MediaTypeFile) {
 		fileType = "file" //注意微信临时文件上传时文件类型是：file
 	}
-	caption := ""
-	if request.Media[0].Metadata != nil {
-		if cap, ok := request.Media[0].Metadata["caption"].(string); ok {
-			caption = cap
-		}
-	}
+	caption := request.Media[0].Metadata.GetString("caption")
 
 	// 实现微信发送文件逻辑
-	c.logger.Info("Send file request received", "file_path", filePath, "chat_id", event.ChatID, "caption", caption, "media_type", request.Media[0].MimeType)
+	c.logger.Info("Send file request received", "file_path", filePath, "chat_id", event.Sender.ChatID, "caption", caption, "media_type", request.Media[0].MimeType)
 
 	// 1. 读取文件
 	var fileData []byte
@@ -765,7 +751,7 @@ func (c *Channel) handleSendFileRequest(ctx context.Context, event *types.Event)
 	reqID := generateReqID(WsCmdSendMsg)
 	cmd := WsCmdSendMsg
 	//}
-	body := c.handler.BuildSendMessage(event.ChatID, map[string]any{
+	body := c.handler.BuildSendMessage(event.Sender.ChatID, map[string]any{
 		"msgtype": fileType,
 		fileType: map[string]any{
 			"media_id": mediaID,
@@ -775,7 +761,7 @@ func (c *Channel) handleSendFileRequest(ctx context.Context, event *types.Event)
 	if err != nil {
 		return nil, fmt.Errorf("文件发送失败:%w", err)
 	}
-	return &types.InputMessage{
+	return &messages.InputMessage{
 		Content: "✅ 文件已成功发送",
 	}, nil
 }

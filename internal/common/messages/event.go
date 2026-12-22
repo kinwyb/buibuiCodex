@@ -48,6 +48,14 @@ type Event struct {
 	Timestamp time.Time `json:"timestamp"`
 }
 
+// SessionID 返回事件所属会话；Sender 为空时返回空串。
+func (e *Event) SessionID() string {
+	if e == nil || e.Sender == nil {
+		return ""
+	}
+	return e.Sender.SessionID()
+}
+
 // NewEvent creates a new event with current timestamp
 func NewEvent(eventType EventType) *Event {
 	return &Event{

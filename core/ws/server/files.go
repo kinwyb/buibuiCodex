@@ -30,9 +30,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/filestore"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 const (
@@ -271,9 +271,9 @@ func (s *Server) handleFileDelete(w http.ResponseWriter, r *http.Request) {
 // 注册到 MessageBus 后，core.SendFileTool 按 event.Channel 路由到这里——
 // 这就是 ws 必须有独立渠道标识的原因：渠道标识就是这条路由的键，
 // 与 wxcom 共用标识会把 web 端的文件发到企业微信会话里去。
-func (s *Server) handleSyncRequest(ctx context.Context, tp types.SyncMessageType, event *types.Event) (*types.InputMessage, error) {
+func (s *Server) handleSyncRequest(ctx context.Context, tp messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
 	switch tp {
-	case types.SyncMessageTypeSendFile:
+	case messages.SyncEventTypeSendFile:
 		return s.handleSendFile(ctx, event)
 	default:
 		return nil, nil
@@ -281,29 +281,21 @@ func (s *Server) handleSyncRequest(ctx context.Context, tp types.SyncMessageType
 }
 
 // handleSendFile 把 agent 产出的文件登记成可下载资源，并把地址推给会话。
-func (s *Server) handleSendFile(ctx context.Context, event *types.Event) (*types.InputMessage, error) {
+func (s *Server) handleSendFile(ctx context.Context, event *messages.Event) (*messages.InputMessage, error) {
 	if event == nil || event.Message == nil || len(event.Message.Media) == 0 {
 		return nil, errors.New("发送失败：未提供文件")
 	}
 
 	media := event.Message.Media[0]
-	filename := ""
-	caption := ""
-	if media.Metadata != nil {
-		if v, ok := media.Metadata["filename"].(string); ok {
-			filename = v
-		}
-		if v, ok := media.Metadata["caption"].(string); ok {
-			caption = v
-		}
-	}
+	filename := media.Metadata.FileName()
+	caption := media.Metadata.GetString("caption")
 	if filename == "" {
 		filename = filepath.Base(media.URL)
 	}
 
 	// owner 用发送者身份：event 由 state.BuildEvent() 构造，
 	// AccountID 就是 chat.send 里写入的 userID
-	owner := event.AccountID
+	owner := event.Sender.AccountID
 
 	var (
 		item *filestore.Item
@@ -324,7 +316,7 @@ func (s *Server) handleSendFile(ctx context.Context, event *types.Event) (*types
 		kind = mediaTypeOf(item.Name)
 	}
 	s.pushFileFrame(event, item, kind, caption)
-	return &types.InputMessage{Content: "✅ 文件已发送: " + item.Name}, nil
+	return &messages.InputMessage{Content: "✅ 文件已发送: " + item.Name}, nil
 }
 
 // pushFileFrame 向该会话的所有连接推一帧带附件的事件。
@@ -335,44 +327,45 @@ func (s *Server) handleSendFile(ctx context.Context, event *types.Event) (*types
 //
 // 这条帧不落库（turn_events）：附件是瞬时产物，历史回放重新打开时
 // 文件多半已经过期，留着反而是死链。
-func (s *Server) pushFileFrame(event *types.Event, item *filestore.Item, kind types.MediaType, caption string) {
-	if event.SessionID == "" {
+func (s *Server) pushFileFrame(event *messages.Event, item *filestore.Item, kind messages.MediaType, caption string) {
+	sessionID := event.SessionID()
+	if sessionID == "" {
 		return
 	}
-	out := types.Media{
+	meta := messages.NewMediaMetaData()
+	meta.SetFileName(item.Name)
+	meta.SetValue("fileID", item.ID)
+	meta.SetValue("size", item.Size)
+	if caption != "" {
+		meta.SetValue("caption", caption)
+	}
+	out := messages.Media{
 		Type:     kind,
 		URL:      s.fileURL(item.ID),
 		MimeType: item.Mime,
-		Metadata: map[string]any{
-			"filename": item.Name,
-			"fileID":   item.ID,
-			"size":     item.Size,
-		},
-	}
-	if caption != "" {
-		out.Metadata["caption"] = caption
+		Metadata: meta,
 	}
 
-	env := protocol.NewEnvelope(protocol.KindAgent, string(types.EventToolCompleted)).
-		WithSession(event.SessionID, event.ReqID).
+	env := protocol.NewEnvelope(protocol.KindAgent, string(messages.EventToolCompleted)).
+		WithSession(sessionID, event.ReqID).
 		// eventID 用来让前端把这条附件归到 send_file 这次调用上
 		WithEventID("send_file_" + item.ID).
 		WithData(&protocol.AgentData{
-			Event:   string(types.EventToolCompleted),
-			Role:    string(types.RoleTool),
+			Event:   string(messages.EventToolCompleted),
+			Role:    string(messages.RoleTool),
 			Content: caption,
-			ToolCalls: []types.ToolCall{
+			ToolCalls: []messages.ToolCall{
 				{
 					ID:     "send_file_" + item.ID,
-					Type:   types.ToolTypeFunction,
+					Type:   messages.ToolTypeFunction,
 					Name:   "send_file",
 					Result: "文件已发送: " + item.Name,
 				},
 			},
-			Media: []types.Media{out},
+			Media: []messages.Media{out},
 		})
 
-	s.hub.Dispatch(event.SessionID, env)
+	s.hub.Dispatch(sessionID, env)
 }
 
 // saveRemoteFile 把远程地址的文件落到本地，走与上传相同的容量限制与过期策略。
@@ -442,14 +435,14 @@ func (s *Server) fileInfo(item *filestore.Item) protocol.FileInfo {
 }
 
 // mediaTypeOf 按扩展名判断媒体类型，图片走 image 通道，其余按文档处理
-func mediaTypeOf(name string) types.MediaType {
+func mediaTypeOf(name string) messages.MediaType {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".ico", ".heic":
-		return types.MediaTypeImage
+		return messages.MediaTypeImage
 	case ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".amr", ".silk":
-		return types.MediaTypeAudio
+		return messages.MediaTypeAudio
 	default:
-		return types.MediaTypeFile
+		return messages.MediaTypeFile
 	}
 }
 

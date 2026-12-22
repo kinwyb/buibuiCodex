@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
 	"github.com/kinwyb/buibuiCodex/mcp/models"
 	"github.com/kinwyb/buibuiCodex/mcp/serv"
@@ -24,8 +23,8 @@ func (a *anlalysis) Description() string {
 	return "可以根据会计区间(yyyy-MM)查询订单成品毛利率数据"
 }
 
-func (a *anlalysis) Parameters() *types.ToolParams {
-	return &types.ToolParams{
+func (a *anlalysis) Parameters() *jsonRpc.ToolInput {
+	return &jsonRpc.ToolInput{
 		Type: "object",
 		Properties: map[string]jsonRpc.ToolProperties{
 			"orderCode": {
@@ -75,8 +74,8 @@ func (u *unitCostStructure) Description() string {
 	return "可以根据会计区间(yyyy-MM)查询订单成品单位成本结构，用于订单整体的毛利率分析"
 }
 
-func (u *unitCostStructure) Parameters() *types.ToolParams {
-	return &types.ToolParams{
+func (u *unitCostStructure) Parameters() *jsonRpc.ToolInput {
+	return &jsonRpc.ToolInput{
 		Type: "object",
 		Properties: map[string]jsonRpc.ToolProperties{
 			"orderCode": {
@@ -127,8 +126,8 @@ func (i *inputOutput) Description() string {
 	return "可以根据会计区间(yyyy-MM)查询订单成品的投入产出表，按组织和会计区间或者订单加物料编码查询物料的成本组成数据"
 }
 
-func (i *inputOutput) Parameters() *types.ToolParams {
-	return &types.ToolParams{
+func (i *inputOutput) Parameters() *jsonRpc.ToolInput {
+	return &jsonRpc.ToolInput{
 		Type: "object",
 		Properties: map[string]jsonRpc.ToolProperties{
 			"orderCode": {
@@ -187,8 +186,8 @@ func (i *inventoryLedger) Description() string {
 	return "可以根据会计区间(yyyy-MM)查询物料的存货明细,按组织和会计区间加物料号查询物料库存价格数据"
 }
 
-func (i *inventoryLedger) Parameters() *types.ToolParams {
-	return &types.ToolParams{
+func (i *inventoryLedger) Parameters() *jsonRpc.ToolInput {
+	return &jsonRpc.ToolInput{
 		Type: "object",
 		Properties: map[string]jsonRpc.ToolProperties{
 			"startPeriod": {

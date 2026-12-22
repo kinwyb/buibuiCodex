@@ -4,7 +4,8 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/codex"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // Test_codexEventParse_tokenUsage 确认 thread/tokenUsage/updated 会被转成
@@ -21,9 +22,9 @@ func Test_codexEventParse_tokenUsage(t *testing.T) {
 		}
 	}`
 
-	state := types.NewState(&types.InputMessage{ID: "req_1", Session: "ws_user_chat", Channel: "ws", ChatID: "chat"})
-	var got *types.Event
-	state.EventHandler = func(event *types.Event) { got = event }
+	state := common.NewAgentMessage(&messages.InputMessage{ID: "req_1", Sender: &messages.Sender{Session: "ws_user_chat", Channel: "ws", ChatID: "chat"}})
+	var got *messages.Event
+	state.EventHandler = func(event *messages.Event) { got = event }
 
 	notification := &codex.Event{
 		Type:    codex.EventTypeNotification,
@@ -35,8 +36,8 @@ func Test_codexEventParse_tokenUsage(t *testing.T) {
 	if got == nil {
 		t.Fatal("未产出 token_usage 事件")
 	}
-	if got.Type != types.EventTokenUsage {
-		t.Fatalf("事件类型不符：want %s, got %s", types.EventTokenUsage, got.Type)
+	if got.Type != messages.EventTokenUsage {
+		t.Fatalf("事件类型不符：want %s, got %s", messages.EventTokenUsage, got.Type)
 	}
 	if got.EventID != "tu_1" {
 		t.Fatalf("EventID 应为 turnID（前端据此覆盖同一轮的多次推送）：%q", got.EventID)
@@ -60,9 +61,9 @@ func Test_codexEventParse_tokenUsage(t *testing.T) {
 // 前端只按 usage 更新用量面板，因此 Content 必须为空、Delta 恒为 false。
 func Test_codexEventParse_tokenUsageEmptyContent(t *testing.T) {
 	raw := `{"threadId":"th_1","turnId":"tu_2","tokenUsage":{"total":{"totalTokens":10},"last":{"totalTokens":10}}}`
-	state := types.NewState(&types.InputMessage{ID: "req_1", Session: "ws_user_chat", Channel: "ws"})
-	var got *types.Event
-	state.EventHandler = func(event *types.Event) { got = event }
+	state := common.NewAgentMessage(&messages.InputMessage{ID: "req_1", Sender: &messages.Sender{Session: "ws_user_chat", Channel: "ws"}})
+	var got *messages.Event
+	state.EventHandler = func(event *messages.Event) { got = event }
 
 	(&Agent{}).codexEventParse(state, &codex.Event{
 		Type:    codex.EventTypeNotification,

@@ -7,14 +7,14 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type fakeAgents []string
 
 func (f fakeAgents) ListAgents() []string { return []string(f) }
-func (f fakeAgents) AgentSkills(context.Context, string) ([]types.Skill, error) {
+func (f fakeAgents) AgentSkills(context.Context, string) ([]messages.Skill, error) {
 	return nil, nil
 }
 

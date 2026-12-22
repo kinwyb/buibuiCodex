@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type subscriber[T any] interface {
@@ -63,15 +63,21 @@ func newSubscription[T any](bufferSize int, fanout *fanoutMessage[T]) *subscript
 
 // InboundSubscription 输入消息订阅
 type InboundSubscription struct {
-	*subscription[types.InputMessage]
+	*subscription[messages.InputMessage]
 }
 
-func (o *InboundSubscription) ignore(msg *types.InputMessage) bool {
-	return len(o.subscription.channels) > 0 && !slices.Contains(o.subscription.channels, msg.Channel)
+func (o *InboundSubscription) ignore(msg *messages.InputMessage) bool {
+	if len(o.subscription.channels) == 0 {
+		return false
+	}
+	if msg.Sender == nil {
+		return true
+	}
+	return !slices.Contains(o.subscription.channels, msg.Sender.Channel)
 }
 
-func newInboundSubscription(bufferSize int, fanout *fanoutMessage[types.InputMessage]) *InboundSubscription {
-	s := newSubscription[types.InputMessage](bufferSize, fanout)
+func newInboundSubscription(bufferSize int, fanout *fanoutMessage[messages.InputMessage]) *InboundSubscription {
+	s := newSubscription[messages.InputMessage](bufferSize, fanout)
 	o := &InboundSubscription{
 		subscription: s,
 	}
@@ -81,15 +87,21 @@ func newInboundSubscription(bufferSize int, fanout *fanoutMessage[types.InputMes
 
 // EventSubscription 事件订阅
 type EventSubscription struct {
-	*subscription[types.Event]
+	*subscription[messages.Event]
 }
 
-func (e *EventSubscription) ignore(msg *types.Event) bool {
-	return len(e.subscription.channels) > 0 && !slices.Contains(e.subscription.channels, msg.Channel)
+func (e *EventSubscription) ignore(msg *messages.Event) bool {
+	if len(e.subscription.channels) == 0 {
+		return false
+	}
+	if msg.Sender == nil {
+		return true
+	}
+	return !slices.Contains(e.subscription.channels, msg.Sender.Channel)
 }
 
-func newEventSubscription(bufferSize int, fanout *fanoutMessage[types.Event]) *EventSubscription {
-	s := newSubscription[types.Event](bufferSize, fanout)
+func newEventSubscription(bufferSize int, fanout *fanoutMessage[messages.Event]) *EventSubscription {
+	s := newSubscription[messages.Event](bufferSize, fanout)
 	o := &EventSubscription{
 		subscription: s,
 	}

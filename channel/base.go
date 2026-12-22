@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 const (
@@ -43,24 +43,24 @@ type Channel interface {
 	IsRunning() bool
 
 	// Send 发送消息
-	Send(ctx context.Context, event *types.Event) error
+	Send(ctx context.Context, event *messages.Event) error
 
 	// HandleEvent 处理聊天事件 (start, tool, complete, error, interrupt 等)
-	HandleEvent(ctx context.Context, event *types.Event) error
+	HandleEvent(ctx context.Context, event *messages.Event) error
 
 	// IsAllowed 检查发送者是否允许
 	IsAllowed(senderID string) bool
 
 	// HandleRequest 处理同步消息请求,tp消息类型
 	// 返回响应消息，nil 表示不处理该请求类型
-	HandleRequest(ctx context.Context, tp types.SyncMessageType, event *types.Event) (*types.InputMessage, error)
+	HandleRequest(ctx context.Context, tp messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error)
 }
 
 // InboundReceiver 支持把服务端内部触发的消息重新送入渠道入站链路。
 //
 // 定时任务等触发源通过它复用真人消息的白名单校验和数字分身分流。
 type InboundReceiver interface {
-	PublishInbound(ctx context.Context, msg *types.InputMessage) error
+	PublishInbound(ctx context.Context, msg *messages.InputMessage) error
 }
 
 // BaseChannelConfig 通道基础配置
@@ -162,12 +162,15 @@ func (c *BaseChannel) IsAllowed(senderID string) bool {
 }
 
 // PublishInbound 发布入站消息
-func (c *BaseChannel) PublishInbound(ctx context.Context, msg *types.InputMessage) error {
-	if !c.IsAllowed(msg.SenderID) {
-		return fmt.Errorf("%w: %s", ErrSenderNotAllowed, msg.SenderID)
+func (c *BaseChannel) PublishInbound(ctx context.Context, msg *messages.InputMessage) error {
+	if msg.Sender == nil {
+		return errors.New("入站消息缺少 sender")
 	}
-	msg.Channel = c.Name()
-	msg.AccountID = c.accountID
+	if !c.IsAllowed(msg.Sender.SenderID) {
+		return fmt.Errorf("%w: %s", ErrSenderNotAllowed, msg.Sender.SenderID)
+	}
+	msg.Sender.Channel = c.Name()
+	msg.Sender.AccountID = c.accountID
 	if c.defaultAgent != "" {
 		msg.AgentName = c.defaultAgent
 	}
@@ -178,12 +181,15 @@ func (c *BaseChannel) PublishInbound(ctx context.Context, msg *types.InputMessag
 }
 
 // PublishInboundEvent 发布不参与数字分身分流的渠道事件。
-func (c *BaseChannel) PublishInboundEvent(ctx context.Context, msg *types.InputMessage) error {
-	if !c.IsAllowed(msg.SenderID) {
-		return fmt.Errorf("%w: %s", ErrSenderNotAllowed, msg.SenderID)
+func (c *BaseChannel) PublishInboundEvent(ctx context.Context, msg *messages.InputMessage) error {
+	if msg.Sender == nil {
+		return errors.New("入站消息缺少 sender")
 	}
-	msg.Channel = c.Name()
-	msg.AccountID = c.accountID
+	if !c.IsAllowed(msg.Sender.SenderID) {
+		return fmt.Errorf("%w: %s", ErrSenderNotAllowed, msg.Sender.SenderID)
+	}
+	msg.Sender.Channel = c.Name()
+	msg.Sender.AccountID = c.accountID
 	if c.defaultAgent != "" {
 		msg.AgentName = c.defaultAgent
 	}
@@ -245,60 +251,60 @@ func (c *BaseChannel) digitalTwinPolicy() DigitalTwinPolicy {
 	return c.delegation
 }
 
-func (c *BaseChannel) tryCancelDigitalTwin(ctx context.Context, msg *types.InputMessage) bool {
+func (c *BaseChannel) tryCancelDigitalTwin(ctx context.Context, msg *messages.InputMessage) bool {
 	// 定时任务内容是待执行指令，不按人工停止命令处理。
 	if isScheduledInbound(msg) || !isStopCommand(msg.Content) {
 		return false
 	}
 	if c.twinEnabled.Load() && c.delegator != nil {
-		handled, err := c.delegator.CancelLatest(ctx, types.ExecutorWeb, delegationOrigin(msg))
+		handled, err := c.delegator.CancelLatest(ctx, messages.ExecutorWeb, delegationOrigin(msg))
 		if err != nil {
-			slog.Warn("停止数字分身任务失败", "channel", c.Name(), "chat_id", msg.ChatID, "error", err)
+			slog.Warn("停止数字分身任务失败", "channel", c.Name(), "chat_id", msg.Sender.ChatID, "error", err)
 		}
 		if handled {
-			c.replyDigitalTwin(ctx, msg.ChatID, "已停止当前数字分身任务")
+			c.replyDigitalTwin(ctx, msg.Sender.ChatID, "已停止当前数字分身任务")
 			return true
 		}
 	}
 	if c.canceler != nil {
-		c.canceler.Cancel(msg.SessionID())
+		c.canceler.Cancel(msg.Sender.SessionID())
 	}
-	c.replyDigitalTwin(ctx, msg.ChatID, "已停止当前处理")
+	c.replyDigitalTwin(ctx, msg.Sender.ChatID, "已停止当前处理")
 	return true
 }
 
-func (c *BaseChannel) tryDelegate(ctx context.Context, msg *types.InputMessage) bool {
+func (c *BaseChannel) tryDelegate(ctx context.Context, msg *messages.InputMessage) bool {
 	if !c.twinEnabled.Load() {
 		return false
 	}
 	policy := c.digitalTwinPolicy()
 	if c.delegator == nil {
-		c.replyDigitalTwin(ctx, msg.ChatID, "数字分身服务当前不可用")
+		c.replyDigitalTwin(ctx, msg.Sender.ChatID, "数字分身服务当前不可用")
 		return true
 	}
-	if policy.PrivateChatOnly && msg.ChatType != types.ChatTypeDirect {
-		c.replyDigitalTwin(ctx, msg.ChatID, "数字分身当前仅支持私聊")
+	if policy.PrivateChatOnly && msg.Sender.ChatType != messages.ChatTypeDirect {
+		c.replyDigitalTwin(ctx, msg.Sender.ChatID, "数字分身当前仅支持私聊")
 		return true
 	}
 	if strings.TrimSpace(msg.Content) == "" {
 		return false
 	}
-	if !senderAllowed(policy.AllowedSenders, msg.SenderID) {
-		c.replyDigitalTwin(ctx, msg.ChatID, "你当前没有数字分身使用权限")
+	if !senderAllowed(policy.AllowedSenders, msg.Sender.SenderID) {
+		c.replyDigitalTwin(ctx, msg.Sender.ChatID, "你当前没有数字分身使用权限")
 		return true
 	}
 
-	webUserID := strings.TrimSpace(msg.SenderID)
-	if mapped, ok := policy.UserMap[msg.SenderID]; ok {
+	webUserID := strings.TrimSpace(msg.Sender.SenderID)
+	if mapped, ok := policy.UserMap[msg.Sender.SenderID]; ok {
 		webUserID = strings.TrimSpace(mapped)
 	}
 	if webUserID == "" {
-		c.replyDigitalTwin(ctx, msg.ChatID, "未找到你的 Web 账号绑定，请联系管理员")
+		c.replyDigitalTwin(ctx, msg.Sender.ChatID, "未找到你的 Web 账号绑定，请联系管理员")
 		return true
 	}
-	result, err := c.delegator.Delegate(ctx, types.DelegationRequest{
+	result, err := c.delegator.Delegate(ctx, messages.DelegationRequest{
 		UserID:    webUserID,
-		Executor:  types.ExecutorWeb,
+		Executor:  messages.ExecutorWeb,
 		Mode:      policy.Mode,
 		Content:   strings.TrimSpace(msg.Content),
 		Media:     msg.Media,
@@ -306,26 +312,27 @@ func (c *BaseChannel) tryDelegate(ctx context.Context, msg *types.InputMessage) 
 		Origin:    delegationOrigin(msg),
 	})
 	if err != nil {
-		slog.Warn("数字分身委派失败", "channel", c.Name(), "sender", msg.SenderID, "chat_id", msg.ChatID, "error", err)
-		c.replyDigitalTwin(ctx, msg.ChatID, digitalTwinErrorText(err))
+		slog.Warn("数字分身委派失败", "channel", c.Name(), "sender", msg.Sender.SenderID, "chat_id", msg.Sender.ChatID, "error", err)
+		c.replyDigitalTwin(ctx, msg.Sender.ChatID, digitalTwinErrorText(err))
 		return true
 	}
 	ack := result.AckText
 	if ack == "" {
 		ack = "已转给在线数字分身，正在执行"
 	}
-	c.replyDigitalTwin(ctx, msg.ChatID, ack)
+	c.replyDigitalTwin(ctx, msg.Sender.ChatID, ack)
 	return true
 }
 
-func delegationOrigin(msg *types.InputMessage) types.DelegationOrigin {
-	return types.DelegationOrigin{
-		Channel:   msg.Channel,
-		AccountID: msg.AccountID,
-		ChatID:    msg.ChatID,
-		SenderID:  msg.SenderID,
-		MessageID: msg.ID,
+func delegationOrigin(msg *messages.InputMessage) messages.DelegationOrigin {
+	origin := messages.DelegationOrigin{MessageID: msg.ID}
+	if msg.Sender != nil {
+		origin.Channel = msg.Sender.Channel
+		origin.AccountID = msg.Sender.AccountID
+		origin.ChatID = msg.Sender.ChatID
+		origin.SenderID = msg.Sender.SenderID
 	}
+	return origin
 }
 
 func (c *BaseChannel) replyDigitalTwin(ctx context.Context, chatID, content string) {
@@ -339,19 +346,19 @@ func (c *BaseChannel) replyDigitalTwin(ctx context.Context, chatID, content stri
 }
 
 // HandleEvent 处理聊天事件 (默认空实现，具体 channel 可覆盖)
-func (c *BaseChannel) HandleEvent(ctx context.Context, event *types.Event) error {
+func (c *BaseChannel) HandleEvent(ctx context.Context, event *messages.Event) error {
 	// 默认实现不做任何处理，由具体 channel 实现
 	return nil
 }
 
 // Send 发送消息 (默认空实现，具体 channel 必须覆盖)
-func (c *BaseChannel) Send(ctx context.Context, event *types.Event) error {
+func (c *BaseChannel) Send(ctx context.Context, event *messages.Event) error {
 	// 默认实现不做任何处理，由具体 channel 实现
 	return nil
 }
 
 // HandleRequest 处理请求消息 (默认不处理)
-func (c *BaseChannel) HandleRequest(ctx context.Context, tp types.SyncMessageType, event *types.Event) (*types.InputMessage, error) {
+func (c *BaseChannel) HandleRequest(ctx context.Context, tp messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
 	// 默认实现不处理任何请求，由具体 channel 根据请求类型实现
 	return nil, nil
 }

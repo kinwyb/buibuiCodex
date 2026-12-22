@@ -2,6 +2,7 @@ package messages
 
 import (
 	"encoding/json"
+	"strings"
 
 	"gitee.com/kinwyb/conv"
 )
@@ -51,11 +52,14 @@ func (m *MetaData) SetRequestID(requestID string) {
 }
 
 func (m *MetaData) ThreadID() string {
+	if m == nil {
+		return ""
+	}
 	return m.threadID
 }
 
 func (m *MetaData) SetThreadID(threadID string) {
-	m.threadID = threadID
+	m.threadID = strings.TrimSpace(threadID)
 }
 
 func (m *MetaData) NoHistory() bool {
@@ -75,6 +79,9 @@ func (m *MetaData) SetLocale(locale string) {
 }
 
 func (m *MetaData) TaskID() string {
+	if m == nil {
+		return ""
+	}
 	return m.taskID
 }
 
@@ -83,6 +90,9 @@ func (m *MetaData) SetTaskID(taskID string) {
 }
 
 func (m *MetaData) GetString(key string) string {
+	if m == nil {
+		return ""
+	}
 	switch key {
 	case MetaDataThreadID:
 		return m.threadID
@@ -98,10 +108,16 @@ func (m *MetaData) GetString(key string) string {
 }
 
 func (m *MetaData) GetInt(key string) int {
+	if m == nil {
+		return 0
+	}
 	return conv.ToInt(m.dataMap[key])
 }
 
 func (m *MetaData) GetBool(key string) bool {
+	if m == nil {
+		return false
+	}
 	if key == MetaDataNoHistory {
 		return m.noHistory
 	}
@@ -149,10 +165,10 @@ func (m *MetaData) Clone() *MetaData {
 	return clone
 }
 
-// MarshalJSON 把元数据编成扁平 map，便于事件落库与协议透传。
-func (m *MetaData) MarshalJSON() ([]byte, error) {
+// Map 返回扁平元数据快照，便于协议透传与遍历；没有内容时返回 nil。
+func (m *MetaData) Map() map[string]any {
 	if m == nil {
-		return []byte("null"), nil
+		return nil
 	}
 	out := make(map[string]any, len(m.dataMap)+5)
 	for k, v := range m.dataMap {
@@ -172,6 +188,21 @@ func (m *MetaData) MarshalJSON() ([]byte, error) {
 	}
 	if m.taskID != "" {
 		out[MetaDataTaskID] = m.taskID
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// MarshalJSON 把元数据编成扁平 map，便于事件落库与协议透传。
+func (m *MetaData) MarshalJSON() ([]byte, error) {
+	if m == nil {
+		return []byte("null"), nil
+	}
+	out := m.Map()
+	if out == nil {
+		out = map[string]any{}
 	}
 	return json.Marshal(out)
 }
@@ -206,9 +237,9 @@ func (m *MediaMetaData) SetAesKey(key string) {
 }
 
 func (m *MediaMetaData) FileName() string {
-	return m.GetString("fileName")
+	return m.GetString("filename")
 }
 
 func (m *MediaMetaData) SetFileName(fileName string) {
-	m.SetValue("fileName", fileName)
+	m.SetValue("filename", fileName)
 }

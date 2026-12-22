@@ -16,8 +16,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // maxPendingPerSession 单个会话最多排多少条待处理消息。
@@ -26,7 +26,7 @@ const maxPendingPerSession = 32
 
 // queuedJob 队列里的一条待投递消息
 type queuedJob struct {
-	msg *types.InputMessage
+	msg *messages.InputMessage
 	// skipRoute 跳过界面判断直接投递（队列排满、或进程正在退出）
 	skipRoute bool
 }
@@ -54,11 +54,11 @@ func newPreflowQueue(deps Deps) *preflowQueue {
 }
 
 // submit 把消息排进所属会话的队列，立即返回，不占用连接读循环
-func (q *preflowQueue) submit(msg *types.InputMessage) {
+func (q *preflowQueue) submit(msg *messages.InputMessage) {
 	if q == nil || msg == nil {
 		return
 	}
-	key := msg.Session
+	key := msg.Sender.SessionID()
 	job := queuedJob{msg: msg}
 
 	q.mu.Lock()
@@ -124,13 +124,13 @@ func (q *preflowQueue) drain(key string) {
 
 // route 让决策模型替用户把页面打开、把入口点上。
 // 任何一步不成功都只是什么都不做，不影响这条消息的投递。
-func (q *preflowQueue) route(msg *types.InputMessage) {
+func (q *preflowQueue) route(msg *messages.InputMessage) {
 	if q.deps.Preflow == nil {
 		return
 	}
 	res := q.deps.Preflow.Route(q.ctx, &preflow.Request{
 		ReqID:     msg.ID,
-		SessionID: msg.Session,
+		SessionID: msg.Sender.SessionID(),
 		Content:   msg.Content,
 	})
 	if res != nil && res.Note != "" {
@@ -140,14 +140,14 @@ func (q *preflowQueue) route(msg *types.InputMessage) {
 	fmt.Println(msg.Content)
 }
 
-func (q *preflowQueue) publish(msg *types.InputMessage) {
+func (q *preflowQueue) publish(msg *messages.InputMessage) {
 	ctx := q.ctx
 	if ctx.Err() != nil {
 		// 已经应答过受理，退出时也别把消息悄悄吞掉
 		ctx = context.Background()
 	}
 	if err := q.deps.Bus.PublishInput(ctx, msg); err != nil {
-		slog.Error("ws 前置路由后投递消息失败", "session", msg.Session, "reqID", msg.ID, "error", err.Error())
+		slog.Error("ws 前置路由后投递消息失败", "session", msg.Sender.SessionID(), "reqID", msg.ID, "error", err.Error())
 	}
 }
 

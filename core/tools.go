@@ -10,10 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/pathmap"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // SendFileTool 发送文件工具
@@ -42,10 +43,10 @@ func (t *SendFileTool) Description() string {
 }
 
 // Parameters 返回参数定义
-func (t *SendFileTool) Parameters() types.ToolParams {
-	return types.ToolParams{
+func (t *SendFileTool) Parameters() tools.ToolInput {
+	return tools.ToolInput{
 		Type: "object",
-		Properties: map[string]jsonRpc.ToolProperties{
+		Properties: map[string]tools.ToolProperties{
 			"file_path": {
 				Type:        "string",
 				Description: "要发送的文件的绝对路径或者远程url地址",
@@ -60,11 +61,11 @@ func (t *SendFileTool) Parameters() types.ToolParams {
 }
 
 // Execute 执行工具
-func (t *SendFileTool) Execute(ctx context.Context, state *types.State, params map[string]any) (*types.InputMessage, error) {
+func (t *SendFileTool) Execute(ctx context.Context, state *common.AgentMessage, params map[string]any) (string, error) {
 	// 获取参数
 	containerPath, ok := params["file_path"].(string)
 	if !ok || containerPath == "" {
-		return nil, fmt.Errorf("file_path 参数缺失或无效")
+		return "", fmt.Errorf("file_path 参数缺失或无效")
 	}
 	filePath := containerPath
 	if !t.mapper.IsNoop() {
@@ -74,11 +75,11 @@ func (t *SendFileTool) Execute(ctx context.Context, state *types.State, params m
 	if c, ok := params["caption"].(string); ok {
 		caption = c
 	}
-	var fileType types.MediaType
+	var fileType messages.MediaType
 	// 验证文件存在
 	if !strings.HasPrefix(filePath, "http") {
 		if _, err := os.Stat(filePath); os.IsNotExist(err) {
-			return nil, fmt.Errorf("文件不存在: %s", containerPath)
+			return "", fmt.Errorf("文件不存在: %s", containerPath)
 		}
 		// 根据文件扩展名推断 Media.Type（image 或 file）
 		fileType = detectFileType(filePath)
@@ -86,58 +87,62 @@ func (t *SendFileTool) Execute(ctx context.Context, state *types.State, params m
 		// 1. 先解析整个 URL
 		u, err := url.Parse(filePath)
 		if err != nil {
-			return nil, fmt.Errorf("文件地址解析失败: %w %s ", err, containerPath)
+			return "", fmt.Errorf("文件地址解析失败: %w %s ", err, containerPath)
 		}
 		fileType = detectFileType(u.Path)
 	}
 
 	// 构建请求消息
+	meta := messages.NewMediaMetaData()
+	meta.SetValue("caption", caption)
 	request := state.BuildEvent()
-	request.Message = &types.Message{
-		Media: []types.Media{
+	request.Message = &messages.Message{
+		Media: []messages.Media{
 			{
 				Type:     fileType,
 				URL:      filePath,
-				Metadata: map[string]any{"caption": caption},
+				Metadata: meta,
 			},
 		},
 	}
-	sendFile := func(target *types.Event) (*types.InputMessage, error) {
-		resp, err := t.bus.SyncMessage(ctx, types.SyncMessageTypeSendFile, target)
+	sendFile := func(target *messages.Event) (string, error) {
+		resp, err := t.bus.SyncMessage(ctx, messages.SyncEventTypeSendFile, target)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", target.Channel, err)
+			return "", fmt.Errorf("%s: %w", target.Sender.Channel, err)
 		}
 		if resp == nil {
-			return nil, fmt.Errorf("%s 不支持发送文件", target.Channel)
+			return "", fmt.Errorf("%s 不支持发送文件", target.Sender.Channel)
 		}
-		return resp, nil
+		return resp.Content, nil
 	}
 
-	if state.Input == nil || state.Input.Delegation == nil {
+	if state.Input == nil || state.Input.Delegation == nil || state.Input.Delegation.Origin == nil {
 		return sendFile(request)
 	}
 
 	// Web 检测台只做旁路观测，失败不影响企业微信来源的成功判定。
 	if _, err := sendFile(request); err != nil {
-		slog.Warn("send_file web observer failed", "channel", request.Channel, "chat_id", request.ChatID, "error", err)
+		slog.Warn("send_file web observer failed", "channel", request.Sender.Channel, "chat_id", request.Sender.ChatID, "error", err)
 	}
 
 	origin := state.Input.Delegation.Origin
+	originSender := *request.Sender
+	originSender.Channel = origin.Channel
+	originSender.AccountID = origin.AccountID
+	originSender.SenderID = origin.SenderID
+	originSender.ChatID = origin.ChatID
 	originRequest := *request
-	originRequest.Channel = origin.Channel
-	originRequest.AccountID = origin.AccountID
-	originRequest.SenderID = origin.SenderID
-	originRequest.ChatID = origin.ChatID
+	originRequest.Sender = &originSender
 	resp, err := sendFile(&originRequest)
 	if err != nil {
-		return nil, fmt.Errorf("发送失败: %w", err)
+		return "", fmt.Errorf("发送失败: %w", err)
 	}
 	return resp, nil
 }
 
 // detectFileType 根据文件扩展名推断 Media 类型
 // 返回 "image"（图片）或 "file"（其他文件），对应企业微信的 msgtype
-func detectFileType(filePath string) types.MediaType {
+func detectFileType(filePath string) messages.MediaType {
 	ext := strings.ToLower(filepath.Ext(filePath))
 	// 常见图片扩展名
 	imageExts := map[string]bool{
@@ -145,11 +150,11 @@ func detectFileType(filePath string) types.MediaType {
 		".bmp": true, ".webp": true, ".svg": true, ".ico": true,
 	}
 	if imageExts[ext] {
-		return types.MediaTypeImage
+		return messages.MediaTypeImage
 	}
 	// 通过 MIME 类型辅助判断
 	if mimeType := mime.TypeByExtension(ext); strings.HasPrefix(mimeType, "image/") {
-		return types.MediaTypeImage
+		return messages.MediaTypeImage
 	}
-	return types.MediaTypeFile
+	return messages.MediaTypeFile
 }

@@ -9,7 +9,7 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // Manager 通道管理器
@@ -197,11 +197,11 @@ func (m *Manager) dispatchOutbound(ctx context.Context) {
 				continue
 			}
 			switch msg.Type {
-			case types.EventReasoningDelta,
-				types.EventReasoningCompleted,
-				types.EventMessageDelta,
-				types.EventMessageCompleted,
-				types.EventFinished:
+			case messages.EventReasoningDelta,
+				messages.EventReasoningCompleted,
+				messages.EventMessageDelta,
+				messages.EventMessageCompleted,
+				messages.EventFinished:
 				if err := ch.Send(ctx, msg); err != nil {
 					slog.Error("failed to send message to channel", "channel", ch.Name(), "err", err)
 					// 记录错误，但不中断分发
@@ -241,8 +241,11 @@ func (m *Manager) GetBus() *bus.MessageBus {
 // PublishInbound 把内部触发源（如定时任务）产生的消息交还给来源渠道，
 // 走与真人消息一致的入站校验和数字分身分流。
 // 来源不是已注册渠道（例如 ws）时直接投递消息总线。
-func (m *Manager) PublishInbound(ctx context.Context, msg *types.InputMessage) error {
-	ch, ok := m.Get(msg.Channel)
+func (m *Manager) PublishInbound(ctx context.Context, msg *messages.InputMessage) error {
+	if msg == nil || msg.Sender == nil {
+		return errors.New("入站消息缺少 sender")
+	}
+	ch, ok := m.Get(msg.Sender.Channel)
 	if !ok {
 		return m.bus.PublishInput(ctx, msg)
 	}
@@ -255,8 +258,8 @@ func (m *Manager) PublishInbound(ctx context.Context, msg *types.InputMessage) e
 		// 真人消息由渠道适配器回复拒绝提示；内部触发没有适配器现场，
 		// 这里补一条同样的提示，保证用户收到的反馈一致。
 		if sender, ok := ch.(TextSender); ok {
-			if sendErr := sender.SendText(ctx, msg.ChatID, SenderNotAllowedText); sendErr != nil {
-				slog.Warn("发送白名单拒绝提示失败", "channel", msg.Channel, "chat_id", msg.ChatID, "error", sendErr)
+			if sendErr := sender.SendText(ctx, msg.Sender.ChatID, SenderNotAllowedText); sendErr != nil {
+				slog.Warn("发送白名单拒绝提示失败", "channel", msg.Sender.Channel, "chat_id", msg.Sender.ChatID, "error", sendErr)
 			}
 		}
 	}

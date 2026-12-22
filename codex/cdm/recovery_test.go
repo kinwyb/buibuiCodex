@@ -12,27 +12,28 @@ import (
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	delegationtypes "github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 
 const testDelegationJSON = `{"taskID":"r1","executor":"web","targetID":"twin-u1","mode":"action","origin":{"channel":"wxcom:bot","chatID":"wx-u1","senderID":"u1"}}`
 
 type fakeDelegationRecovery struct {
-	resumed        []types.DelegationResumeRequest
+	resumed        []delegationtypes.ResumeRequest
 	replies        []delegationReplyRecord
 	resumeErr      error
 	targetOverride string
 }
 
 type delegationReplyRecord struct {
-	origin  types.DelegationOrigin
+	origin  messages.DelegationOrigin
 	content string
 }
 
-func (f *fakeDelegationRecovery) ResumeDelegation(_ context.Context, req types.DelegationResumeRequest) (types.DelegationContext, error) {
+func (f *fakeDelegationRecovery) ResumeDelegation(_ context.Context, req delegationtypes.ResumeRequest) (messages.DelegationContext, error) {
 	f.resumed = append(f.resumed, req)
 	if f.resumeErr != nil {
-		return types.DelegationContext{}, f.resumeErr
+		return messages.DelegationContext{}, f.resumeErr
 	}
 	d := req.Delegation
 	if f.targetOverride != "" {
@@ -41,7 +42,7 @@ func (f *fakeDelegationRecovery) ResumeDelegation(_ context.Context, req types.D
 	return d, nil
 }
 
-func (f *fakeDelegationRecovery) ReplyDelegation(_ context.Context, origin types.DelegationOrigin, content string) error {
+func (f *fakeDelegationRecovery) ReplyDelegation(_ context.Context, origin messages.DelegationOrigin, content string) error {
 	f.replies = append(f.replies, delegationReplyRecord{origin: origin, content: content})
 	return nil
 }
@@ -229,11 +230,11 @@ func TestTurnRecoveryRestoresDelegationContext(t *testing.T) {
 	if d == nil {
 		t.Fatal("恢复时应还原数字分身委派上下文")
 	}
-	if d.TaskID != "r1" || d.TargetID != "twin-u1" || d.Mode != types.DelegationModeAction {
+	if d.TaskID != "r1" || d.TargetID != "twin-u1" || d.Mode != messages.DelegationModeAction {
 		t.Fatalf("委派上下文还原不正确: %+v", d)
 	}
-	if d.Origin.Channel != "wxcom:bot" || d.Origin.ChatID != "wx-u1" || state.Input.AccountID != "u1" {
-		t.Fatalf("来源或用户还原不正确: delegation=%+v account=%q", d.Origin, state.Input.AccountID)
+	if d.Origin.Channel != "wxcom:bot" || d.Origin.ChatID != "wx-u1" || state.Input.Sender.AccountID != "u1" {
+		t.Fatalf("来源或用户还原不正确: delegation=%+v account=%q", d.Origin, state.Input.Sender.AccountID)
 	}
 }
 

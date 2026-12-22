@@ -7,8 +7,8 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type delegatedReply struct {
@@ -59,26 +59,26 @@ func TestDelegationResultSendsLastTextOnce(t *testing.T) {
 		ReqID:    "req-1",
 		UserID:   "u1",
 		TargetID: "viewer-a",
-		Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
+		Origin:   messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
 	})
-	s.handleDelegationResult(&types.Event{
+	s.handleDelegationResult(&messages.Event{
 		ReqID:   "req-1",
-		Type:    types.EventMessageCompleted,
-		Message: &types.Message{Content: "第一版结果"},
+		Type:    messages.EventMessageCompleted,
+		Message: &messages.Message{Content: "第一版结果"},
 	})
-	s.handleDelegationResult(&types.Event{
+	s.handleDelegationResult(&messages.Event{
 		ReqID:    "req-1",
-		Type:     types.EventError,
+		Type:     messages.EventError,
 		Terminal: false,
-		Message:  &types.Message{Content: "已排队"},
+		Message:  &messages.Message{Content: "已排队"},
 	})
-	s.handleDelegationResult(&types.Event{
+	s.handleDelegationResult(&messages.Event{
 		ReqID:   "req-1",
-		Type:    types.EventMessageCompleted,
-		Message: &types.Message{Content: "最终结果"},
+		Type:    messages.EventMessageCompleted,
+		Message: &messages.Message{Content: "最终结果"},
 	})
-	s.handleDelegationResult(&types.Event{ReqID: "req-1", Type: types.EventFinished})
-	s.handleDelegationResult(&types.Event{ReqID: "req-1", Type: types.EventFinished})
+	s.handleDelegationResult(&messages.Event{ReqID: "req-1", Type: messages.EventFinished})
+	s.handleDelegationResult(&messages.Event{ReqID: "req-1", Type: messages.EventFinished})
 
 	select {
 	case got := <-replies.items:
@@ -100,9 +100,9 @@ func TestRestoreDelegatedTaskDeliversResult(t *testing.T) {
 	observer := &recordingDelegationObserver{}
 	s := resultTestServer(t, replies)
 	s.opts.DelegationObserver = observer
-	origin := types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"}
+	origin := messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"}
 
-	s.RestoreDelegatedTask("req-restored", "u1", "ws_u1_twin_twin-u1", "twin-u1", origin, time.Now())
+	s.RestoreDelegatedTask("req-restored", "u1", "ws_u1_twin_twin-u1", "twin-u1", &origin, time.Now())
 	if !s.HasActiveDelegatedTask("u1") {
 		t.Fatal("恢复后应视为活动任务")
 	}
@@ -110,12 +110,12 @@ func TestRestoreDelegatedTaskDeliversResult(t *testing.T) {
 		t.Fatalf("恢复任务应触发 TaskStarted 一次，实际 %d", started)
 	}
 
-	s.handleDelegationResult(&types.Event{
+	s.handleDelegationResult(&messages.Event{
 		ReqID:   "req-restored",
-		Type:    types.EventMessageCompleted,
-		Message: &types.Message{Content: "恢复结果"},
+		Type:    messages.EventMessageCompleted,
+		Message: &messages.Message{Content: "恢复结果"},
 	})
-	s.handleDelegationResult(&types.Event{ReqID: "req-restored", Type: types.EventFinished})
+	s.handleDelegationResult(&messages.Event{ReqID: "req-restored", Type: messages.EventFinished})
 
 	select {
 	case got := <-replies.items:
@@ -133,7 +133,7 @@ func TestRestoreDelegatedTaskDeliversResult(t *testing.T) {
 func TestSendDelegationReplyDirect(t *testing.T) {
 	replies := &fakeDelegationReplies{items: make(chan delegatedReply, 1)}
 	s := resultTestServer(t, replies)
-	origin := types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"}
+	origin := messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"}
 	if err := s.SendDelegationReply(context.Background(), origin, "数字分身任务恢复失败：boom"); err != nil {
 		t.Fatalf("SendDelegationReply error = %v", err)
 	}
@@ -153,13 +153,13 @@ func TestDelegationResultTerminalErrorAndEmptyFallback(t *testing.T) {
 	s.trackDelegatedTask(&delegatedTask{
 		ReqID:  "req-error",
 		UserID: "u1",
-		Origin: types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
+		Origin: messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
 	})
-	s.handleDelegationResult(&types.Event{
+	s.handleDelegationResult(&messages.Event{
 		ReqID:    "req-error",
-		Type:     types.EventError,
+		Type:     messages.EventError,
 		Terminal: true,
-		Message:  &types.Message{Content: "boom"},
+		Message:  &messages.Message{Content: "boom"},
 	})
 	select {
 	case got := <-replies.items:
@@ -173,9 +173,9 @@ func TestDelegationResultTerminalErrorAndEmptyFallback(t *testing.T) {
 	s.trackDelegatedTask(&delegatedTask{
 		ReqID:  "req-empty",
 		UserID: "u1",
-		Origin: types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
+		Origin: messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
 	})
-	s.handleDelegationResult(&types.Event{ReqID: "req-empty", Type: types.EventFinished})
+	s.handleDelegationResult(&messages.Event{ReqID: "req-empty", Type: messages.EventFinished})
 	select {
 	case got := <-replies.items:
 		if got.text != "任务已完成，但系统未返回文本结果" {
@@ -195,10 +195,10 @@ func TestDelegatedUserInputNeedsWebHandling(t *testing.T) {
 		ReqID:     "req-input",
 		UserID:    "u1",
 		SessionID: "ws_u1_twin_viewer-a",
-		Origin:    types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
+		Origin:    messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
 	})
 
-	s.handleDelegationResult(&types.Event{ReqID: "req-input", Type: types.EventUserInput})
+	s.handleDelegationResult(&messages.Event{ReqID: "req-input", Type: messages.EventUserInput})
 	select {
 	case got := <-replies.items:
 		if got.text != "当前任务需要人工确认，请在 Web 页面处理后重新发起" {
@@ -210,7 +210,7 @@ func TestDelegatedUserInputNeedsWebHandling(t *testing.T) {
 	if len(canceller.sessions) != 1 || canceller.sessions[0] != "ws_u1_twin_viewer-a" {
 		t.Fatalf("应取消目标执行会话: %v", canceller.sessions)
 	}
-	s.handleDelegationResult(&types.Event{ReqID: "req-input", Type: types.EventFinished})
+	s.handleDelegationResult(&messages.Event{ReqID: "req-input", Type: messages.EventFinished})
 	select {
 	case got := <-replies.items:
 		t.Fatalf("人工确认兜底后不应重复发送结果: %+v", got)
@@ -222,7 +222,7 @@ func TestCancelLatestSelectsNewestMatchingOrigin(t *testing.T) {
 	s := resultTestServer(t, &fakeDelegationReplies{items: make(chan delegatedReply, 1)})
 	canceller := &fakeDelegationCanceller{}
 	s.opts.Canceller = canceller
-	origin := types.DelegationOrigin{Channel: "wxcom:bot", AccountID: "bot", ChatID: "wx-u1", SenderID: "wx-u1"}
+	origin := messages.DelegationOrigin{Channel: "wxcom:bot", AccountID: "bot", ChatID: "wx-u1", SenderID: "wx-u1"}
 	s.trackDelegatedTask(&delegatedTask{
 		ReqID: "old", SessionID: "session-old", Origin: origin, CreatedAt: time.Now().Add(-time.Minute),
 	})
@@ -231,7 +231,7 @@ func TestCancelLatestSelectsNewestMatchingOrigin(t *testing.T) {
 	})
 	s.trackDelegatedTask(&delegatedTask{
 		ReqID: "other", SessionID: "session-other", CreatedAt: time.Now().Add(time.Hour),
-		Origin: types.DelegationOrigin{Channel: "wxcom:bot", AccountID: "bot", ChatID: "wx-u2", SenderID: "wx-u2"},
+		Origin: messages.DelegationOrigin{Channel: "wxcom:bot", AccountID: "bot", ChatID: "wx-u2", SenderID: "wx-u2"},
 	})
 
 	handled, err := s.CancelLatest(context.Background(), origin)
@@ -260,11 +260,11 @@ func TestExecutorBusyWhileTaskActive(t *testing.T) {
 	_ = sendExecutorReady(t, first, protocol.ExecutorReadyData{
 		TargetID: "viewer-a", Mode: "read", UIReady: true, BridgeVersion: 1,
 	})
-	result, err := s.Delegate(context.Background(), types.DelegationRequest{
+	result, err := s.Delegate(context.Background(), messages.DelegationRequest{
 		UserID:   "u1",
-		Executor: types.ExecutorWeb,
+		Executor: messages.ExecutorWeb,
 		Content:  "查询订单",
-		Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+		Origin:   messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	})
 	if err != nil {
 		t.Fatalf("委派失败: %v", err)
@@ -282,7 +282,7 @@ func TestExecutorBusyWhileTaskActive(t *testing.T) {
 	}
 	assertErrorCode(t, readEnvelope(t, first), protocol.CodeExecutorBusy)
 
-	s.handleDelegationResult(&types.Event{ReqID: result.TaskID, Type: types.EventFinished})
+	s.handleDelegationResult(&messages.Event{ReqID: result.TaskID, Type: messages.EventFinished})
 	if err := first.WriteJSON(protocol.NewEnvelope(protocol.KindClient, protocol.TypeExecutorUnready)); err != nil {
 		t.Fatalf("任务结束后 unready 失败: %v", err)
 	}

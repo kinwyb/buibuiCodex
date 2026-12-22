@@ -8,8 +8,9 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/twinrunner"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	delegationtypes "github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 
 // registerWebDelegation 注册 Web 执行器；启用 twin_runner 时包装 runner 拉起链路。
@@ -21,12 +22,12 @@ func registerWebDelegation(
 	client *twinrunner.Client,
 	tokens twinrunner.TokenProvider,
 	logger *slog.Logger,
-) (types.DelegationRecovery, error) {
+) (delegationtypes.Recovery, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if !cfg.IsEnabled() {
-		if err := bus.Register(types.ExecutorWeb, web); err != nil {
+		if err := bus.Register(messages.ExecutorWeb, web); err != nil {
 			return nil, err
 		}
 		return webDelegationRecovery{web: web}, nil
@@ -40,7 +41,7 @@ func registerWebDelegation(
 		RequestTimeout: cfg.RequestTimeout(),
 		Logger:         logger,
 	})
-	if err := bus.Register(types.ExecutorWeb, executor); err != nil {
+	if err := bus.Register(messages.ExecutorWeb, executor); err != nil {
 		return nil, err
 	}
 	return executor, nil
@@ -49,13 +50,13 @@ func registerWebDelegation(
 // webDelegationRecovery 未启用 twin_runner 时，仅复用重连后的在线执行器恢复数字分身任务。
 type webDelegationRecovery struct{ web *ws.Server }
 
-func (r webDelegationRecovery) ResumeDelegation(ctx context.Context, req types.DelegationResumeRequest) (types.DelegationContext, error) {
+func (r webDelegationRecovery) ResumeDelegation(ctx context.Context, req delegationtypes.ResumeRequest) (messages.DelegationContext, error) {
 	binding, err := r.web.WaitExecutor(ctx, req.UserID, webDelegationReadyWait)
 	if err != nil {
-		return types.DelegationContext{}, err
+		return messages.DelegationContext{}, err
 	}
-	if req.Delegation.Mode == types.DelegationModeAction && types.DelegationMode(binding.Mode) != types.DelegationModeAction {
-		return types.DelegationContext{}, delegation.ErrExecutorModeUnsupported
+	if req.Delegation.Mode == messages.DelegationModeAction && messages.DelegationMode(binding.Mode) != messages.DelegationModeAction {
+		return messages.DelegationContext{}, delegation.ErrExecutorModeUnsupported
 	}
 	d := req.Delegation
 	d.TargetID = binding.TargetID
@@ -63,7 +64,7 @@ func (r webDelegationRecovery) ResumeDelegation(ctx context.Context, req types.D
 	return d, nil
 }
 
-func (r webDelegationRecovery) ReplyDelegation(ctx context.Context, origin types.DelegationOrigin, content string) error {
+func (r webDelegationRecovery) ReplyDelegation(ctx context.Context, origin messages.DelegationOrigin, content string) error {
 	return r.web.SendDelegationReply(ctx, origin, content)
 }
 

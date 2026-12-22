@@ -1,4 +1,4 @@
-package types
+package messages
 
 import (
 	"encoding/json"
@@ -11,7 +11,7 @@ func TestDelegationContextJSONRoundTrip(t *testing.T) {
 		Executor: ExecutorWeb,
 		TargetID: "tab-7",
 		Mode:     DelegationModeRead,
-		Origin: DelegationOrigin{
+		Origin: &DelegationOrigin{
 			Channel:   "wxcom:bot-main",
 			AccountID: "bot-main",
 			ChatID:    "wx-user",
@@ -30,7 +30,7 @@ func TestDelegationContextJSONRoundTrip(t *testing.T) {
 	if out.TaskID != in.TaskID || out.Executor != ExecutorWeb || out.TargetID != in.TargetID || out.Mode != DelegationModeRead {
 		t.Fatalf("委派上下文往返后不一致: %+v", out)
 	}
-	if out.Origin != in.Origin {
+	if out.Origin == nil || *out.Origin != *in.Origin {
 		t.Fatalf("委派来源往返后不一致: %+v", out.Origin)
 	}
 }

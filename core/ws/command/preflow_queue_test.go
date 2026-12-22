@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // tracePreflow 记录调用顺序，并用 release 模拟「界面动作要等浏览器回执」的耗时：
@@ -58,8 +58,8 @@ func (f *tracePreflow) snapshot() (calls []string, peak int) {
 	return append([]string(nil), f.calls...), f.peak
 }
 
-func newMsg(session, content string) *types.InputMessage {
-	return &types.InputMessage{ID: uuid.NewString(), Session: session, Channel: "ws", Content: content}
+func newMsg(session, content string) *messages.InputMessage {
+	return &messages.InputMessage{ID: uuid.NewString(), Content: content, Sender: &messages.Sender{Session: session, Channel: "ws"}}
 }
 
 func drainInputs(t *testing.T, sub *bus.InboundSubscription, want int) []string {

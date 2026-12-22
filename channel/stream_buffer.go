@@ -6,11 +6,11 @@ import (
 	"sync"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // StreamSender 实际发送回调
-type StreamSender func(ctx context.Context, msg *types.Event) error
+type StreamSender func(ctx context.Context, msg *messages.Event) error
 
 type StreamDoneFunc func(reqID string)
 
@@ -30,7 +30,7 @@ type StreamBuffer struct {
 // replyBuffer 单个 ReplyTo 的缓冲
 type replyBuffer struct {
 	key            string // ReplyTo 值（cleanup 用）
-	latest         *types.Event
+	latest         *messages.Event
 	isFinal        bool
 	lastSent       int           // 已发送的最大 ChunkIndex（防止乱序）
 	isAccumulateOn bool          // true: 累积模式, false: 增量模式（需自己累加）
@@ -57,7 +57,7 @@ func NewStreamBufferWithDone(streamingMode bus.StreamingMode, sendFunc StreamSen
 }
 
 // Push 非阻塞写入缓冲（仅流式消息调用）
-func (b *StreamBuffer) Push(event *types.Event) {
+func (b *StreamBuffer) Push(event *messages.Event) {
 	// req_id 为空时无法分组，直接回调发送
 	key := event.ReqID
 	if key == "" {
@@ -105,7 +105,7 @@ func (b *StreamBuffer) Push(event *types.Event) {
 		msg.IsDetla = true
 	}
 	rb.latest = event
-	rb.isFinal = event.Type == types.EventFinished
+	rb.isFinal = event.Type == messages.EventFinished
 	b.mu.Unlock()
 	if !msg.IsDetla { //如果是完整消息，必须处理完才能继续,避免多次回复消息被覆盖
 		rb.reasoning = ""

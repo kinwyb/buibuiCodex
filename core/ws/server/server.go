@@ -18,13 +18,13 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/agentfs"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/bridge"
 	"github.com/kinwyb/buibuiCodex/core/ws/command"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/filestore"
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
 )
 
@@ -501,7 +501,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	chatID = c.ChatID()
 	digitalTwin := &protocol.DigitalTwinState{
 		Enabled: s.delegationEnabled.Load(),
-		Mode:    string(types.DelegationModeAction),
+		Mode:    string(messages.DelegationModeAction),
 	}
 	if binding, ok := s.hub.ActiveExecutor(userID); ok {
 		digitalTwin.ActiveTargetID = binding.TargetID

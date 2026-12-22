@@ -8,7 +8,8 @@ import (
 	"github.com/kinwyb/buibuiCodex/codex"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // TestClientEventClearsTurnDelta 覆盖增量事件的回收时机：
@@ -186,7 +187,7 @@ func TestTurnEventInterruptedKeepsRecoveryStatus(t *testing.T) {
 	}
 
 	a := NewAgent(&config.AgentConfig{Name: "codex", SessionDB: sess}, 0)
-	state := types.NewState(&types.InputMessage{ID: "r1", Session: "s1"})
+	state := common.NewAgentMessage(&messages.InputMessage{ID: "r1", Sender: &messages.Sender{Session: "s1"}})
 	completed := make(chan error, 1)
 	handler := a.turnEvent(state, completed)
 	handler(&codex.Event{
@@ -226,20 +227,20 @@ func Test_lifeEventParse_dynamicToolCall(t *testing.T) {
 		name       string
 		method     codex.NotificationMethod
 		raw        string
-		wantType   types.EventType
+		wantType   messages.EventType
 		wantResult string
 	}{
 		{
 			name:     "started 产出 tool_start",
 			method:   codex.ItemStarted,
 			raw:      started,
-			wantType: types.EventToolStart,
+			wantType: messages.EventToolStart,
 		},
 		{
 			name:       "completed 产出 tool_completed 并带结果",
 			method:     codex.ItemCompleted,
 			raw:        completed,
-			wantType:   types.EventToolCompleted,
+			wantType:   messages.EventToolCompleted,
 			wantResult: "package a",
 		},
 	}
@@ -247,14 +248,16 @@ func Test_lifeEventParse_dynamicToolCall(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &Agent{}
-			state := types.NewState(&types.InputMessage{
-				ID:      "req_1",
-				Session: "ws_user_chat",
-				Channel: "ws",
-				ChatID:  "chat",
+			state := common.NewAgentMessage(&messages.InputMessage{
+				Sender: &messages.Sender{
+					Session: "ws_user_chat",
+					Channel: "ws",
+					ChatID:  "chat",
+				},
+				ID: "req_1",
 			})
-			var got []*types.Event
-			state.EventHandler = func(event *types.Event) { got = append(got, event) }
+			var got []*messages.Event
+			state.EventHandler = func(event *messages.Event) { got = append(got, event) }
 
 			notification := &codex.Event{
 				Type:    codex.EventTypeNotification,
@@ -277,7 +280,7 @@ func Test_lifeEventParse_dynamicToolCall(t *testing.T) {
 			if call.Name != "read_file" || call.ID != "item_1" {
 				t.Fatalf("工具标识不符: %+v", call)
 			}
-			if call.Type != types.ToolTypeFunction {
+			if call.Type != messages.ToolTypeFunction {
 				t.Fatalf("本地动态工具应保持 type=function: %+v", call)
 			}
 			if call.Params != `{"path":"a.go"}` {
@@ -300,10 +303,10 @@ func Test_lifeEventParse_toolResultFromContentItems(t *testing.T) {
 	started := `{"item":{"type":"dynamicToolCall","id":"call_4d19a68d5f2f4ba7b5f27273","namespace":"base","tool":"send_file","arguments":{"caption":"测试文件重发","file_path":"/workspace/test_file.txt"},"status":"inProgress","contentItems":null,"success":null,"durationMs":null},"threadId":"th","turnId":"tu","startedAtMs":1789434686293}`
 	completed := `{"item":{"type":"dynamicToolCall","id":"call_4d19a68d5f2f4ba7b5f27273","namespace":"base","tool":"send_file","arguments":{"caption":"测试文件重发","file_path":"/workspace/test_file.txt"},"status":"completed","contentItems":[{"type":"inputText","text":"✅ 文件已成功发送"}],"success":true,"durationMs":865},"threadId":"th","turnId":"tu","completedAtMs":1789434687158}`
 
-	parse := func(method codex.NotificationMethod, raw string) *types.Event {
-		state := types.NewState(&types.InputMessage{ID: "req", Session: "ws_user_chat", Channel: "ws"})
-		var got *types.Event
-		state.EventHandler = func(event *types.Event) { got = event }
+	parse := func(method codex.NotificationMethod, raw string) *messages.Event {
+		state := common.NewAgentMessage(&messages.InputMessage{ID: "req", Sender: &messages.Sender{Session: "ws_user_chat", Channel: "ws"}})
+		var got *messages.Event
+		state.EventHandler = func(event *messages.Event) { got = event }
 		(&Agent{}).codexEventParse(state, &codex.Event{
 			Type:    codex.EventTypeNotification,
 			Method:  string(method),
@@ -313,19 +316,19 @@ func Test_lifeEventParse_toolResultFromContentItems(t *testing.T) {
 	}
 
 	startEvent := parse(codex.ItemStarted, started)
-	if startEvent == nil || startEvent.Type != types.EventToolStart {
+	if startEvent == nil || startEvent.Type != messages.EventToolStart {
 		t.Fatalf("开始帧应为 tool_start: %+v", startEvent)
 	}
 	startCall := startEvent.Message.ToolCalls[0]
 	if startCall.Result != "" {
 		t.Fatalf("开始帧不应带结果，实际 %q", startCall.Result)
 	}
-	if startCall.Extra["status"] != "inProgress" {
+	if startCall.Extra.Map()["status"] != "inProgress" {
 		t.Fatalf("开始帧应带 status=inProgress: %+v", startCall.Extra)
 	}
 
 	doneEvent := parse(codex.ItemCompleted, completed)
-	if doneEvent == nil || doneEvent.Type != types.EventToolCompleted {
+	if doneEvent == nil || doneEvent.Type != messages.EventToolCompleted {
 		t.Fatalf("完成帧应为 tool_completed: %+v", doneEvent)
 	}
 	doneCall := doneEvent.Message.ToolCalls[0]
@@ -335,13 +338,13 @@ func Test_lifeEventParse_toolResultFromContentItems(t *testing.T) {
 	if doneCall.Name != "send_file" {
 		t.Fatalf("工具名不符: %q", doneCall.Name)
 	}
-	if doneCall.Extra["success"] != true {
+	if doneCall.Extra.Map()["success"] != true {
 		t.Fatalf("完成帧应带 success: %+v", doneCall.Extra)
 	}
-	if doneCall.Extra["durationMs"] != int64(865) {
+	if doneCall.Extra.Map()["durationMs"] != int64(865) {
 		t.Fatalf("完成帧应带耗时: %+v", doneCall.Extra)
 	}
-	if doneCall.Extra["status"] != "completed" {
+	if doneCall.Extra.Map()["status"] != "completed" {
 		t.Fatalf("完成帧 status 不符: %+v", doneCall.Extra)
 	}
 	// 同一 item 的开始帧与完成帧必须共享 ID，前端按它覆盖更新同一条工具记录
@@ -354,9 +357,9 @@ func Test_lifeEventParse_toolResultFromContentItems(t *testing.T) {
 func Test_lifeEventParse_startedResultNotLiteralNull(t *testing.T) {
 	raw := `{"item":{"id":"item_2","type":"dynamicToolCall","tool":"read_file","arguments":{},"result":null}}`
 	a := &Agent{}
-	state := types.NewState(&types.InputMessage{ID: "req_2", Session: "ws_user_chat", Channel: "ws"})
-	var got *types.Event
-	state.EventHandler = func(event *types.Event) { got = event }
+	state := common.NewAgentMessage(&messages.InputMessage{ID: "req_2", Sender: &messages.Sender{Session: "ws_user_chat", Channel: "ws"}})
+	var got *messages.Event
+	state.EventHandler = func(event *messages.Event) { got = event }
 
 	a.codexEventParse(state, &codex.Event{
 		Type:    codex.EventTypeNotification,
@@ -378,9 +381,9 @@ func Test_lifeEventParse_startedResultNotLiteralNull(t *testing.T) {
 func Test_lifeEventParse_uiEventBatchAsToolStep(t *testing.T) {
 	raw := `{"item":{"id":"ui_1","type":"userMessage","text":"<ui_events>{\"v\":1,\"events\":[{\"ts\":1,\"view\":\"V1\",\"event\":\"selection.change\"}]}</ui_events>\n请分析"}}`
 	a := &Agent{}
-	state := types.NewState(&types.InputMessage{ID: "req_ui", Session: "ws_user_chat", Channel: "ws"})
-	var got *types.Event
-	state.EventHandler = func(event *types.Event) { got = event }
+	state := common.NewAgentMessage(&messages.InputMessage{ID: "req_ui", Sender: &messages.Sender{Session: "ws_user_chat", Channel: "ws"}})
+	var got *messages.Event
+	state.EventHandler = func(event *messages.Event) { got = event }
 
 	a.codexEventParse(state, &codex.Event{
 		Type:    codex.EventTypeNotification,
@@ -388,14 +391,14 @@ func Test_lifeEventParse_uiEventBatchAsToolStep(t *testing.T) {
 		RawData: []byte(raw),
 	})
 
-	if got == nil || got.Type != types.EventToolCompleted {
+	if got == nil || got.Type != messages.EventToolCompleted {
 		t.Fatalf("UI 事件批次应映射成 tool_completed: %+v", got)
 	}
 	if len(got.Message.ToolCalls) != 1 {
 		t.Fatalf("应带一个工具步骤: %+v", got.Message)
 	}
 	call := got.Message.ToolCalls[0]
-	if call.Name != "ui_event" || call.Extra["uiEvent"] != true || call.Extra["userText"] != "请分析" {
+	if call.Name != "ui_event" || call.Extra.Map()["uiEvent"] != true || call.Extra.Map()["userText"] != "请分析" {
 		t.Fatalf("UI 事件工具步骤内容不符: %+v", call)
 	}
 }
@@ -404,9 +407,9 @@ func Test_lifeEventParse_uiEventBatchAsToolStep(t *testing.T) {
 func Test_lifeEventParse_userMessageContentArray(t *testing.T) {
 	raw := `{"item":{"id":"u1","type":"userMessage","content":[{"type":"text","text":"分析这个文件内容","text_elements":[]},{"type":"text","text":"文件[报价汇总.xlsx]地址:/tmp/a1759e3e_报价汇总.xlsx","text_elements":[]}]}}`
 	a := &Agent{}
-	state := types.NewState(&types.InputMessage{ID: "req_u", Session: "ws_user_chat", Channel: "ws"})
-	var got *types.Event
-	state.EventHandler = func(event *types.Event) { got = event }
+	state := common.NewAgentMessage(&messages.InputMessage{ID: "req_u", Sender: &messages.Sender{Session: "ws_user_chat", Channel: "ws"}})
+	var got *messages.Event
+	state.EventHandler = func(event *messages.Event) { got = event }
 
 	a.codexEventParse(state, &codex.Event{
 		Type:    codex.EventTypeNotification,
@@ -414,10 +417,10 @@ func Test_lifeEventParse_userMessageContentArray(t *testing.T) {
 		RawData: []byte(raw),
 	})
 
-	if got == nil || got.Type != types.EventUserMessageCompleted {
+	if got == nil || got.Type != messages.EventUserMessageCompleted {
 		t.Fatalf("应映射成用户消息完成帧: %+v", got)
 	}
-	if got.Message.Role != types.RoleUser {
+	if got.Message.Role != messages.RoleUser {
 		t.Fatalf("用户消息角色应为 user: %+v", got.Message)
 	}
 	if got.Message.Content != "分析这个文件内容" {
@@ -427,7 +430,7 @@ func Test_lifeEventParse_userMessageContentArray(t *testing.T) {
 		t.Fatalf("附件应解析进 media: %+v", got.Message.Media)
 	}
 	media := got.Message.Media[0]
-	if media.Type != types.MediaTypeFile || media.URL != "/tmp/a1759e3e_报价汇总.xlsx" || media.Metadata["filename"] != "报价汇总.xlsx" {
+	if media.Type != messages.MediaTypeFile || media.URL != "/tmp/a1759e3e_报价汇总.xlsx" || media.Metadata.Map()["filename"] != "报价汇总.xlsx" {
 		t.Fatalf("附件 media 结构不符: %+v", media)
 	}
 }
@@ -435,9 +438,9 @@ func Test_lifeEventParse_userMessageContentArray(t *testing.T) {
 func Test_lifeEventParse_userMessageImageContent(t *testing.T) {
 	raw := `{"item":{"id":"u1","type":"userMessage","content":[{"type":"text","text":"看图","text_elements":[]},{"type":"image","url":"data:image/png;base64,iVBORw0KGgo=","detail":null}]}}`
 	a := &Agent{}
-	state := types.NewState(&types.InputMessage{ID: "req_u", Session: "ws_user_chat", Channel: "ws"})
-	var got *types.Event
-	state.EventHandler = func(event *types.Event) { got = event }
+	state := common.NewAgentMessage(&messages.InputMessage{ID: "req_u", Sender: &messages.Sender{Session: "ws_user_chat", Channel: "ws"}})
+	var got *messages.Event
+	state.EventHandler = func(event *messages.Event) { got = event }
 
 	a.codexEventParse(state, &codex.Event{
 		Type:    codex.EventTypeNotification,
@@ -445,13 +448,13 @@ func Test_lifeEventParse_userMessageImageContent(t *testing.T) {
 		RawData: []byte(raw),
 	})
 
-	if got == nil || got.Type != types.EventUserMessageCompleted {
+	if got == nil || got.Type != messages.EventUserMessageCompleted {
 		t.Fatalf("应映射成用户消息完成帧: %+v", got)
 	}
 	if got.Message.Content != "看图" {
 		t.Fatalf("正文不正确: %q", got.Message.Content)
 	}
-	if len(got.Message.Media) != 1 || got.Message.Media[0].Type != types.MediaTypeImage ||
+	if len(got.Message.Media) != 1 || got.Message.Media[0].Type != messages.MediaTypeImage ||
 		got.Message.Media[0].Base64 != "iVBORw0KGgo=" ||
 		got.Message.Media[0].MimeType != "image/png" {
 		t.Fatalf("图片附件应解析进 media: %+v", got.Message.Media)
@@ -462,9 +465,9 @@ func Test_lifeEventParse_userMessageImageContent(t *testing.T) {
 func Test_lifeEventParse_uiEventBatchFromContentArray(t *testing.T) {
 	raw := `{"item":{"id":"ui_1","type":"userMessage","content":[{"type":"text","text":"<ui_events>{\"v\":1,\"events\":[{\"ts\":1,\"view\":\"V1\",\"event\":\"selection.change\"}]}</ui_events>\n请分析"}]}}`
 	a := &Agent{}
-	state := types.NewState(&types.InputMessage{ID: "req_ui", Session: "ws_user_chat", Channel: "ws"})
-	var got *types.Event
-	state.EventHandler = func(event *types.Event) { got = event }
+	state := common.NewAgentMessage(&messages.InputMessage{ID: "req_ui", Sender: &messages.Sender{Session: "ws_user_chat", Channel: "ws"}})
+	var got *messages.Event
+	state.EventHandler = func(event *messages.Event) { got = event }
 
 	a.codexEventParse(state, &codex.Event{
 		Type:    codex.EventTypeNotification,
@@ -472,14 +475,14 @@ func Test_lifeEventParse_uiEventBatchFromContentArray(t *testing.T) {
 		RawData: []byte(raw),
 	})
 
-	if got == nil || got.Type != types.EventToolCompleted {
+	if got == nil || got.Type != messages.EventToolCompleted {
 		t.Fatalf("UI 事件批次应映射成 tool_completed: %+v", got)
 	}
 	if len(got.Message.ToolCalls) != 1 {
 		t.Fatalf("应带一个工具步骤: %+v", got.Message)
 	}
 	call := got.Message.ToolCalls[0]
-	if call.Name != "ui_event" || call.Extra["uiEvent"] != true || call.Extra["userText"] != "请分析" {
+	if call.Name != "ui_event" || call.Extra.Map()["uiEvent"] != true || call.Extra.Map()["userText"] != "请分析" {
 		t.Fatalf("UI 事件工具步骤内容不符: %+v", call)
 	}
 }
@@ -492,10 +495,10 @@ func Test_lifeEventParse_mcpToolCall(t *testing.T) {
 	completed := `{"item":{"type":"mcpToolCall","id":"call_8be43da6f2b845edbcd438a6","server":"codex","tool":"list_mcp_resources","status":"completed","arguments":{},"result":{"content":[{"type":"text","text":"{\"resources\":[]}"}],"structuredContent":null,"_meta":null},"error":null,"durationMs":120},"threadId":"th","turnId":"tu","completedAtMs":1789528358000}`
 	failed := `{"item":{"type":"mcpToolCall","id":"call_5d509bb8a3084dfab40983a4","server":"boda","tool":"list_mcp_resources","status":"failed","arguments":{"server":"boda"},"result":null,"error":{"message":"resources/list failed: MCP startup failed"},"durationMs":0},"threadId":"th","turnId":"tu","completedAtMs":1789528359000}`
 
-	parse := func(method codex.NotificationMethod, raw string) *types.Event {
-		state := types.NewState(&types.InputMessage{ID: "req", Session: "ws_user_chat", Channel: "ws"})
-		var got *types.Event
-		state.EventHandler = func(event *types.Event) { got = event }
+	parse := func(method codex.NotificationMethod, raw string) *messages.Event {
+		state := common.NewAgentMessage(&messages.InputMessage{ID: "req", Sender: &messages.Sender{Session: "ws_user_chat", Channel: "ws"}})
+		var got *messages.Event
+		state.EventHandler = func(event *messages.Event) { got = event }
 		(&Agent{}).codexEventParse(state, &codex.Event{
 			Type:    codex.EventTypeNotification,
 			Method:  string(method),
@@ -505,12 +508,12 @@ func Test_lifeEventParse_mcpToolCall(t *testing.T) {
 	}
 
 	startEvent := parse(codex.ItemStarted, started)
-	if startEvent == nil || startEvent.Type != types.EventToolStart {
+	if startEvent == nil || startEvent.Type != messages.EventToolStart {
 		t.Fatalf("开始帧应为 tool_start: %+v", startEvent)
 	}
 	startCall := startEvent.Message.ToolCalls[0]
 	// type 就是前端区分 MCP 与本地工具的标记
-	if startCall.Name != "order_efficiency" || startCall.Type != types.ToolTypeMCP {
+	if startCall.Name != "order_efficiency" || startCall.Type != messages.ToolTypeMCP {
 		t.Fatalf("MCP 工具应标记为 type=mcp: %+v", startCall)
 	}
 	if startCall.Params != `{"endDate":"2026-09-15","startDate":"2026-09-15"}` {
@@ -519,15 +522,15 @@ func Test_lifeEventParse_mcpToolCall(t *testing.T) {
 	if startCall.Result != "" {
 		t.Fatalf("开始帧 result 为 null，不应渲染出内容: %q", startCall.Result)
 	}
-	if startCall.Extra["server"] != "boda" {
+	if startCall.Extra.Map()["server"] != "boda" {
 		t.Fatalf("开始帧应带 MCP 服务名: %+v", startCall.Extra)
 	}
-	if _, ok := startCall.Extra["success"]; ok {
+	if _, ok := startCall.Extra.Map()["success"]; ok {
 		t.Fatalf("inProgress 阶段不应表态 success: %+v", startCall.Extra)
 	}
 
 	doneEvent := parse(codex.ItemCompleted, completed)
-	if doneEvent == nil || doneEvent.Type != types.EventToolCompleted {
+	if doneEvent == nil || doneEvent.Type != messages.EventToolCompleted {
 		t.Fatalf("完成帧应为 tool_completed: %+v", doneEvent)
 	}
 	doneCall := doneEvent.Message.ToolCalls[0]
@@ -537,22 +540,22 @@ func Test_lifeEventParse_mcpToolCall(t *testing.T) {
 	if doneCall.Params != "" {
 		t.Fatalf("空入参应为空串，实际 %q", doneCall.Params)
 	}
-	if doneCall.Extra["success"] != true || doneCall.Extra["server"] != "codex" {
+	if doneCall.Extra.Map()["success"] != true || doneCall.Extra.Map()["server"] != "codex" {
 		t.Fatalf("完成帧 extra 不符: %+v", doneCall.Extra)
 	}
-	if doneCall.Extra["durationMs"] != int64(120) {
+	if doneCall.Extra.Map()["durationMs"] != int64(120) {
 		t.Fatalf("完成帧应带耗时: %+v", doneCall.Extra)
 	}
 
 	failEvent := parse(codex.ItemCompleted, failed)
-	if failEvent == nil || failEvent.Type != types.EventToolCompleted {
+	if failEvent == nil || failEvent.Type != messages.EventToolCompleted {
 		t.Fatalf("失败也应是 tool_completed，让前端收敛这一条: %+v", failEvent)
 	}
 	failCall := failEvent.Message.ToolCalls[0]
-	if failCall.Extra["success"] != false {
+	if failCall.Extra.Map()["success"] != false {
 		t.Fatalf("失败帧应带 success=false: %+v", failCall.Extra)
 	}
-	if failCall.Extra["error"] != "resources/list failed: MCP startup failed" {
+	if failCall.Extra.Map()["error"] != "resources/list failed: MCP startup failed" {
 		t.Fatalf("失败帧应带错误信息: %+v", failCall.Extra)
 	}
 	if failCall.Result != "resources/list failed: MCP startup failed" {

@@ -20,8 +20,8 @@ import (
 	"github.com/kinwyb/buibuiCodex/codex"
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // 回放上限的默认值
@@ -170,89 +170,91 @@ func itemStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
 
 	switch item.Type {
 	case jsonRpc.Reasoning:
-		data.Event = eventOf(done, types.EventReasoningCompleted, types.EventReasoningStart)
-		data.Role = string(types.RoleAssistant)
+		data.Event = eventOf(done, messages.EventReasoningCompleted, messages.EventReasoningStart)
+		data.Role = string(messages.RoleAssistant)
 		data.Reasoning, data.Truncated = clip(reasoningText(lifecycle), bodyLimit)
 
 	case jsonRpc.AgentMessage:
-		data.Event = eventOf(done, types.EventMessageCompleted, types.EventMessageStart)
-		data.Role = string(types.RoleAssistant)
+		data.Event = eventOf(done, messages.EventMessageCompleted, messages.EventMessageStart)
+		data.Role = string(messages.RoleAssistant)
 		data.Content, data.Truncated = clip(item.Text, bodyLimit)
 
 	case jsonRpc.UserMessage:
-		data.Media = types.MediaFromAttachments(item.UserAttachments)
-		if batch, userText, ok := types.ParseUIEventContent(item.Text); ok {
-			data.Event = eventOf(done, types.EventToolCompleted, types.EventToolStart)
-			data.Role = string(types.RoleTool)
-			extra := map[string]any{
-				"uiEvent":    true,
-				"eventCount": len(batch.Events),
-			}
+		data.Media = mediaFromAttachments(item.UserAttachments)
+		if batch, userText, ok := messages.ParseUIEventContent(item.Text); ok {
+			data.Event = eventOf(done, messages.EventToolCompleted, messages.EventToolStart)
+			data.Role = string(messages.RoleTool)
+			extra := messages.NewMetaData()
+			extra.SetValue("uiEvent", true)
+			extra.SetValue("eventCount", len(batch.Events))
 			if userText != "" {
-				extra["userText"] = userText
+				extra.SetValue("userText", userText)
 			}
-			data.ToolCalls = []types.ToolCall{{
+			data.ToolCalls = []messages.ToolCall{{
 				ID:     item.ID,
-				Type:   types.ToolTypeFunction,
+				Type:   messages.ToolTypeFunction,
 				Name:   "ui_event",
-				Params: types.UIEventToolParams(batch),
+				Params: messages.UIEventToolParams(batch),
 				Extra:  extra,
 			}}
 			data.Meta["ui_event"] = true
 		} else {
-			data.Event = eventOf(done, types.EventUserMessageCompleted, types.EventUserMessageStart)
-			data.Role = string(types.RoleUser)
+			data.Event = eventOf(done, messages.EventUserMessageCompleted, messages.EventUserMessageStart)
+			data.Role = string(messages.RoleUser)
 			data.Content, data.Truncated = clip(item.Text, bodyLimit)
 		}
 
 	case jsonRpc.CommandExecution:
-		data.Event = eventOf(done, types.EventToolCompleted, types.EventToolStart)
-		data.Role = string(types.RoleTool)
-		call := types.ToolCall{
-			ID:     item.ID,
-			Type:   types.ToolTypeCommand,
-			Name:   "command",
-			Params: item.Command,
-			Extra:  map[string]any{"status": item.Status},
-		}
+		data.Event = eventOf(done, messages.EventToolCompleted, messages.EventToolStart)
+		data.Role = string(messages.RoleTool)
+		extra := messages.NewMetaData()
+		extra.SetValue("status", item.Status)
 		if item.Cwd != "" {
-			call.Extra["cwd"] = item.Cwd
+			extra.SetValue("cwd", item.Cwd)
 		}
 		if item.ExitCode != 0 {
-			call.Extra["exitCode"] = item.ExitCode
+			extra.SetValue("exitCode", item.ExitCode)
 		}
 		if item.DurationMs > 0 {
-			call.Extra["durationMs"] = item.DurationMs
+			extra.SetValue("durationMs", item.DurationMs)
 		}
 		for i, action := range item.CommandActions {
-			call.Extra[fmt.Sprintf("action_%d", i)] = fmt.Sprintf("%s_%s", action.Type, action.Command)
+			extra.SetValue(fmt.Sprintf("action_%d", i), fmt.Sprintf("%s_%s", action.Type, action.Command))
+		}
+		call := messages.ToolCall{
+			ID:     item.ID,
+			Type:   messages.ToolTypeCommand,
+			Name:   "command",
+			Params: item.Command,
+			Extra:  extra,
 		}
 		call.Result, data.Truncated = clip(item.AggregatedOutput, bodyLimit)
-		data.ToolCalls = []types.ToolCall{call}
+		data.ToolCalls = []messages.ToolCall{call}
 
 	case jsonRpc.WebSearch:
-		data.Event = eventOf(done, types.EventToolCompleted, types.EventToolStart)
-		data.Role = string(types.RoleTool)
-		call := types.ToolCall{
-			ID:     item.ID,
-			Type:   types.ToolTypeWebSearch,
-			Name:   "web_search",
-			Params: item.Query,
-			Extra:  map[string]any{},
-		}
+		data.Event = eventOf(done, messages.EventToolCompleted, messages.EventToolStart)
+		data.Role = string(messages.RoleTool)
+		extra := messages.NewMetaData()
 		if item.Action.Type != "" {
-			call.Extra["actionType"] = item.Action.Type
+			extra.SetValue("actionType", item.Action.Type)
 		}
 		for i, q := range item.Action.Queries {
-			call.Extra[fmt.Sprintf("query_%d", i)] = q
+			extra.SetValue(fmt.Sprintf("query_%d", i), q)
+		}
+		call := messages.ToolCall{
+			ID:     item.ID,
+			Type:   messages.ToolTypeWebSearch,
+			Name:   "web_search",
+			Params: item.Query,
+			Extra:  extra,
 		}
 		call.Result, data.Truncated = clip(rawText(item.Results), bodyLimit)
-		data.ToolCalls = []types.ToolCall{call}
+		data.ToolCalls = []messages.ToolCall{call}
 
 	// dynamicToolCall 与 mcpToolCall 同构：函数型工具 + 入参 + 结果
 	case jsonRpc.DynamicToolCall, jsonRpc.MCPToolCall:
-		data.Event = eventOf(done, types.EventToolCompleted, types.EventToolStart)
-		data.Role = string(types.RoleTool)
+		data.Event = eventOf(done, messages.EventToolCompleted, messages.EventToolStart)
+		data.Role = string(messages.RoleTool)
 		name := item.Tool
 		if name == "" {
 			name = "tool"
@@ -263,39 +265,39 @@ func itemStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
 			params, _ = json.Marshal(item.Arguments)
 		}
 		// 类型即标记，与实时流一致：前端靠 toolCalls[].type 区分本地工具与 MCP 工具
-		toolType := types.ToolTypeFunction
+		toolType := messages.ToolTypeFunction
 		if item.Type == jsonRpc.MCPToolCall {
-			toolType = types.ToolTypeMCP
+			toolType = messages.ToolTypeMCP
 		}
-		call := types.ToolCall{
+		call := messages.ToolCall{
 			ID:   item.ID,
 			Type: toolType,
 			Name: name,
 		}
 		// 与实时流共用同一份 extra 汇总，前端才能用同一条渲染分支
 		if extra := item.ToolExtras(); len(extra) > 0 {
-			call.Extra = extra
+			call.Extra = metaFromMap(extra)
 		}
 		call.Params, _ = clip(string(params), bodyLimit)
 		// dynamicToolCall 的结果在 contentItems 里，mcpToolCall 在 result.content 里，
 		// 解析集中在 jsonRpc 侧；失败无结果时退回 error 文本
 		call.Result, data.Truncated = clip(item.ToolCallItemDetail.ResultOrError(), bodyLimit)
-		data.ToolCalls = []types.ToolCall{call}
+		data.ToolCalls = []messages.ToolCall{call}
 
 	default:
 		// 未单独建模的 item 类型（fileChange / plan / imageGeneration ...）
 		// 统一降级为工具步骤，原始 item 保留在结果里，信息不丢。
-		data.Event = eventOf(done, types.EventToolCompleted, types.EventToolStart)
-		data.Role = string(types.RoleTool)
+		data.Event = eventOf(done, messages.EventToolCompleted, messages.EventToolStart)
+		data.Role = string(messages.RoleTool)
 		data.Meta["unparsed"] = true
-		call := types.ToolCall{
+		call := messages.ToolCall{
 			ID:    item.ID,
-			Type:  types.ToolTypeFunction,
+			Type:  messages.ToolTypeFunction,
 			Name:  string(item.Type),
-			Extra: map[string]any{"raw": true},
+			Extra: metaFromMap(map[string]any{"raw": true}),
 		}
 		call.Result, data.Truncated = clip(rawItem(ev.RawData), bodyLimit)
-		data.ToolCalls = []types.ToolCall{call}
+		data.ToolCalls = []messages.ToolCall{call}
 	}
 	// 同一个 item 的 started / completed 共享 item.ID，
 	// 前端靠它把两次更新收敛成一条，不必依赖到达顺序。
@@ -322,23 +324,30 @@ func approvalStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
 	}
 
 	data := &protocol.AgentData{
-		Event: string(types.EventApproval),
-		Role:  string(types.RoleSystem),
+		Event: string(messages.EventApproval),
+		Role:  string(messages.RoleSystem),
 		Delta: false,
 		Meta:  map[string]any{"approval_method": ev.Method},
 	}
 	data.Content, data.Truncated = clip(content, bodyLimit)
-	data.Approval = &protocol.ApprovalData{ID: approval.ItemID, Content: data.Content}
+	data.Approval = &protocol.ApprovalData{
+		ID:       approval.ItemID,
+		Content:  data.Content,
+		Method:   ev.Method,
+		Reason:   approval.Reason,
+		Commands: approval.Command,
+		Cwd:      approval.Cwd,
+	}
 	return data
 }
 
 // userInputStep 还原结构化提问。历史帧只读展示：turn 已结束，不再提供作答。
 func userInputStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
-	// 问题字段与 types.UserInputQuestion 的 JSON 标签一致，直接解到目标类型
+	// 问题字段与 messages.UserInputQuestion 的 JSON 标签一致，直接解到目标类型
 	var req struct {
-		ItemID           string                    `json:"itemId"`
-		Questions        []types.UserInputQuestion `json:"questions"`
-		AutoResolutionMs int64                     `json:"autoResolutionMs"`
+		ItemID           string                       `json:"itemId"`
+		Questions        []messages.UserInputQuestion `json:"questions"`
+		AutoResolutionMs int64                        `json:"autoResolutionMs"`
 	}
 	if err := json.Unmarshal([]byte(ev.RawData), &req); err != nil || len(req.Questions) == 0 {
 		return nil
@@ -348,8 +357,8 @@ func userInputStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
 		texts = append(texts, q.Question)
 	}
 	data := &protocol.AgentData{
-		Event: string(types.EventUserInput),
-		Role:  string(types.RoleSystem),
+		Event: string(messages.EventUserInput),
+		Role:  string(messages.RoleSystem),
 		Delta: false,
 		Meta:  map[string]any{"user_input_method": ev.Method},
 	}
@@ -374,21 +383,21 @@ func toolCallStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) 
 		params = nil
 	}
 	data := &protocol.AgentData{
-		Event: string(types.EventToolStart),
-		Role:  string(types.RoleTool),
+		Event: string(messages.EventToolStart),
+		Role:  string(messages.RoleTool),
 		Delta: false,
 		Meta:  map[string]any{"codex_item_type": string(jsonRpc.DynamicToolCall)},
 	}
-	tool := types.ToolCall{
+	tool := messages.ToolCall{
 		ID:   call.CallId,
-		Type: types.ToolTypeFunction,
+		Type: messages.ToolTypeFunction,
 		Name: name,
 	}
 	if call.Namespace != "" {
-		tool.Extra = map[string]any{"namespace": call.Namespace}
+		tool.Extra = metaFromMap(map[string]any{"namespace": call.Namespace})
 	}
 	tool.Params, _ = clip(string(params), bodyLimit)
-	data.ToolCalls = []types.ToolCall{tool}
+	data.ToolCalls = []messages.ToolCall{tool}
 	return data, call.CallId
 }
 
@@ -407,8 +416,8 @@ func turnCompletedStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
 		message = "本轮执行失败"
 	}
 	data := &protocol.AgentData{
-		Event: string(types.EventError),
-		Role:  string(types.RoleSystem),
+		Event: string(messages.EventError),
+		Role:  string(messages.RoleSystem),
 		Delta: false,
 		Meta: map[string]any{
 			"codex_turn_status":   turnEvt.Turn.Status,
@@ -436,8 +445,8 @@ func errorStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
 		return nil
 	}
 	data := &protocol.AgentData{
-		Event: string(types.EventError),
-		Role:  string(types.RoleSystem),
+		Event: string(messages.EventError),
+		Role:  string(messages.RoleSystem),
 		Delta: false,
 	}
 	if errEvt.WillRetry {
@@ -520,17 +529,44 @@ func clipRaw(s string, limit int) string {
 }
 
 // eventOf 按生命周期阶段选取事件类型
-func eventOf(done bool, completed, started types.EventType) string {
+func eventOf(done bool, completed, started messages.EventType) string {
 	if done {
 		return string(completed)
 	}
 	return string(started)
 }
 
-// ensureExtra 保证 Extra 可写
-func ensureExtra(extra map[string]any) map[string]any {
-	if extra == nil {
-		return map[string]any{}
+// metaFromMap 把 codex 侧的 map 型 extra 转成 messages.MetaData。
+func metaFromMap(values map[string]any) *messages.MetaData {
+	meta := messages.NewMetaData()
+	for k, v := range values {
+		meta.SetValue(k, v)
 	}
-	return extra
+	return meta
+}
+
+// mediaFromAttachments 把 codex userMessage 回显里的附件还原成 media。
+// 回放读的是落库的原始 codex 事件，不是实时事件里的 Message，所以需要就地转换一次。
+func mediaFromAttachments(items []jsonRpc.InputItem) []messages.Media {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]messages.Media, 0, len(items))
+	for _, item := range items {
+		switch item.Type {
+		case "image":
+			out = append(out, messages.ImageMedia(item.URL))
+		case "localImage":
+			out = append(out, messages.Media{Type: messages.MediaTypeImage, URL: item.Path})
+		default:
+			meta := messages.NewMediaMetaData()
+			meta.SetFileName(item.Name)
+			out = append(out, messages.Media{
+				Type:     messages.MediaTypeFile,
+				URL:      item.URL,
+				Metadata: meta,
+			})
+		}
+	}
+	return out
 }

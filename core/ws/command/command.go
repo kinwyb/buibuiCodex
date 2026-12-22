@@ -13,11 +13,11 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/filestore"
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // Canceller 会话取消能力，由 core.Manager 实现
@@ -36,7 +36,7 @@ type Approver interface {
 // AgentSource agent 列表来源，由 core.Manager 实现
 type AgentSource interface {
 	ListAgents() []string
-	AgentSkills(ctx context.Context, agent string) ([]types.Skill, error)
+	AgentSkills(ctx context.Context, agent string) ([]messages.Skill, error)
 }
 
 // TurnReader 会话数据读取能力，由 db.ISession 实现。

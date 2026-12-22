@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // 消息消费结构
@@ -128,13 +128,13 @@ var (
 )
 
 // SyncMessageHandler 同步消息处理
-type SyncMessageHandler func(ctx context.Context, tp types.SyncMessageType, event *types.Event) (*types.InputMessage, error)
+type SyncMessageHandler func(ctx context.Context, tp messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error)
 
 // MessageBus 消息总线
 type MessageBus struct {
 	cancel         context.CancelFunc
-	inbound        *fanoutMessage[types.InputMessage]
-	chatEvents     *fanoutMessage[types.Event]
+	inbound        *fanoutMessage[messages.InputMessage]
+	chatEvents     *fanoutMessage[messages.Event]
 	logEvents      *fanoutMessage[Log]
 	syncMsgHandler map[string]SyncMessageHandler
 	mu             sync.RWMutex
@@ -145,8 +145,8 @@ type MessageBus struct {
 func NewMessageBus(bufferSize int) *MessageBus {
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &MessageBus{
-		inbound:    newFanoutMessage[types.InputMessage](ctx, bufferSize),
-		chatEvents: newFanoutMessage[types.Event](ctx, bufferSize),
+		inbound:    newFanoutMessage[messages.InputMessage](ctx, bufferSize),
+		chatEvents: newFanoutMessage[messages.Event](ctx, bufferSize),
 		logEvents:  newFanoutMessage[Log](ctx, bufferSize),
 		closed:     false,
 		cancel:     cancel,
@@ -155,7 +155,7 @@ func NewMessageBus(bufferSize int) *MessageBus {
 }
 
 // PublishInput 发布入站消息
-func (b *MessageBus) PublishInput(ctx context.Context, msg *types.InputMessage) error {
+func (b *MessageBus) PublishInput(ctx context.Context, msg *messages.InputMessage) error {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -216,9 +216,12 @@ func (b *MessageBus) UnsubscribeSyncHandler(channel string) error {
 }
 
 // SyncMessage 同步消息处理,tp消息类型
-func (b *MessageBus) SyncMessage(ctx context.Context, tp types.SyncMessageType, msg *types.Event) (*types.InputMessage, error) {
+func (b *MessageBus) SyncMessage(ctx context.Context, tp messages.SyncEventType, msg *messages.Event) (*messages.InputMessage, error) {
+	if msg == nil || msg.Sender == nil {
+		return nil, ChannelSyncHandlerNotExist
+	}
 	b.mu.RLock()
-	handler := b.syncMsgHandler[msg.Channel]
+	handler := b.syncMsgHandler[msg.Sender.Channel]
 	b.mu.RUnlock()
 	if handler == nil {
 		return nil, ChannelSyncHandlerNotExist
@@ -255,7 +258,7 @@ func (b *MessageBus) InboundCount() int {
 }
 
 // PublishEvent 发布事件
-func (b *MessageBus) PublishEvent(ctx context.Context, event *types.Event) error {
+func (b *MessageBus) PublishEvent(ctx context.Context, event *messages.Event) error {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 

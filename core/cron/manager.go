@@ -11,7 +11,8 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/robfig/cron/v3"
 )
 
@@ -42,7 +43,7 @@ type Manager struct {
 //
 // 由渠道管理器实现；未注入时退回消息总线。
 type InboundRouter interface {
-	PublishInbound(ctx context.Context, msg *types.InputMessage) error
+	PublishInbound(ctx context.Context, msg *messages.InputMessage) error
 }
 
 func NewManager(ctx context.Context, store db.ITask, bus *bus.MessageBus) *Manager {
@@ -171,16 +172,20 @@ func (m *Manager) executeRealLogic(task *db.Task) {
 		slog.Error("task session query fail")
 		return
 	}
-	inbound := &types.InputMessage{
-		ID:        fmt.Sprintf("task_%s", uuid.NewV4().String()),
-		Session:   fullTaskInfo.Session.SessionID,
-		Channel:   fullTaskInfo.Session.Channel,
-		AccountID: fullTaskInfo.Session.AccountID,
-		SenderID:  fullTaskInfo.Session.UserID,
-		ChatID:    fullTaskInfo.Session.ChatID,
-		ChatType:  types.ChatTypeDirect, // 定时触发固定按私聊下发
+	metadata := messages.NewMetaData()
+	metadata.SetTaskID(task.ID)
+	inbound := &messages.InputMessage{
+		ID: fmt.Sprintf("task_%s", uuid.NewV4().String()),
+		Sender: &messages.Sender{
+			Session:   fullTaskInfo.Session.SessionID,
+			Channel:   fullTaskInfo.Session.Channel,
+			AccountID: fullTaskInfo.Session.AccountID,
+			SenderID:  fullTaskInfo.Session.UserID,
+			ChatID:    fullTaskInfo.Session.ChatID,
+			ChatType:  messages.ChatTypeDirect, // 定时触发固定按私聊下发
+		},
 		Content:   task.Content,
-		Metadata:  map[string]any{types.MetadataScheduledTaskID: task.ID},
+		Metadata:  metadata,
 		Timestamp: time.Now(),
 	}
 
@@ -205,10 +210,9 @@ func (m *Manager) executeRealLogic(task *db.Task) {
 	}
 }
 
-// RegisterTools 获取工具列表
-func (m *Manager) RegisterTools() {
-	types.RegisterToolGroup("cron", "定时任务相关工具,允许添加,查询,删除定时任务",
-		&addTaskTool{tm: m}, &listTaskTool{tm: m}, &deleteTaskTool{tm: m})
+// Tools 返回定时任务相关工具，由 core.Manager 统一注册到工具组。
+func (m *Manager) Tools() []tools.Tool {
+	return []tools.Tool{&addTaskTool{tm: m}, &listTaskTool{tm: m}, &deleteTaskTool{tm: m}}
 }
 
 func (m *Manager) Stop() {

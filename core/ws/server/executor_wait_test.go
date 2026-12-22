@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/delegation"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestWaitExecutorReturnsActiveImmediately(t *testing.T) {
@@ -90,17 +90,17 @@ func TestWaitExecutorTimeoutAndCancel(t *testing.T) {
 func TestValidateDelegationRequest(t *testing.T) {
 	tests := []struct {
 		name string
-		req  types.DelegationRequest
+		req  messages.DelegationRequest
 		want error
 	}{
-		{"empty user", types.DelegationRequest{Content: "q"}, delegation.ErrIdentityInvalid},
-		{"blank user", types.DelegationRequest{UserID: "  ", Content: "q"}, delegation.ErrIdentityInvalid},
-		{"empty content", types.DelegationRequest{UserID: "u1"}, delegation.ErrContentRequired},
-		{"blank content", types.DelegationRequest{UserID: "u1", Content: "  "}, delegation.ErrContentRequired},
-		{"invalid mode", types.DelegationRequest{UserID: "u1", Content: "q", Mode: "write"}, delegation.ErrExecutorModeUnsupported},
-		{"empty mode", types.DelegationRequest{UserID: "u1", Content: "q"}, nil},
-		{"read mode", types.DelegationRequest{UserID: "u1", Content: "q", Mode: types.DelegationModeRead}, nil},
-		{"action mode", types.DelegationRequest{UserID: "u1", Content: "q", Mode: types.DelegationModeAction}, nil},
+		{"empty user", messages.DelegationRequest{Content: "q"}, delegation.ErrIdentityInvalid},
+		{"blank user", messages.DelegationRequest{UserID: "  ", Content: "q"}, delegation.ErrIdentityInvalid},
+		{"empty content", messages.DelegationRequest{UserID: "u1"}, delegation.ErrContentRequired},
+		{"blank content", messages.DelegationRequest{UserID: "u1", Content: "  "}, delegation.ErrContentRequired},
+		{"invalid mode", messages.DelegationRequest{UserID: "u1", Content: "q", Mode: "write"}, delegation.ErrExecutorModeUnsupported},
+		{"empty mode", messages.DelegationRequest{UserID: "u1", Content: "q"}, nil},
+		{"read mode", messages.DelegationRequest{UserID: "u1", Content: "q", Mode: messages.DelegationModeRead}, nil},
+		{"action mode", messages.DelegationRequest{UserID: "u1", Content: "q", Mode: messages.DelegationModeAction}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

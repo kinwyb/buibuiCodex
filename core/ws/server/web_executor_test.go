@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/core/delegation"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestWebExecutorDelegatesToActiveExecutor(t *testing.T) {
@@ -27,13 +27,13 @@ func TestWebExecutorDelegatesToActiveExecutor(t *testing.T) {
 	defer sub.Close()
 	ctx := context.Background()
 
-	result, err := s.Delegate(ctx, types.DelegationRequest{
+	result, err := s.Delegate(ctx, messages.DelegationRequest{
 		UserID:    "u1",
-		Executor:  types.ExecutorWeb,
+		Executor:  messages.ExecutorWeb,
 		Content:   "查询今天的订单",
-		Media:     []types.Media{{Type: types.MediaTypeFile, URL: "/tmp/orders.xlsx"}},
+		Media:     []messages.Media{{Type: messages.MediaTypeFile, URL: "/tmp/orders.xlsx"}},
 		AgentName: "codex",
-		Origin: types.DelegationOrigin{
+		Origin: messages.DelegationOrigin{
 			Channel:   "wxcom:bot",
 			AccountID: "bot",
 			ChatID:    "wx-u1",
@@ -51,10 +51,10 @@ func TestWebExecutorDelegatesToActiveExecutor(t *testing.T) {
 	if !ok || msg == nil {
 		t.Fatal("应直接发布一条 InputMessage")
 	}
-	if msg.ID != result.TaskID || msg.Session != result.SessionID || msg.Channel != "ws" {
+	if msg.ID != result.TaskID || msg.Sender.Session != result.SessionID || msg.Sender.Channel != "ws" {
 		t.Fatalf("任务会话或渠道不正确: %+v", msg)
 	}
-	if msg.AccountID != "u1" || msg.SenderID != "u1" || msg.ChatID != "twin_viewer-a" {
+	if msg.Sender.AccountID != "u1" || msg.Sender.SenderID != "u1" || msg.Sender.ChatID != "twin_viewer-a" {
 		t.Fatalf("任务身份字段不正确: %+v", msg)
 	}
 	if len(msg.Media) != 1 || msg.Media[0].URL != "/tmp/orders.xlsx" {
@@ -65,7 +65,7 @@ func TestWebExecutorDelegatesToActiveExecutor(t *testing.T) {
 		t.Fatalf("分身任务应固定加载回复技能: %+v", msg.Skills)
 	}
 	if msg.Delegation == nil || msg.Delegation.TargetID != "viewer-a" ||
-		msg.Delegation.Executor != types.ExecutorWeb || msg.Delegation.Mode != types.DelegationModeRead {
+		msg.Delegation.Executor != messages.ExecutorWeb || msg.Delegation.Mode != messages.DelegationModeRead {
 		t.Fatalf("任务缺少受信任委派上下文: %+v", msg.Delegation)
 	}
 	if msg.Delegation.Origin.Channel != "wxcom:bot" || msg.Delegation.Origin.MessageID != "msg-1" {
@@ -89,12 +89,12 @@ func TestWebExecutorDelegatesActionMode(t *testing.T) {
 	}
 	defer sub.Close()
 
-	result, err := s.Delegate(context.Background(), types.DelegationRequest{
+	result, err := s.Delegate(context.Background(), messages.DelegationRequest{
 		UserID:   "u1",
-		Executor: types.ExecutorWeb,
-		Mode:     types.DelegationModeAction,
+		Executor: messages.ExecutorWeb,
+		Mode:     messages.DelegationModeAction,
 		Content:  "提交订单",
-		Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+		Origin:   messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	})
 	if err != nil {
 		t.Fatalf("委派 action 任务失败: %v", err)
@@ -104,7 +104,7 @@ func TestWebExecutorDelegatesActionMode(t *testing.T) {
 		t.Fatal("应发布 action 委派消息")
 	}
 	if msg.ID != result.TaskID || msg.Delegation == nil ||
-		msg.Delegation.Mode != types.DelegationModeAction {
+		msg.Delegation.Mode != messages.DelegationModeAction {
 		t.Fatalf("委派上下文应保留 action 模式: %+v", msg.Delegation)
 	}
 }
@@ -120,12 +120,12 @@ func TestWebExecutorRejectsActionModeForReadExecutor(t *testing.T) {
 		BridgeVersion: 1,
 	})
 
-	_, err := s.Delegate(context.Background(), types.DelegationRequest{
+	_, err := s.Delegate(context.Background(), messages.DelegationRequest{
 		UserID:   "u1",
-		Executor: types.ExecutorWeb,
-		Mode:     types.DelegationModeAction,
+		Executor: messages.ExecutorWeb,
+		Mode:     messages.DelegationModeAction,
 		Content:  "提交订单",
-		Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+		Origin:   messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	})
 	if !errors.Is(err, delegation.ErrExecutorModeUnsupported) {
 		t.Fatalf("只读执行器应拒绝 action 任务，实际 %v", err)
@@ -137,11 +137,11 @@ func TestWebExecutorRejectsActionModeForReadExecutor(t *testing.T) {
 
 func TestWebExecutorRejectsMissingTarget(t *testing.T) {
 	s := executorTestServer(t)
-	req := types.DelegationRequest{
+	req := messages.DelegationRequest{
 		UserID:   "u1",
-		Executor: types.ExecutorWeb,
+		Executor: messages.ExecutorWeb,
 		Content:  "查询订单",
-		Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+		Origin:   messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	}
 	if _, err := s.Delegate(context.Background(), req); !errors.Is(err, delegation.ErrTargetUnavailable) {
 		t.Fatalf("无在线执行器应返回 ErrTargetUnavailable，实际 %v", err)

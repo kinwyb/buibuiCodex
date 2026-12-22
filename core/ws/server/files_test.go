@@ -20,8 +20,8 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type fileTestEnv struct {
@@ -321,16 +321,16 @@ func TestChatSendWithFileID(t *testing.T) {
 			t.Fatalf("应还原出 1 个 media，实际 %d", len(msg.Media))
 		}
 		media := msg.Media[0]
-		if media.Type != types.MediaTypeFile {
+		if media.Type != messages.MediaTypeFile {
 			t.Fatalf("xlsx 应归类为 document，实际 %s", media.Type)
 		}
 		if !filepath.IsAbs(media.URL) {
 			t.Fatalf("应给宿主机绝对路径，实际 %q", media.URL)
 		}
-		if media.Metadata["filename"] != "报表.xlsx" {
+		if media.Metadata.Map()["filename"] != "报表.xlsx" {
 			t.Fatalf("必须带 filename，否则 agent 侧取文件名会出错: %+v", media.Metadata)
 		}
-		if media.Metadata["fileID"] != data.Items[0].ID {
+		if media.Metadata.Map()["fileID"] != data.Items[0].ID {
 			t.Fatalf("metadata 应带回 fileID: %+v", media.Metadata)
 		}
 		if _, err := os.Stat(media.URL); err != nil {
@@ -387,21 +387,17 @@ func TestSendFilePushesFrame(t *testing.T) {
 	}
 	_ = readEnvelope(t, conn) // ack
 
-	event := &types.Event{
-		SessionID: sessionID,
-		ReqID:     "req-1",
-		Channel:   env.server.opts.Channel,
-		AccountID: "alice",
-		Message: &types.Message{
-			Media: []types.Media{{
-				Type:     types.MediaTypeFile,
-				URL:      outPath,
-				Metadata: map[string]any{"caption": "本月报表"},
-			}},
-		},
-	}
+	meta := messages.NewMediaMetaData()
+	meta.SetValue("caption", "本月报表")
+	event := &messages.Event{ReqID: "req-1", Message: &messages.Message{
+		Media: []messages.Media{{
+			Type:     messages.MediaTypeFile,
+			URL:      outPath,
+			Metadata: meta,
+		}},
+	}, Sender: &messages.Sender{Session: sessionID, Channel: env.server.opts.Channel, AccountID: "alice"}}
 
-	resp, err := env.server.handleSyncRequest(context.Background(), types.SyncMessageTypeSendFile, event)
+	resp, err := env.server.handleSyncRequest(context.Background(), messages.SyncEventTypeSendFile, event)
 	if err != nil {
 		t.Fatalf("处理 send_file 失败: %v", err)
 	}
@@ -410,7 +406,7 @@ func TestSendFilePushesFrame(t *testing.T) {
 	}
 
 	env1 := readEnvelope(t, conn)
-	if env1.Type != string(types.EventToolCompleted) {
+	if env1.Type != string(messages.EventToolCompleted) {
 		t.Fatalf("应收到 tool_completed，实际 %s", env1.Type)
 	}
 	var data protocol.AgentData
@@ -424,7 +420,7 @@ func TestSendFilePushesFrame(t *testing.T) {
 	if !strings.HasPrefix(media.URL, "/ws/files/") {
 		t.Fatalf("附件地址应是下载端点，实际 %q", media.URL)
 	}
-	if media.Metadata["filename"] != "report.csv" {
+	if media.Metadata.Map()["filename"] != "report.csv" {
 		t.Fatalf("附件应带文件名: %+v", media.Metadata)
 	}
 

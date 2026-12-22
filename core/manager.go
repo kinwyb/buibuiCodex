@@ -14,7 +14,6 @@ import (
 	"uuid"
 
 	"github.com/kinwyb/buibuiCodex/codex/cdm"
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/core/agentfs"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
@@ -22,13 +21,33 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/db"
 	"github.com/kinwyb/buibuiCodex/core/fileclean"
 	"github.com/kinwyb/buibuiCodex/core/pathmap"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/delegation"
 )
+
+// RouterAgentResult agent 路由处理结果。
+type RouterAgentResult struct {
+	TargetAgent string `description:"目标agent"`   //如果agent存在会以这个agent作为处理目标,如果不存在或者为空按原逻辑agent处理
+	SkipAgent   bool   `description:"跳过agent处理"` //如果这个为true，不会再进行后续处理
+}
+
+// AgentProcessHandler agent处理前的拦截器
+type AgentProcessHandler interface {
+	// RouterAgent agent路由处理
+	RouterAgent(msg *messages.InputMessage) *RouterAgentResult
+	// BeforeAgent agent处理之前调用。
+	// 返回 skip=true 时跳过大模型处理，直接把 reply 作为最终响应返回给用户。
+	BeforeAgent(ctx context.Context, state *common.AgentMessage) (skip bool, reply string, err error)
+	// AfterAgent agent处理之后调用, 如果返回false代表后续处理中断，不再继续后续流程
+	AfterAgent(ctx context.Context, state *common.AgentMessage, err error) bool
+}
 
 // Manager 管理多个 Agent 实例
 type Manager struct {
-	agents          map[string]types.Agent // agentID -> Agent
-	defaultAgent    types.Agent            // 默认 Agent
+	agents          map[string]common.IAgent // agentID -> Agent
+	defaultAgent    common.IAgent            // 默认 Agent
 	bus             *bus.MessageBus
 	workspace       string // 工作区根目录
 	mu              sync.RWMutex
@@ -41,14 +60,14 @@ type Manager struct {
 	sessionAgent    map[string]string //session当前运行的agent
 	dataStorage     *db.Data
 	pathMapper      map[string]*pathmap.PathMapper // 路径映射器
-	agHandler       []types.AgentProcessHandler    // agent处理拦截器
+	agHandler       []AgentProcessHandler          // agent处理拦截器
 	cronManager     *cron.Manager
 	// interactiveChannels 具备结构化作答能力的渠道（ws 前端），mu 保护。
 	// 其余渠道收到 user_input 时自动以空答案落掉，避免 turn 挂死。
 	interactiveChannels map[string]bool
 	// recoveryGate 关闭前各 Agent 不扫描待恢复对话，等 ws/runner 链路就绪后由 main 放行。
 	recoveryGate       <-chan struct{}
-	delegationRecovery types.DelegationRecovery
+	delegationRecovery delegation.Recovery
 }
 
 // NewManager 创建 Agent 管理器
@@ -58,7 +77,7 @@ func NewManager(msgBus *bus.MessageBus, dbStorage *db.Data) *Manager {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ret := &Manager{
-		agents:              make(map[string]types.Agent),
+		agents:              make(map[string]common.IAgent),
 		bus:                 msgBus,
 		ctx:                 ctx,
 		cancel:              cancel,
@@ -91,7 +110,7 @@ func (m *Manager) SetRecoveryGate(gate <-chan struct{}) {
 }
 
 // SetDelegationRecovery 注入数字分身恢复协调器，必须在放行恢复门闩之前调用。
-func (m *Manager) SetDelegationRecovery(rec types.DelegationRecovery) {
+func (m *Manager) SetDelegationRecovery(rec delegation.Recovery) {
 	m.mu.Lock()
 	m.delegationRecovery = rec
 	agents := make([]*cdm.Agent, 0, len(m.agents))
@@ -126,7 +145,7 @@ func (m *Manager) log(ctx context.Context, level, source, message string) {
 }
 
 // RegisterAgent 注册 Agent
-func (m *Manager) RegisterAgent(agentID string, agent types.Agent, isDefault bool) {
+func (m *Manager) RegisterAgent(agentID string, agent common.IAgent, isDefault bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -137,7 +156,7 @@ func (m *Manager) RegisterAgent(agentID string, agent types.Agent, isDefault boo
 }
 
 // RegisterHandler 注册agent处理拦截器
-func (m *Manager) RegisterHandler(aghandler ...types.AgentProcessHandler) {
+func (m *Manager) RegisterHandler(aghandler ...AgentProcessHandler) {
 	m.agHandler = append(m.agHandler, aghandler...)
 }
 
@@ -152,7 +171,7 @@ func (m *Manager) InitFromConfig(ctx context.Context, cfg *config.ManagerConfig)
 	}
 
 	m.cronManager = cron.NewManager(ctx, m.dataStorage.Cron(), m.bus)
-	m.cronManager.RegisterTools()
+	RegisterToolGroup("cron", "定时任务相关工具,允许添加,查询,删除定时任务", m.cronManager.Tools()...)
 
 	// 解析所有 agent 配置
 	agentNames := make([]string, 0, len(cfg.Agents))
@@ -166,14 +185,14 @@ func (m *Manager) InitFromConfig(ctx context.Context, cfg *config.ManagerConfig)
 	}
 
 	// 按顺序创建和注册 agent
-	createdAgents := make(map[string]types.Agent)
+	createdAgents := make(map[string]common.IAgent)
 	defaultAgentName := cfg.Agent
 	if defaultAgentName == "" {
 		defaultAgentName = agentNames[0]
 		cfg.Agent = defaultAgentName
 	}
 
-	tGroups := types.GetToolGroups()
+	tGroups := GetToolGroups()
 
 	for _, name := range agentNames {
 		resolved, err := cfg.ResolveAgentConfig(name)
@@ -227,7 +246,7 @@ func (m *Manager) InitFromConfig(ctx context.Context, cfg *config.ManagerConfig)
 		})
 		// 恢复 turn 没有原始 Prompt 调用栈，需要把事件重新接回 Manager 的出口。
 		recoverySeq := 0
-		ag.SetRecoveryNotifier(func(event *types.Event) {
+		ag.SetRecoveryNotifier(func(event *messages.Event) {
 			if event == nil {
 				return
 			}
@@ -235,21 +254,21 @@ func (m *Manager) InitFromConfig(ctx context.Context, cfg *config.ManagerConfig)
 			m.handleAgentEvent(context.Background(), event, recoverySeq, ag.AgentID())
 		})
 
-		baseToolGroup := types.GetToolGroupByName("base")
+		baseToolGroup := GetToolGroupByName("base")
 		if baseToolGroup == nil {
-			baseToolGroup = &types.ToolGroup{
-				GroupName: "base",
-				GroupDesc: "提供运行所需的基础操作",
+			baseToolGroup = &tools.ToolGroup{
+				Namespace: "base",
+				Desc:      "提供运行所需的基础操作",
 			}
 		}
 		baseTools := append(baseToolGroup.Tools, NewSendFileTool(m.bus, agentPathMapper))
-		ag.RegisterTool(baseToolGroup.GroupName, baseToolGroup.GroupDesc, baseTools...)
+		ag.RegisterTool(baseToolGroup.Namespace, baseToolGroup.Desc, baseTools...)
 
 		for _, group := range tGroups {
-			if group.GroupName == "base" || len(group.Tools) < 1 {
+			if group.Namespace == "base" || len(group.Tools) < 1 {
 				continue
 			}
-			ag.RegisterTool(group.GroupName, group.GroupDesc, group.Tools...)
+			ag.RegisterTool(group.Namespace, group.Desc, group.Tools...)
 		}
 
 		createdAgents[name] = ag
@@ -266,7 +285,7 @@ func (m *Manager) InitFromConfig(ctx context.Context, cfg *config.ManagerConfig)
 }
 
 // GetAgent 获取 Agent
-func (m *Manager) GetAgent(agentID string) (types.Agent, bool) {
+func (m *Manager) GetAgent(agentID string) (common.IAgent, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -275,7 +294,7 @@ func (m *Manager) GetAgent(agentID string) (types.Agent, bool) {
 }
 
 // GetDefaultAgent 获取默认 Agent
-func (m *Manager) GetDefaultAgent() types.Agent {
+func (m *Manager) GetDefaultAgent() common.IAgent {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.defaultAgent
@@ -294,7 +313,7 @@ func (m *Manager) ListAgents() []string {
 }
 
 // AgentSkills 返回指定 Agent 实际加载的技能。
-func (m *Manager) AgentSkills(ctx context.Context, agentID string) ([]types.Skill, error) {
+func (m *Manager) AgentSkills(ctx context.Context, agentID string) ([]messages.Skill, error) {
 	m.mu.RLock()
 	agent, ok := m.agents[agentID]
 	m.mu.RUnlock()
@@ -309,8 +328,8 @@ func (m *Manager) AgentSkills(ctx context.Context, agentID string) ([]types.Skil
 // Running 反映消息是否正在 Manager/Agent 链路中处理；即使 Agent 尚未完成
 // resolveAgent，只要消息已被序列接受，也会返回 true。Pending 是同一 sessionID
 // 仍在等待调度的消息数。
-func (m *Manager) SessionStatus(sessionID string) types.SessionStatus {
-	status := types.SessionStatus{SessionID: sessionID}
+func (m *Manager) SessionStatus(sessionID string) SessionStatus {
+	status := SessionStatus{SessionID: sessionID}
 	if m == nil || sessionID == "" {
 		return status
 	}
@@ -522,12 +541,12 @@ func (m *Manager) CancelSession(sessionID string) bool {
 // agent（与 CancelSession 同一套 sessionAgent 映射），找不到就退回默认 agent。
 // approvalID 已由命令层还原成上游期望的类型，直接透传给 agent。
 func (m *Manager) Approve(sessionID string, approvalID any, decision string) error {
-	var dec jsonRpc.ApprovalDecision
+	var dec messages.ApprovalDecision
 	switch decision {
 	case "accept":
-		dec = jsonRpc.ApprovalAccept
+		dec = messages.ApprovalAccept
 	case "decline":
-		dec = jsonRpc.ApprovalReject
+		dec = messages.ApprovalReject
 	default:
 		return fmt.Errorf("invalid approval decision: %s", decision)
 	}
@@ -551,7 +570,7 @@ func (m *Manager) AnswerUserInput(sessionID string, requestID any, answers map[s
 
 // agentForSession 按 sessionID 找到当时跑这轮的 agent（与 CancelSession 同一套
 // sessionAgent 映射），找不到就退回默认 agent。
-func (m *Manager) agentForSession(sessionID string) types.Agent {
+func (m *Manager) agentForSession(sessionID string) common.IAgent {
 	m.sessionAgentMux.Lock()
 	agentName := m.sessionAgent[sessionID]
 	m.sessionAgentMux.Unlock()
@@ -565,14 +584,14 @@ func (m *Manager) agentForSession(sessionID string) types.Agent {
 	return agent
 }
 
-func (m *Manager) messageHandler(ctx context.Context, state *types.State) {
+func (m *Manager) messageHandler(ctx context.Context, state *common.AgentMessage) {
 	// 保存session信息
 	dbErr := m.dataStorage.Session().SessionSave(ctx, &db.Session{
 		SessionID: state.SessionID,
-		Channel:   state.Input.Channel,
-		AccountID: state.Input.AccountID,
-		UserID:    state.Input.SenderID,
-		ChatID:    state.Input.ChatID,
+		Channel:   state.Input.Sender.Channel,
+		AccountID: state.Input.Sender.AccountID,
+		UserID:    state.Input.Sender.SenderID,
+		ChatID:    state.Input.Sender.ChatID,
 	})
 	if dbErr != nil {
 		slog.Error("failed to save session", "error", dbErr)
@@ -595,24 +614,19 @@ func (m *Manager) messageHandler(ctx context.Context, state *types.State) {
 	m.agentDo(ctx, state, agent)
 }
 
-func (m *Manager) busyNotification(ctx context.Context, msg *types.InputMessage, isStore bool) {
-	outbound := &types.Event{
-		EventID:   "busy_" + msg.ID,
-		SessionID: "",
-		ReqID:     msg.ID,
-		Type:      types.EventError,
-		Channel:   msg.Channel,
-		AccountID: msg.AccountID,
-		SenderID:  msg.SenderID,
-		ChatID:    msg.ChatID,
-		Message: &types.Message{
-			Role:             types.RoleSystem,
+func (m *Manager) busyNotification(ctx context.Context, msg *messages.InputMessage, isStore bool) {
+	outbound := &messages.Event{
+		EventID: "busy_" + msg.ID,
+		ReqID:   msg.ID,
+		Type:    messages.EventError,
+		Sender:  msg.Sender,
+		Message: &messages.Message{
+			Role:             messages.RoleSystem,
 			IsDetla:          false,
 			ReasoningContent: "",
 			Content:          "请求繁忙,请稍后再试",
 			ToolCalls:        nil,
 			Media:            nil,
-			Extra:            nil,
 		},
 		Metadata:  nil,
 		Terminal:  !isStore,
@@ -626,7 +640,7 @@ func (m *Manager) busyNotification(ctx context.Context, msg *types.InputMessage,
 
 // resolveAgent 在持有读锁期间选择目标 Agent，返回 (agent, skipAgent, error)
 // 锁仅在选择阶段持有，不会延续到后续的 handleInboundMessage
-func (m *Manager) resolveAgent(ctx context.Context, msg *types.InputMessage) (agent types.Agent, skipAgent bool, err error) {
+func (m *Manager) resolveAgent(ctx context.Context, msg *messages.InputMessage) (agent common.IAgent, skipAgent bool, err error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -666,7 +680,7 @@ func (m *Manager) resolveAgent(ctx context.Context, msg *types.InputMessage) (ag
 }
 
 // agent执行
-func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.Agent) error {
+func (m *Manager) agentDo(ctx context.Context, state *common.AgentMessage, agent common.IAgent) error {
 	m.sessionAgentMux.Lock()
 	m.sessionAgent[state.SessionID] = agent.AgentID()
 	m.sessionAgentMux.Unlock()
@@ -684,7 +698,7 @@ func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.A
 	sourceChannel := ""
 	sourceAccountID := ""
 	delegationJSON := ""
-	if state.Input.Delegation != nil {
+	if state.Input.Delegation != nil && state.Input.Delegation.Origin != nil {
 		sourceChannel = state.Input.Delegation.Origin.Channel
 		sourceAccountID = state.Input.Delegation.Origin.AccountID
 		if data, err := json.Marshal(state.Input.Delegation); err == nil {
@@ -717,9 +731,9 @@ func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.A
 			// 跳过大模型处理，直接发布最终响应；不走 AfterAgent 保存
 			outbound := state.BuildEvent()
 			outbound.EventID = uuid.NewV4().String()
-			outbound.Type = types.EventMessageCompleted
-			outbound.Message = &types.Message{
-				Role:    types.RoleSystem,
+			outbound.Type = messages.EventMessageCompleted
+			outbound.Message = &messages.Message{
+				Role:    messages.RoleSystem,
 				IsDetla: false,
 				Content: reply,
 			}
@@ -741,7 +755,7 @@ func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.A
 
 	// 注册回调，通过闭包携带 msg 和 agentName 信息
 	eventSeq := 0
-	state.EventHandler = func(event *types.Event) {
+	state.EventHandler = func(event *messages.Event) {
 		if event == nil {
 			return
 		}
@@ -780,10 +794,10 @@ func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.A
 	if err != nil {
 		// 同时发布 OutboundMessage，确保调用方能收到响应不会卡住
 		outBound := state.BuildEvent()
-		outBound.Type = types.EventError
+		outBound.Type = messages.EventError
 		outBound.Terminal = true
-		outBound.Message = &types.Message{
-			Role:    types.RoleSystem,
+		outBound.Message = &messages.Message{
+			Role:    messages.RoleSystem,
 			Content: "失败：" + err.Error(),
 		}
 		if pubErr := m.bus.PublishEvent(ctx, outBound); pubErr != nil {
@@ -793,9 +807,9 @@ func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.A
 	}
 	// 发布完成事件
 	outBound := state.BuildEvent()
-	outBound.Type = types.EventFinished
-	outBound.Message = &types.Message{
-		Role: types.RoleSystem,
+	outBound.Type = messages.EventFinished
+	outBound.Message = &messages.Message{
+		Role: messages.RoleSystem,
 	}
 	if pubErr := m.bus.PublishEvent(ctx, outBound); pubErr != nil {
 		m.log(ctx, bus.LogLevelError, "manager", fmt.Sprintf("Failed to publish error outbound: %v", pubErr))
@@ -805,7 +819,7 @@ func (m *Manager) agentDo(ctx context.Context, state *types.State, agent types.A
 
 // agentSteer 把附加输入注入当前运行轮次。
 // steer 是控制输入，不创建独立 SessionTurn；否则历史里会出现一条有问无答的轮次。
-func (m *Manager) agentSteer(ctx context.Context, state *types.State) {
+func (m *Manager) agentSteer(ctx context.Context, state *common.AgentMessage) {
 	msg := state.Input
 	agent := m.defaultAgent
 	m.sessionAgentMux.Lock()
@@ -826,9 +840,9 @@ func (m *Manager) agentSteer(ctx context.Context, state *types.State) {
 	if err := agent.Steer(ctx, state); err != nil {
 		// 同时发布 OutboundMessage，确保调用方能收到响应不会卡住
 		outBound := state.BuildEvent()
-		outBound.Type = types.EventError
-		outBound.Message = &types.Message{
-			Role:    types.RoleSystem,
+		outBound.Type = messages.EventError
+		outBound.Message = &messages.Message{
+			Role:    messages.RoleSystem,
 			Content: "失败：" + err.Error(),
 		}
 		if pubErr := m.bus.PublishEvent(ctx, outBound); pubErr != nil {
@@ -841,7 +855,7 @@ func (m *Manager) agentSteer(ctx context.Context, state *types.State) {
 //
 // 这里不单独保存 SessionTurn：事件会随当前 Codex turn 的 userMessage item 落库，
 // 历史回放再把它还原成界面事件工具步骤。
-func (m *Manager) agentUIEventSteer(ctx context.Context, state *types.State) bool {
+func (m *Manager) agentUIEventSteer(ctx context.Context, state *common.AgentMessage) bool {
 	agent := m.defaultAgent
 	m.sessionAgentMux.Lock()
 	agentName := m.sessionAgent[state.SessionID]
@@ -863,17 +877,21 @@ func (m *Manager) agentUIEventSteer(ctx context.Context, state *types.State) boo
 
 // handleAgentEvent 处理 Agent 事件，转发到消息总线
 // 使用 firstStart 标记确保每个请求只发送一次 start 状态
-func (m *Manager) handleAgentEvent(ctx context.Context, event *types.Event, seq int, agentName string) {
+func (m *Manager) handleAgentEvent(ctx context.Context, event *messages.Event, seq int, agentName string) {
 	event.ChunkIndex = seq
 	// 非交互渠道无法作答结构化提问：直接以空答案落掉，事件照常下发供展示。
-	if event.Type == types.EventUserInput && event.Message != nil && event.Message.UserInput != nil {
+	if event.Type == messages.EventUserInput && event.Message != nil && event.Message.UserInput != nil {
+		channel := ""
+		if event.Sender != nil {
+			channel = event.Sender.Channel
+		}
 		m.mu.RLock()
-		interactive := m.interactiveChannels[event.Channel]
+		interactive := m.interactiveChannels[channel]
 		m.mu.RUnlock()
 		if !interactive {
 			if ag, exists := m.agents[agentName]; exists {
 				if err := ag.AnswerUserInput(event.Message.UserInput.ID, nil); err != nil {
-					slog.Error("auto skip user input failed", "error", err.Error(), "sessionID", event.SessionID)
+					slog.Error("auto skip user input failed", "error", err.Error(), "sessionID", event.SessionID())
 				}
 			}
 		}
@@ -884,7 +902,7 @@ func (m *Manager) handleAgentEvent(ctx context.Context, event *types.Event, seq 
 }
 
 // mapMediaToContainer 将入站消息中的本地路径转换为宿主机路径（供 LLM 使用）
-func (m *Manager) mapMediaToContainer(agentName string, msg *types.InputMessage) {
+func (m *Manager) mapMediaToContainer(agentName string, msg *messages.InputMessage) {
 	if mapper, ok := m.pathMapper[agentName]; ok {
 		if mapper.IsNoop() || msg == nil {
 			return
@@ -898,7 +916,7 @@ func (m *Manager) mapMediaToContainer(agentName string, msg *types.InputMessage)
 }
 
 // mapEventMediaToHost 将出站事件中的宿主机路径转换为本地路径（供 channel 使用）
-func (m *Manager) mapEventMediaToHost(agentName string, event *types.Event) {
+func (m *Manager) mapEventMediaToHost(agentName string, event *messages.Event) {
 	if event == nil || event.Message == nil {
 		return
 	}

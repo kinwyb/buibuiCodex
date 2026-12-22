@@ -8,18 +8,18 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // mediaTypeByName 按扩展名判断媒体类型，图片/音频单独归类，其余按文档处理
-func mediaTypeByName(name string) types.MediaType {
+func mediaTypeByName(name string) messages.MediaType {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg", ".ico", ".heic":
-		return types.MediaTypeImage
+		return messages.MediaTypeImage
 	case ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".amr", ".silk":
-		return types.MediaTypeAudio
+		return messages.MediaTypeAudio
 	default:
-		return types.MediaTypeFile
+		return messages.MediaTypeFile
 	}
 }
 
@@ -42,12 +42,12 @@ func millis(t time.Time) int64 {
 
 // turnUsageOf 把库里一轮的用量还原成协议结构：只有 Last 与上下文窗口有值。
 // 没有任何用量记录时返回 nil，前端据此不展示「0 tokens」。
-func turnUsageOf(turn db.SessionTurn) *types.TokenUsage {
-	usage := types.TokenUsage{
+func turnUsageOf(turn db.SessionTurn) *messages.TokenUsage {
+	usage := messages.TokenUsage{
 		Last:               tokenDetailOf(turn.TokenUsage),
 		ModelContextWindow: turn.ModelContextWindow,
 	}
-	if usage.Last == (types.TokenDetail{}) && usage.ModelContextWindow == 0 {
+	if usage.Last == (messages.TokenDetail{}) && usage.ModelContextWindow == 0 {
 		return nil
 	}
 	return &usage
@@ -55,17 +55,17 @@ func turnUsageOf(turn db.SessionTurn) *types.TokenUsage {
 
 // threadUsageOf 把库里一个 thread 的累计用量还原成协议结构，取 Total。
 // 未产生过用量时返回 nil。
-func threadUsageOf(thread db.SessionThread) *types.TokenUsage {
+func threadUsageOf(thread db.SessionThread) *messages.TokenUsage {
 	total := tokenDetailOf(thread.TokenUsage)
-	if total == (types.TokenDetail{}) {
+	if total == (messages.TokenDetail{}) {
 		return nil
 	}
-	return &types.TokenUsage{Total: total}
+	return &messages.TokenUsage{Total: total}
 }
 
 // tokenDetailOf 库表字段 → 协议明细
-func tokenDetailOf(usage db.TokenUsage) types.TokenDetail {
-	return types.TokenDetail{
+func tokenDetailOf(usage db.TokenUsage) messages.TokenDetail {
+	return messages.TokenDetail{
 		TotalTokens:           usage.TotalTokens,
 		InputTokens:           usage.InputTokens,
 		CachedInputTokens:     usage.CachedInputTokens,

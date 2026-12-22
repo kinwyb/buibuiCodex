@@ -6,29 +6,30 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type terminalErrorAgent struct {
 	err error
 }
 
-func (a *terminalErrorAgent) AgentID() string { return "terminal-error" }
-func (a *terminalErrorAgent) Init() error     { return nil }
-func (a *terminalErrorAgent) Skills(context.Context) ([]types.Skill, error) {
+func (a *terminalErrorAgent) AgentID() string                           { return "terminal-error" }
+func (a *terminalErrorAgent) SetRawEventHandler(common.RawEventHandler) {}
+func (a *terminalErrorAgent) Init() error                               { return nil }
+func (a *terminalErrorAgent) Skills(context.Context) ([]messages.Skill, error) {
 	return nil, nil
 }
-func (a *terminalErrorAgent) Prompt(context.Context, *types.State) error {
+func (a *terminalErrorAgent) Prompt(context.Context, *common.AgentMessage) error {
 	return a.err
 }
-func (a *terminalErrorAgent) Approve(any, jsonRpc.ApprovalDecision) error    { return nil }
-func (a *terminalErrorAgent) AnswerUserInput(any, map[string][]string) error { return nil }
-func (a *terminalErrorAgent) Steer(context.Context, *types.State) error      { return nil }
-func (a *terminalErrorAgent) Cancel(context.Context, string) error           { return nil }
-func (a *terminalErrorAgent) Stop() error                                    { return nil }
+func (a *terminalErrorAgent) Approve(any, messages.ApprovalDecision) error      { return nil }
+func (a *terminalErrorAgent) AnswerUserInput(any, map[string][]string) error    { return nil }
+func (a *terminalErrorAgent) Steer(context.Context, *common.AgentMessage) error { return nil }
+func (a *terminalErrorAgent) Cancel(context.Context, string) error              { return nil }
+func (a *terminalErrorAgent) Stop() error                                       { return nil }
 
 func TestBusyNotificationTerminalOnlyWhenRejected(t *testing.T) {
 	msgBus := bus.NewMessageBus(4)
@@ -42,7 +43,7 @@ func TestBusyNotificationTerminalOnlyWhenRejected(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	queued := &types.InputMessage{ID: "queued", Channel: "ws", ChatID: "c"}
+	queued := &messages.InputMessage{ID: "queued", Sender: &messages.Sender{Channel: "ws", ChatID: "c"}}
 	manager.busyNotification(ctx, queued, true)
 	event, ok := sub.Consume(ctx)
 	if !ok || event == nil {
@@ -52,7 +53,7 @@ func TestBusyNotificationTerminalOnlyWhenRejected(t *testing.T) {
 		t.Fatal("已排队的通知不应标记为终态")
 	}
 
-	rejected := &types.InputMessage{ID: "rejected", Channel: "ws", ChatID: "c"}
+	rejected := &messages.InputMessage{ID: "rejected", Sender: &messages.Sender{Channel: "ws", ChatID: "c"}}
 	manager.busyNotification(ctx, rejected, false)
 	event, ok = sub.Consume(ctx)
 	if !ok || event == nil {
@@ -77,9 +78,11 @@ func TestAgentPromptFinalErrorIsTerminal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	state := types.NewState(&types.InputMessage{
+	state := common.NewAgentMessage(&messages.InputMessage{
+		Sender: &messages.Sender{
+			Session: "ws_u1_c1",
+		},
 		ID:      "req-terminal",
-		Session: "ws_u1_c1",
 		Content: "hello",
 	})
 	if err := manager.agentDo(ctx, state, agent); err == nil {
@@ -89,7 +92,7 @@ func TestAgentPromptFinalErrorIsTerminal(t *testing.T) {
 	if !ok || event == nil {
 		t.Fatal("应收到最终错误事件")
 	}
-	if event.Type != types.EventError || !event.Terminal {
+	if event.Type != messages.EventError || !event.Terminal {
 		t.Fatalf("最终错误应为终态: %+v", event)
 	}
 }

@@ -3,11 +3,11 @@ package protocol
 import (
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestEnvelopeRoundTrip(t *testing.T) {
-	env := NewEnvelope(KindAgent, string(types.EventMessageDelta)).
+	env := NewEnvelope(KindAgent, string(messages.EventMessageDelta)).
 		WithSession("s1", "r1").
 		WithChunk(3).
 		WithData(&AgentData{Event: "message_delta", Delta: true, Content: "你好"})
@@ -56,10 +56,10 @@ func TestDecodeEnvelopeRejects(t *testing.T) {
 }
 
 func TestIsDelta(t *testing.T) {
-	if !IsDelta(KindAgent, string(types.EventMessageDelta)) {
+	if !IsDelta(KindAgent, string(messages.EventMessageDelta)) {
 		t.Fatal("message_delta 应视为增量消息")
 	}
-	if IsDelta(KindAgent, string(types.EventMessageCompleted)) {
+	if IsDelta(KindAgent, string(messages.EventMessageCompleted)) {
 		t.Fatal("message_completed 不应视为增量消息")
 	}
 	if IsDelta(KindSystem, TypePong) {

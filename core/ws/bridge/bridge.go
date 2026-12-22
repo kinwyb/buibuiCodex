@@ -10,8 +10,8 @@ import (
 	"sync"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // Dispatcher 按会话投递信封，由 conn.Hub 实现
@@ -120,7 +120,7 @@ func (b *Bridge) Close() {
 
 // forward 过滤来源渠道后转发单个事件。
 // 单条消息处理异常不应中断整条转发链路。
-func (b *Bridge) forward(event *types.Event) {
+func (b *Bridge) forward(event *messages.Event) {
 	defer func() {
 		if r := recover(); r != nil {
 			b.opts.Logger.Error("websocket forward panic recovered", "error", r)
@@ -130,7 +130,7 @@ func (b *Bridge) forward(event *types.Event) {
 	if event == nil {
 		return
 	}
-	if !b.accept(event.Channel) {
+	if !b.accept(channelOf(event)) {
 		return
 	}
 	// 交给合并器：文本增量进窗口，其余事件先落地积压再直发（delta_coalescer.go）
@@ -139,13 +139,13 @@ func (b *Bridge) forward(event *types.Event) {
 
 // send 事件 → 信封 → 按会话投递。bridge 唯一的出口，合并后的增量帧也走这里，
 // 因此必须保持非阻塞（入队即返回），见 README §8.3。
-func (b *Bridge) send(event *types.Event) {
+func (b *Bridge) send(event *messages.Event) {
 	env := b.convert(event)
 	if env == nil {
 		return
 	}
 	if b.opts.Dispatcher != nil {
-		b.opts.Dispatcher.Dispatch(event.SessionID, env)
+		b.opts.Dispatcher.Dispatch(event.SessionID(), env)
 	}
 }
 
@@ -157,10 +157,10 @@ func (b *Bridge) accept(channel string) bool {
 	return channel == b.opts.Channel
 }
 
-// convert 把 types.Event 转换为对前端友好的信封，不直接暴露内部字段
-func (b *Bridge) convert(event *types.Event) *protocol.Envelope {
+// convert 把 messages.Event 转换为对前端友好的信封，不直接暴露内部字段
+func (b *Bridge) convert(event *messages.Event) *protocol.Envelope {
 	env := protocol.NewEnvelope(protocol.KindAgent, string(event.Type)).
-		WithSession(event.SessionID, event.ReqID).
+		WithSession(event.SessionID(), event.ReqID).
 		WithEventID(event.EventID).
 		WithChunk(event.ChunkIndex)
 
@@ -168,7 +168,7 @@ func (b *Bridge) convert(event *types.Event) *protocol.Envelope {
 		Event: string(event.Type),
 		Agent: agentOf(event),
 	}
-	if event.Delegation != nil {
+	if event.Delegation != nil && event.Delegation.Origin != nil {
 		data.Source = &protocol.TaskSourceData{
 			Channel:   event.Delegation.Origin.Channel,
 			AccountID: event.Delegation.Origin.AccountID,
@@ -185,12 +185,29 @@ func (b *Bridge) convert(event *types.Event) *protocol.Envelope {
 		// 上游 delta 事件带 IsDetla=true；completed 事件类型不属于增量，
 		// 其 Content 是 item 的完整文本，因此 Delta=false 触发前端覆盖收敛。
 		data.Delta = msg.IsDetla || protocol.IsDelta(protocol.KindAgent, string(event.Type))
-		if msg.ApprovalID != nil {
-			data.Approval = &protocol.ApprovalData{
-				ID:      fmt.Sprint(msg.ApprovalID),
-				Content: msg.Content,
-				Extra:   msg.Extra,
+		if msg.ApprovalID != nil || msg.Approval != nil {
+			approval := &protocol.ApprovalData{Content: msg.Content}
+			if msg.ApprovalID != nil {
+				approval.ID = fmt.Sprint(msg.ApprovalID)
 			}
+			if msg.Approval != nil {
+				approval.Method = msg.Approval.Method
+				approval.Reason = msg.Approval.Reason
+				approval.Commands = msg.Approval.Commands
+				approval.Cwd = msg.Approval.Cwd
+				approval.Extra = msg.Approval.Extra
+				if ui := msg.Approval.UIAction; ui != nil {
+					approval.UIAction = &protocol.ApprovalUIActionData{
+						ActionID: ui.ActionID,
+						View:     ui.View,
+						Title:    ui.Title,
+						Summary:  ui.Summary,
+						Danger:   ui.Danger,
+						Target:   ui.Target,
+					}
+				}
+			}
+			data.Approval = approval
 		}
 		if msg.UserInput != nil {
 			data.UserInput = &protocol.UserInputData{
@@ -203,7 +220,7 @@ func (b *Bridge) convert(event *types.Event) *protocol.Envelope {
 		data.Delta = protocol.IsDelta(protocol.KindAgent, string(event.Type))
 	}
 
-	if event.Type == types.EventError {
+	if event.Type == messages.EventError {
 		message := "agent 执行失败"
 		if data.Content != "" {
 			message = data.Content
@@ -215,24 +232,30 @@ func (b *Bridge) convert(event *types.Event) *protocol.Envelope {
 		// 不参与正文的追加/覆盖（见 protocol.AgentData 的渲染语义）。
 		data.Usage = event.Usage
 	}
-	if len(event.Metadata) > 0 {
-		data.Meta = event.Metadata
+	if meta := event.Metadata.Map(); len(meta) > 0 {
+		data.Meta = meta
 	}
 
 	return env.WithData(data)
 }
 
 // agentOf 从事件元数据中提取 agent 名称
-func agentOf(event *types.Event) string {
-	if event.Metadata == nil {
+func agentOf(event *messages.Event) string {
+	if event == nil || event.Metadata == nil {
 		return ""
 	}
 	for _, key := range []string{"agent", "agentName", "agent_name"} {
-		if v, ok := event.Metadata[key]; ok {
-			if s, ok := v.(string); ok {
-				return s
-			}
+		if v := event.Metadata.GetString(key); v != "" {
+			return v
 		}
 	}
 	return ""
+}
+
+// channelOf 取事件的来源渠道。
+func channelOf(event *messages.Event) string {
+	if event == nil || event.Sender == nil {
+		return ""
+	}
+	return event.Sender.Channel
 }

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestHubDispatchBySession(t *testing.T) {
@@ -16,7 +16,7 @@ func TestHubDispatchBySession(t *testing.T) {
 	h.Add(b)
 	h.Subscribe(a, "s1")
 
-	if n := h.Dispatch("s1", protocol.NewEnvelope(protocol.KindAgent, string(types.EventMessageCompleted))); n != 1 {
+	if n := h.Dispatch("s1", protocol.NewEnvelope(protocol.KindAgent, string(messages.EventMessageCompleted))); n != 1 {
 		t.Fatalf("投递数量应为 1，实际 %d", n)
 	}
 	select {
@@ -37,7 +37,7 @@ func TestHubDispatchBySession(t *testing.T) {
 	default:
 	}
 
-	if n := h.Dispatch("s2", protocol.NewEnvelope(protocol.KindAgent, string(types.EventMessageCompleted))); n != 0 {
+	if n := h.Dispatch("s2", protocol.NewEnvelope(protocol.KindAgent, string(messages.EventMessageCompleted))); n != 0 {
 		t.Fatalf("无订阅者时应投递 0 条，实际 %d", n)
 	}
 }
@@ -290,8 +290,8 @@ func TestHubBackpressurePrefersLatestFrames(t *testing.T) {
 	h.Subscribe(c, "s1")
 
 	// 塞满队列（1 条 delta）后再来一条 delta：挤掉最旧的，队列长度仍是 1，且不断开
-	h.Dispatch("s1", protocol.NewEnvelope(protocol.KindAgent, string(types.EventMessageDelta)))
-	h.Dispatch("s1", protocol.NewEnvelope(protocol.KindAgent, string(types.EventMessageDelta)))
+	h.Dispatch("s1", protocol.NewEnvelope(protocol.KindAgent, string(messages.EventMessageDelta)))
+	h.Dispatch("s1", protocol.NewEnvelope(protocol.KindAgent, string(messages.EventMessageDelta)))
 	if n := h.Count(); n != 1 {
 		t.Fatalf("丢弃增量帧时不应断开连接，当前连接数 %d", n)
 	}
@@ -300,7 +300,7 @@ func TestHubBackpressurePrefersLatestFrames(t *testing.T) {
 	}
 
 	// 关键帧到达：同样先挤掉增量帧，不因为积压而断线
-	h.Dispatch("s1", protocol.NewEnvelope(protocol.KindAgent, string(types.EventMessageCompleted)))
+	h.Dispatch("s1", protocol.NewEnvelope(protocol.KindAgent, string(messages.EventMessageCompleted)))
 	select {
 	case <-c.done:
 		t.Fatal("关键帧应挤掉增量帧让位，而不是断开连接")
@@ -308,7 +308,7 @@ func TestHubBackpressurePrefersLatestFrames(t *testing.T) {
 	}
 
 	// 队列里全是关键帧、腾不出位置时，才退回断开重连
-	h.Dispatch("s1", protocol.NewEnvelope(protocol.KindAgent, string(types.EventFinished)))
+	h.Dispatch("s1", protocol.NewEnvelope(protocol.KindAgent, string(messages.EventFinished)))
 	select {
 	case <-c.done:
 	default:

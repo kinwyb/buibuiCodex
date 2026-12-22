@@ -18,8 +18,9 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/twinrunner"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	delegationtypes "github.com/kinwyb/buibuiCodex/internal/delegation"
 	"github.com/kinwyb/buibuiCodex/mcp"
 )
 
@@ -170,7 +171,7 @@ func main() {
 
 	delegationBus := delegation.NewBus()
 	if wsServer != nil {
-		var delegationRecovery types.DelegationRecovery
+		var delegationRecovery delegationtypes.Recovery
 		delegationRecovery, err = registerWebDelegation(delegationBus, wsServer, runtimeCfg.TwinRunner, runnerClient, twinrunner.EDPTokenProvider(), slog.Default())
 		if err != nil {
 			slog.Error("register web delegation executor failed", "error", err)
@@ -346,31 +347,31 @@ func devLog(ctx context.Context, msgBus *bus.MessageBus) {
 			event, ok := echan.Consume(ctx)
 			if ok {
 				switch event.Type {
-				case types.EventUserMessageStart:
+				case messages.EventUserMessageStart:
 					fmt.Println("\n⌛️ 用户提问: [" + event.EventID + "]")
-				case types.EventUserMessageCompleted:
+				case messages.EventUserMessageCompleted:
 					fmt.Println("\n☑️ 提问接受: [" + event.Message.Content + "]")
-				case types.EventReasoningStart:
+				case messages.EventReasoningStart:
 					fmt.Println("\n🤔思考中...[" + event.EventID + "]")
-				case types.EventReasoningDelta:
+				case messages.EventReasoningDelta:
 					//fmt.Print(event.Message.ReasoningContent)
-				case types.EventReasoningCompleted:
+				case messages.EventReasoningCompleted:
 					fmt.Println("\n😊思考完成：[" + event.EventID + "] \n" + event.Message.ReasoningContent)
-				case types.EventToolStart:
+				case messages.EventToolStart:
 					for _, tool := range event.Message.ToolCalls {
 						fmt.Printf("🔧工具调用: [%s]%s\n", tool.Type, tool.Params)
 					}
-				case types.EventToolCompleted:
+				case messages.EventToolCompleted:
 					for _, tool := range event.Message.ToolCalls {
 						fmt.Printf("🔧工具调用结束: [%s]%s => %s\n", tool.Type, tool.Params, tool.Result)
 					}
-				case types.EventError:
+				case messages.EventError:
 					slog.Error("🙅 error: " + event.Message.Content)
-				case types.EventMessageStart:
+				case messages.EventMessageStart:
 					fmt.Println("\n↩️ 回复开始: [" + event.EventID + "]")
-				case types.EventMessageDelta:
+				case messages.EventMessageDelta:
 					//fmt.Print(event.Message.Content)
-				case types.EventMessageCompleted:
+				case messages.EventMessageCompleted:
 					fmt.Println("\n✅ 完整回复: [" + event.EventID + "]\n" + event.Message.Content)
 				}
 			}

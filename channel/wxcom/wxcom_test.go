@@ -7,7 +7,7 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/channel"
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestWxComConfigDefaults(t *testing.T) {
@@ -327,31 +327,31 @@ func TestMessageHandlerConvertToInbound(t *testing.T) {
 
 	inbound := handler.ConvertToInbound(wsMsg, channel.WxComChannel, "test_bot")
 
-	if inbound.Channel != channel.WxComChannel {
-		t.Errorf("Expected Channel %s, got %s", channel.WxComChannel, inbound.Channel)
+	if inbound.Sender.Channel != channel.WxComChannel {
+		t.Errorf("Expected Channel %s, got %s", channel.WxComChannel, inbound.Sender.Channel)
 	}
 
-	if inbound.AccountID != "test_bot" {
-		t.Errorf("Expected AccountID 'test_bot', got '%s'", inbound.AccountID)
+	if inbound.Sender.AccountID != "test_bot" {
+		t.Errorf("Expected AccountID 'test_bot', got '%s'", inbound.Sender.AccountID)
 	}
 
-	if inbound.SenderID != "test_user" {
-		t.Errorf("Expected SenderID 'test_user', got '%s'", inbound.SenderID)
+	if inbound.Sender.SenderID != "test_user" {
+		t.Errorf("Expected SenderID 'test_user', got '%s'", inbound.Sender.SenderID)
 	}
 
-	if inbound.ChatID != "test_chat" {
-		t.Errorf("Expected ChatID 'test_chat', got '%s'", inbound.ChatID)
+	if inbound.Sender.ChatID != "test_chat" {
+		t.Errorf("Expected ChatID 'test_chat', got '%s'", inbound.Sender.ChatID)
 	}
 
-	if inbound.ChatType != types.ChatTypeDirect {
-		t.Errorf("Expected ChatType %s, got %s", types.ChatTypeDirect, inbound.ChatType)
+	if inbound.Sender.ChatType != messages.ChatTypeDirect {
+		t.Errorf("Expected ChatType %s, got %s", messages.ChatTypeDirect, inbound.Sender.ChatType)
 	}
 
 	if inbound.Content != "Hello" {
 		t.Errorf("Expected Content 'Hello', got '%s'", inbound.Content)
 	}
 
-	if inbound.Metadata["req_id"] != "test_req_id" {
+	if inbound.Metadata.Map()["req_id"] != "test_req_id" {
 		t.Errorf("Expected req_id in metadata")
 	}
 }
@@ -506,13 +506,13 @@ func (f *fakeWxApprovalResolver) ResolveUIApproval(channel, chatID, senderID str
 }
 
 func TestWxComApprovalCardCarriesSourceAction(t *testing.T) {
-	event := &types.Event{
+	event := &messages.Event{
 		EventID: "ui-1",
-		Message: &types.Message{
+		Message: &messages.Message{
 			Content: "删除打样单",
-			Extra: map[string]any{
-				"method": "uiActApproval",
-				"reason": "删除打样单「A001」",
+			Approval: &messages.MessageApproval{
+				Method: "uiActApproval",
+				Reason: "删除打样单「A001」",
 			},
 		},
 	}

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // 媒体文件处理
@@ -55,19 +55,12 @@ func (c *Channel) DownloadFile(ctx context.Context, fileURL, aesKey string) ([]b
 
 // DownloadImage 下载并解密图片
 // 从 bus.Media 中获取 URL 和 aeskey
-func (c *Channel) DownloadImage(ctx context.Context, media *types.Media) ([]byte, string, error) {
+func (c *Channel) DownloadImage(ctx context.Context, media *messages.Media) ([]byte, string, error) {
 	if media == nil || media.URL == "" {
 		return nil, "", fmt.Errorf("media URL is empty")
 	}
 
-	aesKey := ""
-	if media.Metadata != nil {
-		if key, ok := media.Metadata["aeskey"].(string); ok {
-			aesKey = key
-		}
-	}
-
-	return c.DownloadFile(ctx, media.URL, aesKey)
+	return c.DownloadFile(ctx, media.URL, media.Metadata.AesKey())
 }
 
 // UploadMedia 上传临时素材到企业微信
@@ -223,12 +216,12 @@ func (c *Channel) uploadMediaFinish(ctx context.Context, uploadID string) (strin
 }
 
 // processMedia 下载并解密媒体文件，填充 Media 字段
-func (c *Channel) processMedia(ctx context.Context, inbound *types.InputMessage) {
+func (c *Channel) processMedia(ctx context.Context, inbound *messages.InputMessage) {
 	// 倒序遍历以支持安全删除 document 项
 	for i := len(inbound.Media) - 1; i >= 0; i-- {
 		media := &inbound.Media[i]
 		switch media.Type {
-		case types.MediaTypeImage, types.MediaTypeAudio:
+		case messages.MediaTypeImage, messages.MediaTypeAudio:
 			data, filename, err := c.DownloadImage(ctx, media)
 			if err != nil {
 				c.logger.Warn("Failed to download media", "type", media.Type, "error", err)
@@ -238,17 +231,12 @@ func (c *Channel) processMedia(ctx context.Context, inbound *types.InputMessage)
 			media.URL = "" // 清空 URL，避免 OpenAI 接口优先使用已失效的临时链接
 			media.MimeType = DetectMimeType(data)
 			if media.Metadata == nil {
-				media.Metadata = make(map[string]any)
+				media.Metadata = messages.NewMediaMetaData()
 			}
-			media.Metadata["filename"] = filename
+			media.Metadata.SetFileName(filename)
 
-		case types.MediaTypeFile:
-			aesKey := ""
-			if media.Metadata != nil {
-				if key, ok := media.Metadata["aeskey"].(string); ok {
-					aesKey = key
-				}
-			}
+		case messages.MediaTypeFile:
+			aesKey := media.Metadata.AesKey()
 			data, filename, err := c.DownloadFile(ctx, media.URL, aesKey)
 			if err != nil {
 				c.logger.Warn("Failed to download document", "error", err)
@@ -258,7 +246,10 @@ func (c *Channel) processMedia(ctx context.Context, inbound *types.InputMessage)
 			filePath, ext := extractText(data, filename, tmpPathName)
 			media.URL = filePath
 			media.MimeType = ext
-			media.Metadata["filename"] = filename
+			if media.Metadata == nil {
+				media.Metadata = messages.NewMediaMetaData()
+			}
+			media.Metadata.SetFileName(filename)
 		}
 	}
 }

@@ -13,9 +13,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // chatSend 把用户消息投递到消息总线，由 core.Manager 交给 agent 处理
@@ -59,7 +59,7 @@ func (r *Registry) chatSend(ctx context.Context, c *conn.Client, env *protocol.E
 			c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "文件不可用", Detail: err.Error()})
 			return
 		}
-		media = append(append([]types.Media{}, media...), files...)
+		media = append(append([]messages.Media{}, media...), files...)
 	}
 
 	sessionID := strings.TrimSpace(data.SessionID)
@@ -134,7 +134,7 @@ func (r *Registry) chatSend(ctx context.Context, c *conn.Client, env *protocol.E
 	}
 	skillBody := strings.TrimPrefix(skillContent, "$")
 	hasSkillPrefix := skillBody != skillContent && skillBody != ""
-	var skills []types.Skill
+	var skills []messages.Skill
 	if hasSkillPrefix {
 		if r.deps.Agents == nil || agentName == "" {
 			c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeSkillNotFound, Message: "无法校验所选技能"})
@@ -166,7 +166,7 @@ func (r *Registry) chatSend(ctx context.Context, c *conn.Client, env *protocol.E
 			if steerPrefix != "" {
 				content = strings.TrimSpace(steerPrefix + " " + content)
 			}
-			skills = []types.Skill{skill}
+			skills = []messages.Skill{skill}
 			matched = true
 			break
 		}
@@ -186,34 +186,37 @@ func (r *Registry) chatSend(ctx context.Context, c *conn.Client, env *protocol.E
 	}
 
 	reqID := uuid.NewString()
-	metadata := data.Metadata
-	if metadata == nil {
-		metadata = map[string]any{}
+	metadata := messages.NewMetaData()
+	for key, value := range data.Metadata {
+		// threadID 只能走顶层的可校验字段，避免客户端用 metadata 绕过归属检查。
+		if key == messages.MetaDataThreadID || key == "threadID" {
+			continue
+		}
+		metadata.SetValue(key, value)
 	}
 	// web 过来的默认不注入历史摘要；按 key 缺省补齐，客户端带 locale 等其他 metadata 时不丢默认值
-	if _, ok := metadata[types.MetadataNoHistory]; !ok {
-		metadata[types.MetadataNoHistory] = true
+	if _, ok := data.Metadata[messages.MetaDataNoHistory]; !ok {
+		metadata.SetNoHistory(true)
 	}
-	if v, ok := metadata[types.MetadataLocale]; ok {
+	if v, ok := data.Metadata[messages.MetaDataLocale]; ok {
 		locale, isStr := v.(string)
-		if !isStr || types.LocaleLanguages[locale] == "" {
+		if !isStr || messages.LocaleLanguages[locale] == "" {
 			c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "不支持的回复语言", Detail: fmt.Sprint(v)})
 			return
 		}
 	}
-	// threadID 只能走顶层的可校验字段，避免客户端用 metadata 绕过归属检查。
-	delete(metadata, types.MetadataThreadID)
-	delete(metadata, "threadID")
 	if threadID != "" {
-		metadata[types.MetadataThreadID] = threadID
+		metadata.SetThreadID(threadID)
 	}
-	msg := &types.InputMessage{
-		ID:        reqID,
-		Session:   sessionID,
-		Channel:   r.deps.Channel,
-		AccountID: userID,
-		SenderID:  userID,
-		ChatID:    chatID,
+	msg := &messages.InputMessage{
+		ID: reqID,
+		Sender: &messages.Sender{
+			Session:   sessionID,
+			Channel:   r.deps.Channel,
+			AccountID: userID,
+			SenderID:  userID,
+			ChatID:    chatID,
+		},
 		Content:   content,
 		Media:     media,
 		Metadata:  metadata,
@@ -243,11 +246,11 @@ func (r *Registry) chatSend(ctx context.Context, c *conn.Client, env *protocol.E
 // 只填宿主机本地路径与文件名，不带文件内容：帧里多几十字节的引用，
 // 比塞 base64 撞 1MB 单帧上限要稳。归属校验按当前连接身份做，
 // 拿到别人的 fileID 也读不到内容。
-func (r *Registry) resolveFileIDs(userID string, ids []string) ([]types.Media, error) {
+func (r *Registry) resolveFileIDs(userID string, ids []string) ([]messages.Media, error) {
 	if r.deps.Files == nil {
 		return nil, errors.New("服务端未启用文件存储")
 	}
-	out := make([]types.Media, 0, len(ids))
+	out := make([]messages.Media, 0, len(ids))
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
 		if id == "" {
@@ -257,15 +260,15 @@ func (r *Registry) resolveFileIDs(userID string, ids []string) ([]types.Media, e
 		if err != nil {
 			return nil, fmt.Errorf("fileID %s: %w", id, err)
 		}
-		out = append(out, types.Media{
+		meta := messages.NewMediaMetaData()
+		meta.SetFileName(item.Name)
+		meta.SetValue("fileID", item.ID)
+		meta.SetValue("size", item.Size)
+		out = append(out, messages.Media{
 			Type:     mediaTypeByName(item.Name),
 			URL:      item.Path,
 			MimeType: item.Mime,
-			Metadata: map[string]any{
-				"filename": item.Name,
-				"fileID":   item.ID,
-				"size":     item.Size,
-			},
+			Metadata: meta,
 		})
 	}
 	return out, nil

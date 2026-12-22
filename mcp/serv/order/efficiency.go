@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
 	"github.com/kinwyb/buibuiCodex/mcp/models"
 	"github.com/kinwyb/buibuiCodex/mcp/serv"
@@ -22,8 +21,8 @@ func (o *orderEfficiency) Description() string {
 	return "查询生产系统中员工效率数据,根据日期、部门、员工号查询生产效率数据，默认按日期查询按部门汇总"
 }
 
-func (o *orderEfficiency) Parameters() *types.ToolParams {
-	return &types.ToolParams{
+func (o *orderEfficiency) Parameters() *jsonRpc.ToolInput {
+	return &jsonRpc.ToolInput{
 		Type: "object",
 		Properties: map[string]jsonRpc.ToolProperties{
 			"startDate": {

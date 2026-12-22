@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // ProtocolVersion 当前协议版本，仅在大范围不兼容改动时递增
@@ -118,9 +118,9 @@ type Envelope struct {
 	Type string `json:"type"`
 	// SessionID 会话标识，下行事件必带
 	SessionID string `json:"sessionID,omitempty"`
-	// ReqID 一次提问的唯一标识，对齐 types.Event.ReqID
+	// ReqID 一次提问的唯一标识，对齐 messages.Event.ReqID
 	ReqID string `json:"reqID,omitempty"`
-	// EventID 产生本帧的上游实体标识，对齐 types.Event.EventID。
+	// EventID 产生本帧的上游实体标识，对齐 messages.Event.EventID。
 	// 对消息、思考、工具类帧是 codex 的 item ID：这类帧的 start / delta / completed
 	// 共享同一个值，前端据此把同一实体的多次更新归并到一份，不必依赖到达顺序。
 	// 审批帧不填（用 data.approval.id），系统类帧可能为空。
@@ -129,7 +129,7 @@ type Envelope struct {
 	ReplyTo string `json:"replyTo,omitempty"`
 	// Seq 服务端全局单调序号，用于排序与问题排查
 	Seq int64 `json:"seq,omitempty"`
-	// Chunk 同一流内的序号，对齐 types.Event.ChunkIndex
+	// Chunk 同一流内的序号，对齐 messages.Event.ChunkIndex
 	Chunk int `json:"chunk,omitempty"`
 	// TS 毫秒时间戳
 	TS int64 `json:"ts"`
@@ -211,5 +211,5 @@ func IsDelta(kind Kind, typ string) bool {
 	if kind != KindAgent {
 		return false
 	}
-	return typ == string(types.EventMessageDelta) || typ == string(types.EventReasoningDelta)
+	return typ == string(messages.EventMessageDelta) || typ == string(messages.EventReasoningDelta)
 }

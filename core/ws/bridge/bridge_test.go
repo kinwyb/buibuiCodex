@@ -3,8 +3,8 @@ package bridge
 import (
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestAcceptChannel(t *testing.T) {
@@ -24,20 +24,12 @@ func TestAcceptChannel(t *testing.T) {
 
 func TestConvertMessageCompleted(t *testing.T) {
 	b := New(Options{Channel: "ws"})
-	ev := &types.Event{
-		EventID:    "e1",
-		SessionID:  "s1",
-		ReqID:      "r1",
-		Type:       types.EventMessageCompleted,
-		Channel:    "ws",
-		ChunkIndex: 5,
-		Message: &types.Message{
-			Role:    types.RoleAssistant,
-			Content: "完成",
-		},
-	}
+	ev := &messages.Event{EventID: "e1", ReqID: "r1", Type: messages.EventMessageCompleted, ChunkIndex: 5, Message: &messages.Message{
+		Role:    messages.RoleAssistant,
+		Content: "完成",
+	}, Sender: &messages.Sender{Session: "s1", Channel: "ws"}}
 	env := b.convert(ev)
-	if env.Kind != protocol.KindAgent || env.Type != string(types.EventMessageCompleted) {
+	if env.Kind != protocol.KindAgent || env.Type != string(messages.EventMessageCompleted) {
 		t.Fatalf("信封类型不符合预期: %s/%s", env.Kind, env.Type)
 	}
 	if env.SessionID != "s1" || env.ReqID != "r1" || env.Chunk != 5 {
@@ -50,7 +42,7 @@ func TestConvertMessageCompleted(t *testing.T) {
 	if err := env.DecodeData(&data); err != nil {
 		t.Fatalf("解析载荷失败: %v", err)
 	}
-	if data.Content != "完成" || data.Role != "assistant" || data.Event != string(types.EventMessageCompleted) {
+	if data.Content != "完成" || data.Role != "assistant" || data.Event != string(messages.EventMessageCompleted) {
 		t.Fatalf("载荷不符合预期: %+v", data)
 	}
 	if data.Delta {
@@ -60,23 +52,17 @@ func TestConvertMessageCompleted(t *testing.T) {
 
 func TestConvertIncludesDelegationSource(t *testing.T) {
 	b := New(Options{Channel: "ws"})
-	env := b.convert(&types.Event{
-		SessionID: "ws_u1_twin_viewer-a",
-		Type:      types.EventUserMessageCompleted,
-		Channel:   "ws",
-		Message: &types.Message{
-			Role:    types.RoleUser,
-			Content: "查询订单",
-			Media: []types.Media{{
-				Type:     types.MediaTypeImage,
-				Base64:   "iVBORw0KGgo=",
-				MimeType: "image/png",
-			}},
-		},
-		Delegation: &types.DelegationContext{
-			Origin: types.DelegationOrigin{Channel: "wxcom:work", AccountID: "bot-1"},
-		},
-	})
+	env := b.convert(&messages.Event{Type: messages.EventUserMessageCompleted, Message: &messages.Message{
+		Role:    messages.RoleUser,
+		Content: "查询订单",
+		Media: []messages.Media{{
+			Type:     messages.MediaTypeImage,
+			Base64:   "iVBORw0KGgo=",
+			MimeType: "image/png",
+		}},
+	}, Delegation: &messages.DelegationContext{
+		Origin: &messages.DelegationOrigin{Channel: "wxcom:work", AccountID: "bot-1"},
+	}, Sender: &messages.Sender{Session: "ws_u1_twin_viewer-a", Channel: "ws"}})
 	var data protocol.AgentData
 	if err := env.DecodeData(&data); err != nil {
 		t.Fatalf("解析载荷失败: %v", err)
@@ -91,12 +77,7 @@ func TestConvertIncludesDelegationSource(t *testing.T) {
 
 func TestConvertError(t *testing.T) {
 	b := New(Options{Channel: "ws"})
-	env := b.convert(&types.Event{
-		SessionID: "s1",
-		Type:      types.EventError,
-		Channel:   "ws",
-		Message:   &types.Message{Role: types.RoleSystem, Content: "失败：超时"},
-	})
+	env := b.convert(&messages.Event{Type: messages.EventError, Message: &messages.Message{Role: messages.RoleSystem, Content: "失败：超时"}, Sender: &messages.Sender{Session: "s1", Channel: "ws"}})
 	var data protocol.AgentData
 	if err := env.DecodeData(&data); err != nil {
 		t.Fatalf("解析载荷失败: %v", err)
@@ -108,33 +89,40 @@ func TestConvertError(t *testing.T) {
 
 func TestConvertApproval(t *testing.T) {
 	b := New(Options{Channel: "ws"})
-	env := b.convert(&types.Event{
-		SessionID: "s1",
-		Type:      types.EventApproval,
-		Channel:   "ws",
-		Message: &types.Message{
-			Role:       types.RoleAssistant,
-			Content:    "是否允许执行",
-			ApprovalID: "ap-1",
+	env := b.convert(&messages.Event{Type: messages.EventApproval, Message: &messages.Message{
+		Role:       messages.RoleAssistant,
+		Content:    "是否允许执行",
+		ApprovalID: "ap-1",
+		Approval: &messages.MessageApproval{
+			Method:   "item/commandExecution/requestApproval",
+			Reason:   "执行部署脚本",
+			Commands: []string{"sh", "deploy.sh"},
+			Cwd:      "/workspace",
+			UIAction: &messages.MessageApprovalUIAction{
+				ActionID: "act-1",
+				View:     "V1",
+				Title:    "删除",
+				Summary:  "删除记录",
+				Danger:   true,
+			},
 		},
-	})
+	}, Sender: &messages.Sender{Session: "s1", Channel: "ws"}})
 	var data protocol.AgentData
 	if err := env.DecodeData(&data); err != nil {
 		t.Fatalf("解析载荷失败: %v", err)
 	}
-	if data.Approval == nil || data.Approval.ID != "ap-1" {
-		t.Fatalf("审批信息不符合预期: %+v", data.Approval)
+	approval := data.Approval
+	if approval == nil || approval.ID != "ap-1" || approval.Content != "是否允许执行" ||
+		approval.Method != "item/commandExecution/requestApproval" || approval.Reason != "执行部署脚本" ||
+		len(approval.Commands) != 2 || approval.Cwd != "/workspace" ||
+		approval.UIAction == nil || approval.UIAction.ActionID != "act-1" || !approval.UIAction.Danger {
+		t.Fatalf("审批信息不符合预期: %+v", approval)
 	}
 }
 
 func TestConvertDeltaFlag(t *testing.T) {
 	b := New(Options{Channel: "ws"})
-	env := b.convert(&types.Event{
-		SessionID: "s1",
-		Type:      types.EventMessageDelta,
-		Channel:   "ws",
-		Message:   &types.Message{Role: types.RoleAssistant, Content: "片段", IsDetla: true},
-	})
+	env := b.convert(&messages.Event{Type: messages.EventMessageDelta, Message: &messages.Message{Role: messages.RoleAssistant, Content: "片段", IsDetla: true}, Sender: &messages.Sender{Session: "s1", Channel: "ws"}})
 	var data protocol.AgentData
 	if err := env.DecodeData(&data); err != nil {
 		t.Fatalf("解析载荷失败: %v", err)
@@ -148,25 +136,19 @@ func TestConvertDeltaFlag(t *testing.T) {
 // 前端按它归并，就不必依赖「先 start 后 completed」的到达顺序。
 func TestConvertKeepsEventIDAcrossLifecycle(t *testing.T) {
 	b := New(Options{Channel: "ws"})
-	for _, typ := range []types.EventType{
-		types.EventMessageStart,
-		types.EventMessageDelta,
-		types.EventMessageCompleted,
+	for _, typ := range []messages.EventType{
+		messages.EventMessageStart,
+		messages.EventMessageDelta,
+		messages.EventMessageCompleted,
 	} {
-		env := b.convert(&types.Event{
-			EventID:   "item-1",
-			SessionID: "s1",
-			ReqID:     "r1",
-			Type:      typ,
-			Channel:   "ws",
-		})
+		env := b.convert(&messages.Event{EventID: "item-1", ReqID: "r1", Type: typ, Sender: &messages.Sender{Session: "s1", Channel: "ws"}})
 		if env.EventID != "item-1" {
 			t.Fatalf("%s 帧的 eventID 丢失: %q", typ, env.EventID)
 		}
 	}
 
 	// 系统类事件没有实体标识时应留空，而不是填个假值
-	env := b.convert(&types.Event{SessionID: "s1", ReqID: "r1", Type: types.EventFinished, Channel: "ws"})
+	env := b.convert(&messages.Event{ReqID: "r1", Type: messages.EventFinished, Sender: &messages.Sender{Session: "s1", Channel: "ws"}})
 	if env.EventID != "" {
 		t.Fatalf("无实体的事件不应带 eventID，实际 %q", env.EventID)
 	}
@@ -176,25 +158,17 @@ func TestConvertKeepsEventIDAcrossLifecycle(t *testing.T) {
 // Delta 恒为 false，前端只更新用量面板、不碰正文。
 func TestConvertTokenUsage(t *testing.T) {
 	b := New(Options{Channel: "ws"})
-	env := b.convert(&types.Event{
-		EventID:   "tu_1",
-		SessionID: "s1",
-		ReqID:     "r1",
-		Type:      types.EventTokenUsage,
-		Channel:   "ws",
-		Message:   &types.Message{Role: types.RoleAssistant},
-		Usage: &types.TokenUsage{
-			Total:              types.TokenDetail{TotalTokens: 900, InputTokens: 700, OutputTokens: 200},
-			Last:               types.TokenDetail{TotalTokens: 120, InputTokens: 100, OutputTokens: 20},
-			ModelContextWindow: 200000,
-		},
-	})
+	env := b.convert(&messages.Event{EventID: "tu_1", ReqID: "r1", Type: messages.EventTokenUsage, Message: &messages.Message{Role: messages.RoleAssistant}, Usage: &messages.TokenUsage{
+		Total:              messages.TokenDetail{TotalTokens: 900, InputTokens: 700, OutputTokens: 200},
+		Last:               messages.TokenDetail{TotalTokens: 120, InputTokens: 100, OutputTokens: 20},
+		ModelContextWindow: 200000,
+	}, Sender: &messages.Sender{Session: "s1", Channel: "ws"}})
 
 	var data protocol.AgentData
 	if err := env.DecodeData(&data); err != nil {
 		t.Fatalf("解析载荷失败: %v", err)
 	}
-	if data.Event != string(types.EventTokenUsage) {
+	if data.Event != string(messages.EventTokenUsage) {
 		t.Fatalf("载荷事件类型不符: %q", data.Event)
 	}
 	if data.Delta {
@@ -212,7 +186,7 @@ func TestConvertTokenUsage(t *testing.T) {
 	if data.Usage.ModelContextWindow != 200000 {
 		t.Fatalf("上下文窗口不符: %d", data.Usage.ModelContextWindow)
 	}
-	if protocol.IsDelta(protocol.KindAgent, string(types.EventTokenUsage)) {
+	if protocol.IsDelta(protocol.KindAgent, string(messages.EventTokenUsage)) {
 		t.Fatal("token_usage 不应被当作可丢弃的增量帧")
 	}
 }

@@ -3,15 +3,18 @@ package core
 import (
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestSessionSequenceStatusTracksRunningAndPending(t *testing.T) {
 	seq := &sessionSequence{
 		runningSessions: map[string]string{"ws_u1_c1": "req-running"},
-		pendingMessages: map[string][]*types.State{
+		pendingMessages: map[string][]*common.AgentMessage{
 			"ws_u1_c1": {
-				types.NewState(&types.InputMessage{Session: "ws_u1_c1", SenderID: "u1"}),
+				common.NewAgentMessage(&messages.InputMessage{Sender: &messages.Sender{
+					Session: "ws_u1_c1", SenderID: "u1",
+				}}),
 			},
 		},
 	}
@@ -33,7 +36,7 @@ func TestSessionSequenceStatusTracksRunningAndPending(t *testing.T) {
 func TestManagerSessionStatusUsesSessionID(t *testing.T) {
 	seq := &sessionSequence{
 		runningSessions: map[string]string{"ws_u1_c1": "req-running"},
-		pendingMessages: make(map[string][]*types.State),
+		pendingMessages: make(map[string][]*common.AgentMessage),
 	}
 	m := &Manager{sequence: seq}
 

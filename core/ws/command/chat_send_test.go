@@ -9,8 +9,8 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestChatSendPublishesInput(t *testing.T) {
@@ -36,11 +36,11 @@ func TestChatSendPublishesInput(t *testing.T) {
 	if !ok || in == nil {
 		t.Fatal("未收到入站消息")
 	}
-	if in.Channel != "ws" || in.AccountID != "web" || in.ChatID != "c1" || in.Content != "你好" {
+	if in.Sender.Channel != "ws" || in.Sender.AccountID != "web" || in.Sender.ChatID != "c1" || in.Content != "你好" {
 		t.Fatalf("入站消息不符合预期: %+v", in)
 	}
-	if in.Session != "ws_web_c1" {
-		t.Fatalf("会话标识不符合预期: %s", in.Session)
+	if in.Sender.Session != "ws_web_c1" {
+		t.Fatalf("会话标识不符合预期: %s", in.Sender.Session)
 	}
 	if in.ID == "" {
 		t.Fatal("应生成请求 ID")
@@ -138,10 +138,10 @@ func TestChatSendLocalePassedThrough(t *testing.T) {
 	if !ok || in == nil {
 		t.Fatal("未收到入站消息")
 	}
-	if in.Metadata[types.MetadataLocale] != "vi-VN" {
+	if in.Metadata.Map()[messages.MetaDataLocale] != "vi-VN" {
 		t.Fatalf("locale 应原样透传: %+v", in.Metadata)
 	}
-	if in.Metadata[types.MetadataNoHistory] != true {
+	if in.Metadata.Map()[messages.MetaDataNoHistory] != true {
 		t.Fatalf("带 locale 时 no_history 默认值不应丢失: %+v", in.Metadata)
 	}
 }
@@ -176,7 +176,7 @@ func TestChatSendPassesValidatedSkills(t *testing.T) {
 	}
 	defer sub.Close()
 
-	skill := types.Skill{
+	skill := messages.Skill{
 		Name:        "order-progress-analysis",
 		DisplayName: "订单进度分析",
 		Description: "查询订单进度",
@@ -186,7 +186,7 @@ func TestChatSendPassesValidatedSkills(t *testing.T) {
 	}
 	reg, hub := newTestRegistry(msgBus, fakeSkillAgents{
 		names:  []string{"codex"},
-		skills: map[string][]types.Skill{"codex": {skill}},
+		skills: map[string][]messages.Skill{"codex": {skill}},
 	})
 	c := newTestClient(hub)
 
@@ -222,14 +222,14 @@ func TestChatSendPassesSkillInSteerMessage(t *testing.T) {
 	}
 	defer sub.Close()
 
-	skill := types.Skill{
+	skill := messages.Skill{
 		Name:    "order-progress-analysis",
 		Path:    "/root/.codex/skills/order-progress-analysis/SKILL.md",
 		Enabled: true,
 	}
 	reg, hub := newTestRegistry(msgBus, fakeSkillAgents{
 		names:  []string{"codex"},
-		skills: map[string][]types.Skill{"codex": {skill}},
+		skills: map[string][]messages.Skill{"codex": {skill}},
 	})
 	c := newTestClient(hub)
 
@@ -265,14 +265,14 @@ func TestChatSendPassesSkillInSteerMessageWithoutSpace(t *testing.T) {
 	}
 	defer sub.Close()
 
-	skill := types.Skill{
+	skill := messages.Skill{
 		Name:    "order-progress-analysis",
 		Path:    "/root/.codex/skills/order-progress-analysis/SKILL.md",
 		Enabled: true,
 	}
 	reg, hub := newTestRegistry(msgBus, fakeSkillAgents{
 		names:  []string{"codex"},
-		skills: map[string][]types.Skill{"codex": {skill}},
+		skills: map[string][]messages.Skill{"codex": {skill}},
 	})
 	c := newTestClient(hub)
 
@@ -304,7 +304,7 @@ func TestChatSendRejectsSkillNotEnabledForAgent(t *testing.T) {
 
 	reg, hub := newTestRegistry(msgBus, fakeSkillAgents{
 		names: []string{"codex"},
-		skills: map[string][]types.Skill{
+		skills: map[string][]messages.Skill{
 			"codex": {{
 				Name:    "disabled-skill",
 				Path:    "/root/.codex/skills/disabled-skill/SKILL.md",
@@ -378,11 +378,11 @@ func TestChatSendIsolatesUsers(t *testing.T) {
 	if !ok || in == nil {
 		t.Fatal("未收到入站消息")
 	}
-	if in.Session != "ws_alice_c1" {
-		t.Fatalf("会话键应包含用户维度，实际 %s", in.Session)
+	if in.Sender.Session != "ws_alice_c1" {
+		t.Fatalf("会话键应包含用户维度，实际 %s", in.Sender.Session)
 	}
-	if in.AccountID != "alice" || in.SenderID != "alice" {
-		t.Fatalf("账号与发送者应为用户身份，实际 account=%s sender=%s", in.AccountID, in.SenderID)
+	if in.Sender.AccountID != "alice" || in.Sender.SenderID != "alice" {
+		t.Fatalf("账号与发送者应为用户身份，实际 account=%s sender=%s", in.Sender.AccountID, in.Sender.SenderID)
 	}
 }
 
@@ -429,11 +429,11 @@ func TestChatSendUsesClientChatID(t *testing.T) {
 	if !ok || in == nil {
 		t.Fatal("未收到入站消息")
 	}
-	if in.ChatID != "chat-from-hello" {
-		t.Fatalf("应沿用连接上的对话标识，实际 %s", in.ChatID)
+	if in.Sender.ChatID != "chat-from-hello" {
+		t.Fatalf("应沿用连接上的对话标识，实际 %s", in.Sender.ChatID)
 	}
-	if in.Session != "ws_alice_chat-from-hello" {
-		t.Fatalf("会话键不符合预期: %s", in.Session)
+	if in.Sender.Session != "ws_alice_chat-from-hello" {
+		t.Fatalf("会话键不符合预期: %s", in.Sender.Session)
 	}
 }
 
@@ -462,8 +462,8 @@ func TestChatSendSwitchesChatID(t *testing.T) {
 	if !ok || in == nil {
 		t.Fatal("未收到入站消息")
 	}
-	if in.ChatID != "chat-b" || in.Session != "ws_alice_chat-b" {
-		t.Fatalf("应切换到指定对话: chatID=%s session=%s", in.ChatID, in.Session)
+	if in.Sender.ChatID != "chat-b" || in.Sender.Session != "ws_alice_chat-b" {
+		t.Fatalf("应切换到指定对话: chatID=%s session=%s", in.Sender.ChatID, in.Sender.Session)
 	}
 	if c.ChatID() != "chat-b" {
 		t.Fatalf("连接上下文应更新为新对话，实际 %s", c.ChatID())
@@ -492,7 +492,7 @@ func TestChatSendRestoresSelectedThread(t *testing.T) {
 			ThreadID: "t-history",
 			Content:  "继续这个问题",
 			// metadata 里的 thread 标记不可信，必须以顶层校验后的 threadID 为准
-			Metadata: map[string]any{types.MetadataThreadID: "t-forged"},
+			Metadata: map[string]any{messages.MetaDataThreadID: "t-forged"},
 		})
 	reg.Dispatch(context.Background(), c, env)
 
@@ -502,8 +502,8 @@ func TestChatSendRestoresSelectedThread(t *testing.T) {
 	if !ok || in == nil {
 		t.Fatal("未收到入站消息")
 	}
-	if in.Session != "ws_web_c1" || in.ChatID != "c1" {
-		t.Fatalf("应从 thread 反推会话: session=%s chat=%s", in.Session, in.ChatID)
+	if in.Sender.Session != "ws_web_c1" || in.Sender.ChatID != "c1" {
+		t.Fatalf("应从 thread 反推会话: session=%s chat=%s", in.Sender.Session, in.Sender.ChatID)
 	}
 	if in.AgentName != "coder" {
 		t.Fatalf("应沿用 thread 的 agent，实际 %s", in.AgentName)

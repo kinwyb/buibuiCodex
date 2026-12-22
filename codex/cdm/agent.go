@@ -11,23 +11,25 @@ import (
 	"time"
 	"uuid"
 
-	"gitee.com/kinwyb/conv"
 	"github.com/kinwyb/buibuiCodex/codex"
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/codex/proc"
 	"github.com/kinwyb/buibuiCodex/codex/proc/docker"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 
 type codexTurn struct {
-	startTime      int64         //启动时间
-	lastUpdateTime int64         //最后消息时间
-	threadID       string        //线程ID
-	thread         *codex.Thread //启动的线程
-	turn           *codex.Turn   //启动的会话
-	state          *types.State  //消息状态
+	startTime      int64                //启动时间
+	lastUpdateTime int64                //最后消息时间
+	threadID       string               //线程ID
+	thread         *codex.Thread        //启动的线程
+	turn           *codex.Turn          //启动的会话
+	state          *common.AgentMessage //消息状态
 }
 
 type Agent struct {
@@ -88,7 +90,7 @@ func NewAgent(cfg *config.AgentConfig, historyTurnN int) *Agent {
 // SetRecoveryNotifier 注入管理器的事件出口。
 // 恢复 turn 不是由 Prompt 触发的，没有现成的调用方 EventHandler；
 // 这个出口让恢复过程仍然能像普通对话一样向用户推送事件。
-func (a *Agent) SetRecoveryNotifier(notify func(*types.Event)) {
+func (a *Agent) SetRecoveryNotifier(notify func(*messages.Event)) {
 	if a.recovery != nil {
 		a.recovery.SetNotifier(notify)
 	}
@@ -102,7 +104,7 @@ func (a *Agent) SetRecoveryGate(gate <-chan struct{}) {
 }
 
 // SetDelegationRecovery 注入数字分身恢复协调器，必须在放行恢复门闩之前调用。
-func (a *Agent) SetDelegationRecovery(rec types.DelegationRecovery) {
+func (a *Agent) SetDelegationRecovery(rec delegation.Recovery) {
 	if a.recovery != nil {
 		a.recovery.SetDelegationRecovery(rec)
 	}
@@ -145,8 +147,11 @@ func (a *Agent) AgentID() string {
 	return a.cfg.Name
 }
 
+// SetRawEventHandler 旧版 cdm.Agent 在 clientEvent 内直接落库原始事件，不通过回调转发。
+func (a *Agent) SetRawEventHandler(common.RawEventHandler) {}
+
 // Skills 返回该 Agent 的 Codex 实例实际加载的技能。
-func (a *Agent) Skills(ctx context.Context) ([]types.Skill, error) {
+func (a *Agent) Skills(ctx context.Context) ([]messages.Skill, error) {
 	// 走 initProcess：与 app-server 的连接断掉时先重建，
 	// 否则断线后每次拉技能都打在死连接上（broken pipe），刷新页面也救不回来。
 	if err := a.initProcess(); err != nil {
@@ -162,13 +167,13 @@ func (a *Agent) Skills(ctx context.Context) ([]types.Skill, error) {
 	if err != nil {
 		return nil, err
 	}
-	skills := make([]types.Skill, 0, len(items))
+	skills := make([]messages.Skill, 0, len(items))
 	for _, item := range items {
 		displayName := ""
 		if item.Interface != nil {
 			displayName = item.Interface.DisplayName
 		}
-		skills = append(skills, types.Skill{
+		skills = append(skills, messages.Skill{
 			Name:             item.Name,
 			DisplayName:      displayName,
 			Description:      item.Description,
@@ -196,7 +201,7 @@ func (a *Agent) Init() error {
 }
 
 // RegisterTool 注册工具函数
-func (a *Agent) RegisterTool(namespace string, desc string, tool ...types.Tool) {
+func (a *Agent) RegisterTool(namespace string, desc string, tool ...tools.Tool) {
 	var group *toolGroup
 	for _, t := range a.tools {
 		if t.nameSpace == namespace {
@@ -461,7 +466,7 @@ func (a *Agent) newThread(ctx context.Context, thread *codex.Thread, sessionID s
 }
 
 // Prompt 执行一个请求
-func (a *Agent) Prompt(ctx context.Context, state *types.State) error {
+func (a *Agent) Prompt(ctx context.Context, state *common.AgentMessage) error {
 	if err := a.beginTurn(); err != nil {
 		return err
 	}
@@ -498,19 +503,18 @@ func (a *Agent) Prompt(ctx context.Context, state *types.State) error {
 	}), codex.TurnStartWithApprovalPolicy(jsonRpc.Never))
 	var inputs []jsonRpc.InputItem
 	// 指定不需要历史记录，那就忽略历史记录
-	if state.Input != nil && state.Input.Metadata != nil && state.Input.Metadata[types.MetadataNoHistory] != nil {
-		noHistory := conv.ToBool(state.Input.Metadata[types.MetadataNoHistory])
-		if noHistory {
-			hisotryContent = ""
-		}
+	if state.Input != nil && state.Input.Metadata != nil && state.Input.Metadata.NoHistory() {
+		hisotryContent = ""
 	}
 	if hisotryContent != "" {
 		inputs = append(inputs, turn.BuildInputWithText(hisotryContent)...)
 	}
 	inputs = a.buildInput(turn, state.Input, inputs...)
 	// 回复语言指令放在最后一条：取值已在入口校验，回显侧按前缀过滤，不会出现在用户消息里
-	if locale, _ := state.Input.Metadata[types.MetadataLocale].(string); locale != "" {
-		inputs = turn.BuildInputWithText(jsonRpc.LocaleInputText(locale, types.LocaleLanguages[locale]), inputs...)
+	if state.Input != nil && state.Input.Metadata != nil {
+		if locale := state.Input.Metadata.Locale(); locale != "" {
+			inputs = turn.BuildInputWithText(jsonRpc.LocaleInputText(locale, messages.LocaleLanguages[locale]), inputs...)
+		}
 	}
 	err = turn.Start(ctx, inputs, opts...)
 	if err != nil {
@@ -550,9 +554,9 @@ func (a *Agent) Prompt(ctx context.Context, state *types.State) error {
 }
 
 // Approve 提交审批结果
-func (a *Agent) Approve(reqID any, approve jsonRpc.ApprovalDecision) error {
+func (a *Agent) Approve(reqID any, approve messages.ApprovalDecision) error {
 	approveResult := &jsonRpc.ApprovalResult{
-		Decision: approve,
+		Decision: jsonRpc.ApprovalDecision(approve),
 	}
 	err := a.client.Response(reqID, approveResult)
 	if err != nil {
@@ -575,7 +579,7 @@ func (a *Agent) AnswerUserInput(reqID any, answers map[string][]string) error {
 }
 
 // Steer 请求运行时添加附带信息
-func (a *Agent) Steer(ctx context.Context, state *types.State) error {
+func (a *Agent) Steer(ctx context.Context, state *common.AgentMessage) error {
 	a.epMu.Lock()
 	ct, ok := a.eps[state.SessionID]
 	a.epMu.Unlock()
@@ -594,7 +598,7 @@ func (a *Agent) Steer(ctx context.Context, state *types.State) error {
 	return nil
 }
 
-func (a *Agent) buildInput(turn *codex.Turn, message *types.InputMessage, inputs ...jsonRpc.InputItem) []jsonRpc.InputItem {
+func (a *Agent) buildInput(turn *codex.Turn, message *messages.InputMessage, inputs ...jsonRpc.InputItem) []jsonRpc.InputItem {
 	var result = inputs
 	for _, skill := range message.Skills {
 		result = turn.BuildInputWithSkill(skill.Name, skill.Path, result...)
@@ -603,7 +607,7 @@ func (a *Agent) buildInput(turn *codex.Turn, message *types.InputMessage, inputs
 		result = turn.BuildInputWithText(message.Content, result...)
 	}
 	for _, item := range message.Media {
-		if item.Type == types.MediaTypeImage {
+		if item.Type == messages.MediaTypeImage {
 			if item.URL != "" {
 				if strings.HasPrefix(item.URL, "http") {
 					result = turn.BuildInputWithImage(item.URL, result...)
@@ -613,15 +617,10 @@ func (a *Agent) buildInput(turn *codex.Turn, message *types.InputMessage, inputs
 			} else if item.Base64 != "" {
 				result = turn.BuildInputWithImage("data:"+item.MimeType+";base64,"+item.Base64, result...)
 			}
-		} else if item.Type == types.MediaTypeFile {
+		} else if item.Type == messages.MediaTypeFile {
 			// metadata 可能为空：外部渠道未必填 filename，缺了就按路径末段或随机名兜底。
 			// 这里不能直接做 .(string) 单值断言——值不存在时会 panic，整轮对话直接断掉。
-			filename := ""
-			if item.Metadata != nil {
-				if v, ok := item.Metadata["filename"].(string); ok {
-					filename = v
-				}
-			}
+			filename := item.Metadata.FileName()
 			if filename == "" && item.URL != "" && !strings.HasPrefix(item.URL, "http") {
 				filename = filepath.Base(item.URL)
 			}

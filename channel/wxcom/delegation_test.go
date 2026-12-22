@@ -8,19 +8,19 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/channel"
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type fakeWxDelegator struct {
-	req types.DelegationRequest
+	req messages.DelegationRequest
 }
 
-func (f *fakeWxDelegator) Delegate(_ context.Context, req types.DelegationRequest) (*types.DelegationResult, error) {
+func (f *fakeWxDelegator) Delegate(_ context.Context, req messages.DelegationRequest) (*messages.DelegationResult, error) {
 	f.req = req
-	return &types.DelegationResult{AckText: "已转给在线数字分身"}, nil
+	return &messages.DelegationResult{AckText: "已转给在线数字分身"}, nil
 }
 
-func (f *fakeWxDelegator) CancelLatest(context.Context, types.ExecutorType, types.DelegationOrigin) (bool, error) {
+func (f *fakeWxDelegator) CancelLatest(context.Context, messages.ExecutorType, messages.DelegationOrigin) (bool, error) {
 	return false, nil
 }
 
@@ -89,9 +89,9 @@ func TestWxComMergedMediaIsDelegatedAsOneInput(t *testing.T) {
 	delegator := &fakeWxDelegator{}
 	sender := &fakeWxTextSender{}
 	c := newWxInboundTestChannel(t, delegator, sender)
-	pending := &types.InputMessage{
-		Media: []types.Media{{
-			Type: types.MediaTypeFile,
+	pending := &messages.InputMessage{
+		Media: []messages.Media{{
+			Type: messages.MediaTypeFile,
 			URL:  "/tmp/报价.xlsx",
 		}},
 	}
@@ -158,7 +158,7 @@ func TestWxComMixedImageIsDelegatedWithText(t *testing.T) {
 	}
 
 	if delegator.req.Content != "分析这张图" || len(delegator.req.Media) != 1 ||
-		delegator.req.Media[0].Type != types.MediaTypeImage ||
+		delegator.req.Media[0].Type != messages.MediaTypeImage ||
 		delegator.req.Media[0].URL != "https://example.com/chart.png" {
 		t.Fatalf("图文混排应带图片整体委派: %+v", delegator.req)
 	}

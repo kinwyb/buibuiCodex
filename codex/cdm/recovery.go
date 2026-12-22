@@ -12,7 +12,9 @@ import (
 	"github.com/kinwyb/buibuiCodex/codex"
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 
 const (
@@ -35,11 +37,11 @@ const (
 type turnRecovery struct {
 	agent  *Agent
 	store  db.ISession
-	notify func(*types.Event)
+	notify func(*messages.Event)
 
 	// gate 关闭前不扫描待恢复对话：数字分身恢复依赖 ws/runner 链路先就绪。
 	gate          <-chan struct{}
-	delegationRec types.DelegationRecovery
+	delegationRec delegation.Recovery
 	trackSession  func(sessionID, agentID string, active bool)
 
 	// resumeThread/reconcileRun 做成函数依赖，便于单测在不启动 Docker 和
@@ -84,7 +86,7 @@ func newTurnRecovery(agent *Agent, store db.ISession) *turnRecovery {
 	return r
 }
 
-func (r *turnRecovery) SetNotifier(notify func(*types.Event)) {
+func (r *turnRecovery) SetNotifier(notify func(*messages.Event)) {
 	if r == nil {
 		return
 	}
@@ -104,7 +106,7 @@ func (r *turnRecovery) SetGate(gate <-chan struct{}) {
 }
 
 // SetDelegationRecovery 注入数字分身恢复协调器，必须在放行 gate 之前调用。
-func (r *turnRecovery) SetDelegationRecovery(rec types.DelegationRecovery) {
+func (r *turnRecovery) SetDelegationRecovery(rec delegation.Recovery) {
 	if r == nil {
 		return
 	}
@@ -489,8 +491,8 @@ func (r *turnRecovery) startContinuation(row db.SessionTurn, thread *codex.Threa
 		// 数字分身结果回发依赖它把任务从活动集合收敛并回复来源渠道。
 		if state.EventHandler != nil {
 			out := state.BuildEvent()
-			out.Type = types.EventFinished
-			out.Message = &types.Message{Role: types.RoleSystem}
+			out.Type = messages.EventFinished
+			out.Message = &messages.Message{Role: messages.RoleSystem}
 			state.EventHandler(out)
 		}
 		return
@@ -509,31 +511,32 @@ func (r *turnRecovery) startContinuation(row db.SessionTurn, thread *codex.Threa
 	}
 	if !errors.Is(runErr, errAgentStopping) && state.EventHandler != nil {
 		out := state.BuildEvent()
-		out.Type = types.EventError
+		out.Type = messages.EventError
 		out.Terminal = true
-		out.Message = &types.Message{Role: types.RoleSystem, Content: "恢复执行失败：" + message}
+		out.Message = &messages.Message{Role: messages.RoleSystem, Content: "恢复执行失败：" + message}
 		state.EventHandler(out)
 	}
 }
 
-func (r *turnRecovery) buildState(row db.SessionTurn) *types.State {
-	input := &types.InputMessage{
+func (r *turnRecovery) buildState(row db.SessionTurn) *common.AgentMessage {
+	input := &messages.InputMessage{
 		ID:        row.ReqID,
-		Session:   row.SessionID,
+		Sender:    &messages.Sender{Session: row.SessionID},
 		Content:   row.Question,
 		AgentName: r.agent.AgentID(),
+		Metadata:  messages.NewMetaData(),
 		Timestamp: time.Now(),
 	}
 	if session := r.store.SessionQueryByID(context.Background(), row.SessionID); session != nil {
-		input.Channel = session.Channel
-		input.AccountID = session.AccountID
-		input.ChatID = session.ChatID
-		input.SenderID = session.UserID
+		input.Sender.Channel = session.Channel
+		input.Sender.AccountID = session.AccountID
+		input.Sender.ChatID = session.ChatID
+		input.Sender.SenderID = session.UserID
 	}
 	if d := delegationOfRow(row); d != nil {
 		input.Delegation = d
 	}
-	state := types.NewState(input)
+	state := common.NewAgentMessage(input)
 	r.mu.Lock()
 	notify := r.notify
 	r.mu.Unlock()
@@ -568,11 +571,11 @@ func (r *turnRecovery) failRecovery(row db.SessionTurn, err error, attempt int) 
 }
 
 // delegationOfRow 解析持久化的数字分身委派上下文，普通对话返回 nil。
-func delegationOfRow(row db.SessionTurn) *types.DelegationContext {
+func delegationOfRow(row db.SessionTurn) *messages.DelegationContext {
 	if row.Delegation == "" {
 		return nil
 	}
-	var d types.DelegationContext
+	var d messages.DelegationContext
 	if err := json.Unmarshal([]byte(row.Delegation), &d); err != nil {
 		slog.Warn("解析数字分身委派上下文失败", "reqID", row.ReqID, "error", err.Error())
 		return nil
@@ -581,12 +584,12 @@ func delegationOfRow(row db.SessionTurn) *types.DelegationContext {
 }
 
 // resumeDelegation 在启动恢复 continuation 前确保数字分身执行器在线并恢复结果回发跟踪。
-func (r *turnRecovery) resumeDelegation(state *types.State, row db.SessionTurn) error {
+func (r *turnRecovery) resumeDelegation(state *common.AgentMessage, row db.SessionTurn) error {
 	d := state.Input.Delegation
 	if d == nil {
 		return nil
 	}
-	if d.Executor != "" && d.Executor != types.ExecutorWeb {
+	if d.Executor != "" && d.Executor != messages.ExecutorWeb {
 		return fmt.Errorf("不支持的委派执行器 %s", d.Executor)
 	}
 	r.mu.Lock()
@@ -595,13 +598,16 @@ func (r *turnRecovery) resumeDelegation(state *types.State, row db.SessionTurn) 
 	if rec == nil {
 		return errors.New("数字分身恢复未启用")
 	}
-	userID := state.Input.AccountID
-	if userID == "" {
-		userID = state.Input.SenderID
+	userID := ""
+	if state.Input.Sender != nil {
+		userID = state.Input.Sender.AccountID
+		if userID == "" {
+			userID = state.Input.Sender.SenderID
+		}
 	}
 	ctx, cancel := r.operationContext(2 * time.Minute)
 	defer cancel()
-	updated, err := rec.ResumeDelegation(ctx, types.DelegationResumeRequest{
+	updated, err := rec.ResumeDelegation(ctx, delegation.ResumeRequest{
 		ReqID:      row.ReqID,
 		SessionID:  row.SessionID,
 		UserID:     userID,
@@ -616,16 +622,16 @@ func (r *turnRecovery) resumeDelegation(state *types.State, row db.SessionTurn) 
 }
 
 // replyDelegation 把恢复结果或失败原因回发数字分身来源渠道。
-func (r *turnRecovery) replyDelegation(origin types.DelegationOrigin, content string) {
+func (r *turnRecovery) replyDelegation(origin *messages.DelegationOrigin, content string) {
 	r.mu.Lock()
 	rec := r.delegationRec
 	r.mu.Unlock()
-	if rec == nil || origin.Channel == "" {
+	if rec == nil || origin == nil || origin.Channel == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := rec.ReplyDelegation(ctx, origin, content); err != nil {
+	if err := rec.ReplyDelegation(ctx, *origin, content); err != nil {
 		slog.Warn("回发数字分身恢复结果失败", "channel", origin.Channel, "error", err.Error())
 	}
 }

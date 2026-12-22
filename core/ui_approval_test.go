@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestUIActionApprovalGateResolve(t *testing.T) {
@@ -40,21 +40,21 @@ func TestUIActionApprovalGateResolve(t *testing.T) {
 		done <- outcome{decision: decision, err: waitErr}
 	}()
 
-	var event *types.Event
+	var event *messages.Event
 	select {
 	case event = <-sub.Channel:
 	case <-time.After(time.Second):
 		t.Fatal("等待审批事件超时")
 	}
-	if event == nil || event.Type != types.EventApproval || event.Message == nil {
+	if event == nil || event.Type != messages.EventApproval || event.Message == nil {
 		t.Fatalf("应发布 approval 事件，实际 %+v", event)
 	}
 	id := fmt.Sprint(event.Message.ApprovalID)
 	if id == "" {
 		t.Fatal("审批事件缺少 approval.id")
 	}
-	if event.SessionID != "ws_u1_twin_v1" {
-		t.Fatalf("审批事件会话错误: %s", event.SessionID)
+	if event.SessionID() != "ws_u1_twin_v1" {
+		t.Fatalf("审批事件会话错误: %s", event.SessionID())
 	}
 
 	// 跨会话的审批必须被拒绝，不能把决定送到别的会话
@@ -93,7 +93,7 @@ func TestUIActionApprovalGateRoutesDelegatedApprovalToOrigin(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	origin := &types.DelegationOrigin{
+	origin := &messages.DelegationOrigin{
 		Channel:   "wxcom:work",
 		AccountID: "bot-1",
 		ChatID:    "wx-u1",
@@ -114,13 +114,13 @@ func TestUIActionApprovalGateRoutesDelegatedApprovalToOrigin(t *testing.T) {
 		done <- decision
 	}()
 
-	var event *types.Event
+	var event *messages.Event
 	select {
 	case event = <-sub.Channel:
 	case <-time.After(time.Second):
 		t.Fatal("等待审批事件超时")
 	}
-	if event.Channel != origin.Channel || event.ChatID != origin.ChatID || event.SenderID != origin.SenderID {
+	if event.Sender.Channel != origin.Channel || event.Sender.ChatID != origin.ChatID || event.Sender.SenderID != origin.SenderID {
 		t.Fatalf("审批事件应投递到来源渠道: %+v", event)
 	}
 	id := fmt.Sprint(event.Message.ApprovalID)

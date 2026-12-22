@@ -6,40 +6,33 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // collector 收集落地顺序，便于断言「增量在前、关键帧在后」
 type collector struct {
 	mu     sync.Mutex
-	events []*types.Event
+	events []*messages.Event
 }
 
-func (c *collector) emit(event *types.Event) {
+func (c *collector) emit(event *messages.Event) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.events = append(c.events, event)
 }
 
-func (c *collector) snapshot() []*types.Event {
+func (c *collector) snapshot() []*messages.Event {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]*types.Event(nil), c.events...)
+	return append([]*messages.Event(nil), c.events...)
 }
 
-func deltaEvent(eventID, text string) *types.Event {
-	return &types.Event{
-		SessionID: "s1",
-		ReqID:     "r1",
-		EventID:   eventID,
-		Type:      types.EventMessageDelta,
-		Channel:   "ws",
-		Message:   &types.Message{Role: types.RoleAssistant, Content: text, IsDetla: true},
-	}
+func deltaEvent(eventID, text string) *messages.Event {
+	return &messages.Event{ReqID: "r1", EventID: eventID, Type: messages.EventMessageDelta, Message: &messages.Message{Role: messages.RoleAssistant, Content: text, IsDetla: true}, Sender: &messages.Sender{Session: "s1", Channel: "ws"}}
 }
 
-func startedCoalescer(cfg CoalesceConfig, emit func(*types.Event)) (*deltaCoalescer, context.CancelFunc) {
+func startedCoalescer(cfg CoalesceConfig, emit func(*messages.Event)) (*deltaCoalescer, context.CancelFunc) {
 	cfg.Enabled = true
 	if cfg.Interval <= 0 {
 		cfg.Interval = time.Hour // 测试里不靠定时器驱动，显式 flush
@@ -82,19 +75,14 @@ func TestCoalesceFlushesBeforeBoundaryFrame(t *testing.T) {
 	defer stop()
 
 	co.Push(deltaEvent("item-1", "生产"))
-	co.Push(&types.Event{
-		SessionID: "s1", ReqID: "r1", EventID: "item-1",
-		Type:    types.EventMessageCompleted,
-		Channel: "ws",
-		Message: &types.Message{Role: types.RoleAssistant, Content: "生产进度如何"},
-	})
+	co.Push(&messages.Event{ReqID: "r1", EventID: "item-1", Type: messages.EventMessageCompleted, Message: &messages.Message{Role: messages.RoleAssistant, Content: "生产进度如何"}, Sender: &messages.Sender{Session: "s1", Channel: "ws"}})
 	co.flushAll()
 
 	got := c.snapshot()
 	if len(got) != 2 {
 		t.Fatalf("应为「合并帧 + completed 帧」两帧，实际 %d", len(got))
 	}
-	if got[0].Type != types.EventMessageDelta || got[1].Type != types.EventMessageCompleted {
+	if got[0].Type != messages.EventMessageDelta || got[1].Type != messages.EventMessageCompleted {
 		t.Fatalf("顺序不符: %s -> %s", got[0].Type, got[1].Type)
 	}
 	if len(co.segs) != 0 {
@@ -109,12 +97,7 @@ func TestCoalesceKeepsSegmentsSeparate(t *testing.T) {
 	defer stop()
 
 	co.Push(deltaEvent("msg-1", "答案"))
-	co.Push(&types.Event{
-		SessionID: "s1", ReqID: "r1", EventID: "think-1",
-		Type:    types.EventReasoningDelta,
-		Channel: "ws",
-		Message: &types.Message{Role: types.RoleAssistant, ReasoningContent: "先看订单", IsDetla: true},
-	})
+	co.Push(&messages.Event{ReqID: "r1", EventID: "think-1", Type: messages.EventReasoningDelta, Message: &messages.Message{Role: messages.RoleAssistant, ReasoningContent: "先看订单", IsDetla: true}, Sender: &messages.Sender{Session: "s1", Channel: "ws"}})
 	co.Push(deltaEvent("msg-1", "A"))
 	co.flushAll()
 
@@ -172,12 +155,7 @@ func TestCoalescePassesThroughNonTextDelta(t *testing.T) {
 	defer stop()
 
 	co.Push(deltaEvent("item-1", "先"))
-	co.Push(&types.Event{
-		SessionID: "s1", ReqID: "r1", EventID: "item-1",
-		Type:    types.EventMessageDelta,
-		Channel: "ws",
-		Message: &types.Message{Role: types.RoleAssistant, Content: "后", Media: []types.Media{{Type: "image"}}},
-	})
+	co.Push(&messages.Event{ReqID: "r1", EventID: "item-1", Type: messages.EventMessageDelta, Message: &messages.Message{Role: messages.RoleAssistant, Content: "后", Media: []messages.Media{{Type: "image"}}}, Sender: &messages.Sender{Session: "s1", Channel: "ws"}})
 	co.flushAll()
 
 	got := c.snapshot()

@@ -10,9 +10,10 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/delegation"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/server"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	delegationtypes "github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 
 // ExecutorOptions 是数字分身 runner 执行器包装的依赖。
@@ -51,7 +52,7 @@ func NewExecutor(opts ExecutorOptions) *Executor {
 }
 
 // Delegate 优先复用在线执行器，否则按需打开 runner 页面并等待就绪。
-func (e *Executor) Delegate(ctx context.Context, req types.DelegationRequest) (*types.DelegationResult, error) {
+func (e *Executor) Delegate(ctx context.Context, req messages.DelegationRequest) (*messages.DelegationResult, error) {
 	if !e.opts.Web.DelegationEnabled() {
 		return nil, delegation.ErrDelegationDisabled
 	}
@@ -70,7 +71,7 @@ func (e *Executor) Delegate(ctx context.Context, req types.DelegationRequest) (*
 // ensure 按用户合并并发的拉起流程，等待方按自身 ctx 退出。
 // reuseRunner 为 true 时优先复用 runner 里已存在的页面（恢复场景），
 // 否则直接打开新页面刷新 token 与模式（新委派场景）。
-func (e *Executor) ensure(ctx context.Context, userID string, mode types.DelegationMode, reuseRunner bool) (conn.ExecutorBinding, error) {
+func (e *Executor) ensure(ctx context.Context, userID string, mode messages.DelegationMode, reuseRunner bool) (conn.ExecutorBinding, error) {
 	e.ensureMu.Lock()
 	call, ok := e.ensuring[userID]
 	if !ok {
@@ -95,7 +96,7 @@ func (e *Executor) ensure(ctx context.Context, userID string, mode types.Delegat
 	}
 }
 
-func (e *Executor) runEnsure(ctx context.Context, userID string, mode types.DelegationMode, reuseRunner bool, call *ensureCall) {
+func (e *Executor) runEnsure(ctx context.Context, userID string, mode messages.DelegationMode, reuseRunner bool, call *ensureCall) {
 	binding, err := e.openOrReuse(ctx, userID, mode, reuseRunner)
 
 	e.ensureMu.Lock()
@@ -106,7 +107,7 @@ func (e *Executor) runEnsure(ctx context.Context, userID string, mode types.Dele
 	e.ensureMu.Unlock()
 }
 
-func (e *Executor) openOrReuse(ctx context.Context, userID string, mode types.DelegationMode, reuseRunner bool) (conn.ExecutorBinding, error) {
+func (e *Executor) openOrReuse(ctx context.Context, userID string, mode messages.DelegationMode, reuseRunner bool) (conn.ExecutorBinding, error) {
 	ctx = context.WithoutCancel(ctx)
 	if reuseRunner {
 		sessions, err := e.opts.Client.Sessions(ctx)
@@ -177,12 +178,12 @@ func hasRunnerSession(sessions []SessionInfo, userID string) bool {
 
 // ResumeDelegation 在服务重启后恢复数字分身任务：确保执行器在线（优先复用 runner 已有页面），
 // 并把任务重新纳入结果回发跟踪。
-func (e *Executor) ResumeDelegation(ctx context.Context, req types.DelegationResumeRequest) (types.DelegationContext, error) {
+func (e *Executor) ResumeDelegation(ctx context.Context, req delegationtypes.ResumeRequest) (messages.DelegationContext, error) {
 	if !e.opts.Web.DelegationEnabled() {
-		return types.DelegationContext{}, delegation.ErrDelegationDisabled
+		return messages.DelegationContext{}, delegation.ErrDelegationDisabled
 	}
-	if req.Delegation.Executor != "" && req.Delegation.Executor != types.ExecutorWeb {
-		return types.DelegationContext{}, delegation.ErrExecutorUnavailable
+	if req.Delegation.Executor != "" && req.Delegation.Executor != messages.ExecutorWeb {
+		return messages.DelegationContext{}, delegation.ErrExecutorUnavailable
 	}
 	binding, err := e.ensure(ctx, req.UserID, req.Delegation.Mode, true)
 	if errors.Is(err, errActiveExecutor) {
@@ -191,10 +192,10 @@ func (e *Executor) ResumeDelegation(ctx context.Context, req types.DelegationRes
 		}
 	}
 	if err != nil {
-		return types.DelegationContext{}, err
+		return messages.DelegationContext{}, err
 	}
-	if req.Delegation.Mode == types.DelegationModeAction && types.DelegationMode(binding.Mode) != types.DelegationModeAction {
-		return types.DelegationContext{}, delegation.ErrExecutorModeUnsupported
+	if req.Delegation.Mode == messages.DelegationModeAction && messages.DelegationMode(binding.Mode) != messages.DelegationModeAction {
+		return messages.DelegationContext{}, delegation.ErrExecutorModeUnsupported
 	}
 	d := req.Delegation
 	d.TargetID = binding.TargetID
@@ -203,7 +204,7 @@ func (e *Executor) ResumeDelegation(ctx context.Context, req types.DelegationRes
 }
 
 // ReplyDelegation 把无需继续执行的任务结果或失败原因回发来源渠道。
-func (e *Executor) ReplyDelegation(ctx context.Context, origin types.DelegationOrigin, content string) error {
+func (e *Executor) ReplyDelegation(ctx context.Context, origin messages.DelegationOrigin, content string) error {
 	replyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.opts.RequestTimeout)
 	defer cancel()
 	return e.opts.Web.SendDelegationReply(replyCtx, origin, content)
@@ -219,6 +220,6 @@ func (e *Executor) closeWithTimeout(userID, reason string) {
 }
 
 // CancelLatest 透传到现有 Web 委派链路。
-func (e *Executor) CancelLatest(ctx context.Context, origin types.DelegationOrigin) (bool, error) {
+func (e *Executor) CancelLatest(ctx context.Context, origin messages.DelegationOrigin) (bool, error) {
 	return e.opts.Web.CancelLatest(ctx, origin)
 }

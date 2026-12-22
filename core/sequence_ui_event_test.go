@@ -4,7 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type uiEventSequenceHandler struct {
@@ -12,27 +13,29 @@ type uiEventSequenceHandler struct {
 	busy    int
 }
 
-func (h *uiEventSequenceHandler) messageHandler(context.Context, *types.State) {}
+func (h *uiEventSequenceHandler) messageHandler(context.Context, *common.AgentMessage) {}
 
-func (h *uiEventSequenceHandler) busyNotification(context.Context, *types.InputMessage, bool) {
+func (h *uiEventSequenceHandler) busyNotification(context.Context, *messages.InputMessage, bool) {
 	h.busy++
 }
 
 func (h *uiEventSequenceHandler) log(context.Context, string, string, string) {}
 
-func (h *uiEventSequenceHandler) agentSteer(context.Context, *types.State) {}
+func (h *uiEventSequenceHandler) agentSteer(context.Context, *common.AgentMessage) {}
 
-func (h *uiEventSequenceHandler) agentUIEventSteer(context.Context, *types.State) bool {
+func (h *uiEventSequenceHandler) agentUIEventSteer(context.Context, *common.AgentMessage) bool {
 	return h.steered
 }
 
-func newUIEventState() *types.State {
-	return types.NewState(&types.InputMessage{
-		ID:        "req-ui",
-		Session:   "ws_u1_c1",
-		AccountID: "u1",
-		SenderID:  "u1",
-		Content:   `<ui_events>{"v":1,"events":[{"ts":1,"view":"V1","event":"selection.change"}]}</ui_events>`,
+func newUIEventState() *common.AgentMessage {
+	return common.NewAgentMessage(&messages.InputMessage{
+		Sender: &messages.Sender{
+			Session:   "ws_u1_c1",
+			AccountID: "u1",
+			SenderID:  "u1",
+		},
+		ID:      "req-ui",
+		Content: `<ui_events>{"v":1,"events":[{"ts":1,"view":"V1","event":"selection.change"}]}</ui_events>`,
 	})
 }
 
@@ -42,7 +45,7 @@ func TestUIEventSteersRunningTurn(t *testing.T) {
 		ctx:             context.Background(),
 		handler:         handler,
 		runningSessions: map[string]string{"ws_u1_c1": "req-1"},
-		pendingMessages: make(map[string][]*types.State),
+		pendingMessages: make(map[string][]*common.AgentMessage),
 	}
 	seq.handleInboundMessage(newUIEventState())
 	if len(seq.pendingMessages) != 0 {
@@ -56,7 +59,7 @@ func TestUIEventSteerFailureQueuesWithoutBusyNotice(t *testing.T) {
 		ctx:             context.Background(),
 		handler:         handler,
 		runningSessions: map[string]string{"ws_u1_c1": "req-1"},
-		pendingMessages: make(map[string][]*types.State),
+		pendingMessages: make(map[string][]*common.AgentMessage),
 	}
 	seq.handleInboundMessage(newUIEventState())
 	if len(seq.pendingMessages["ws_u1_c1"]) != 1 {

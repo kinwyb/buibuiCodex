@@ -8,7 +8,7 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type staticTaskStore struct {
@@ -46,11 +46,11 @@ func (s *flakyTaskStore) Save(ctx context.Context, task *db.Task) error {
 }
 
 type recordingRouter struct {
-	msg *types.InputMessage
+	msg *messages.InputMessage
 	err error
 }
 
-func (r *recordingRouter) PublishInbound(_ context.Context, msg *types.InputMessage) error {
+func (r *recordingRouter) PublishInbound(_ context.Context, msg *messages.InputMessage) error {
 	r.msg = msg
 	return r.err
 }
@@ -76,19 +76,19 @@ func TestScheduledTaskDeliversThroughChannelRouter(t *testing.T) {
 	if router.msg == nil {
 		t.Fatal("定时消息没有进入渠道入站链路")
 	}
-	if router.msg.ChatType != types.ChatTypeDirect {
-		t.Fatalf("chat type = %q, want %q", router.msg.ChatType, types.ChatTypeDirect)
+	if router.msg.Sender.ChatType != messages.ChatTypeDirect {
+		t.Fatalf("chat type = %q, want %q", router.msg.Sender.ChatType, messages.ChatTypeDirect)
 	}
-	if router.msg.Channel != "wxcom:bot" || router.msg.AccountID != "bot" {
-		t.Fatalf("channel fields = %q/%q", router.msg.Channel, router.msg.AccountID)
+	if router.msg.Sender.Channel != "wxcom:bot" || router.msg.Sender.AccountID != "bot" {
+		t.Fatalf("channel fields = %q/%q", router.msg.Sender.Channel, router.msg.Sender.AccountID)
 	}
-	if router.msg.SenderID != "user-1" || router.msg.ChatID != "room-1" {
-		t.Fatalf("sender/chat = %q/%q", router.msg.SenderID, router.msg.ChatID)
+	if router.msg.Sender.SenderID != "user-1" || router.msg.Sender.ChatID != "room-1" {
+		t.Fatalf("sender/chat = %q/%q", router.msg.Sender.SenderID, router.msg.Sender.ChatID)
 	}
 	if router.msg.Content != "查询今日订单" {
 		t.Fatalf("content = %q", router.msg.Content)
 	}
-	if router.msg.Metadata[types.MetadataScheduledTaskID] != "task-1" {
+	if router.msg.Metadata.Map()[messages.MetaDataTaskID] != "task-1" {
 		t.Fatalf("scheduled task metadata = %#v", router.msg.Metadata)
 	}
 }
@@ -148,7 +148,7 @@ func TestScheduledTaskFallsBackToBusWithoutRouter(t *testing.T) {
 	if !ok || msg == nil {
 		t.Fatal("未注入路由时定时消息应退回消息总线")
 	}
-	if msg.Content != "兜底投递" || msg.ChatType != types.ChatTypeDirect {
+	if msg.Content != "兜底投递" || msg.Sender.ChatType != messages.ChatTypeDirect {
 		t.Fatalf("fallback message = %#v", msg)
 	}
 }

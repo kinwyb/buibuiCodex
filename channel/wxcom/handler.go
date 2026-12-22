@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // MessageHandler 消息处理器
@@ -173,44 +173,45 @@ func (h *MessageHandler) ParseEvent(frame *WsFrame) (*WsEvent, error) {
 }
 
 // ConvertToInbound 将WsMessage转换为bus.InboundMessage
-func (h *MessageHandler) ConvertToInbound(msg *WsMessage, channelName, accountID string) *types.InputMessage {
-	chatType := types.ChatType("")
+func (h *MessageHandler) ConvertToInbound(msg *WsMessage, channelName, accountID string) *messages.InputMessage {
+	chatType := messages.ChatType("")
 	switch msg.ChatType {
 	case "single":
-		chatType = types.ChatTypeDirect
+		chatType = messages.ChatTypeDirect
 	case "group":
-		chatType = types.ChatTypeGroup
+		chatType = messages.ChatTypeGroup
 	}
-	inbound := &types.InputMessage{
-		ID:        msg.Frame.Headers["req_id"],
-		Channel:   channelName,
-		AccountID: accountID,
-		SenderID:  msg.UserID,
-		ChatID:    msg.ChatID,
-		ChatType:  chatType,
+	inbound := &messages.InputMessage{
+		ID: msg.Frame.Headers["req_id"],
+		Sender: &messages.Sender{
+			Channel:   channelName,
+			AccountID: accountID,
+			SenderID:  msg.UserID,
+			ChatID:    msg.ChatID,
+			ChatType:  chatType,
+		},
 		Content:   strings.TrimSpace(msg.Content),
-		//StreamingMode: bus.StreamingModeAccumulate, // 企业微信需要累积内容
 		Timestamp: msg.MsgTime,
-		Metadata:  make(map[string]any),
+		Metadata:  messages.NewMetaData(),
 	}
 
 	// 设置消息类型
-	inbound.Metadata["wx_msgtype"] = msg.MsgType
+	inbound.Metadata.SetValue("wx_msgtype", msg.MsgType)
 
 	// 处理媒体
 	for _, item := range msg.Media {
-		media := types.Media{
+		media := messages.Media{
 			URL:      item.URL,
-			Metadata: make(map[string]any),
+			Metadata: messages.NewMediaMetaData(),
 		}
 		if item.AesKey != "" {
-			media.Metadata["aeskey"] = item.AesKey
+			media.Metadata.SetAesKey(item.AesKey)
 		}
 		switch item.Type {
 		case MsgTypeImage:
-			media.Type = types.MediaTypeImage
+			media.Type = messages.MediaTypeImage
 		case MsgTypeFile:
-			media.Type = types.MediaTypeFile
+			media.Type = messages.MediaTypeFile
 		default:
 			continue
 		}
@@ -219,12 +220,12 @@ func (h *MessageHandler) ConvertToInbound(msg *WsMessage, channelName, accountID
 
 	// 保存原始req_id
 	if msg.Frame.Headers != nil {
-		inbound.Metadata["req_id"] = msg.Frame.Headers["req_id"]
+		inbound.Metadata.SetRequestID(msg.Frame.Headers["req_id"])
 	}
 
-	mediaKey := fmt.Sprintf("%s_%s_%s_%s", inbound.Channel, inbound.AccountID, inbound.ChatID, inbound.SenderID)
+	mediaKey := fmt.Sprintf("%s_%s_%s_%s", inbound.Sender.Channel, inbound.Sender.AccountID, inbound.Sender.ChatID, inbound.Sender.SenderID)
 	if mediaData, ok := h.mediaMsgStore.LoadAndDelete(mediaKey); ok {
-		oldIn := mediaData.(*types.InputMessage)
+		oldIn := mediaData.(*messages.InputMessage)
 		inbound.Media = append(inbound.Media, oldIn.Media...)
 	}
 	if inbound.Content == "" { //没有内容的的消息忽略
@@ -312,7 +313,7 @@ func (h *MessageHandler) BuildSendMessage(chatID string, body map[string]any) ma
 }
 
 // ConvertOutboundToReply 将bus.OutboundMessage转换为回复消息
-func (h *MessageHandler) ConvertOutboundToReply(outbound *types.Message, streamID string) map[string]any {
+func (h *MessageHandler) ConvertOutboundToReply(outbound *messages.Message, streamID string) map[string]any {
 	if outbound.IsDetla {
 		// 使用流式回复格式
 		return h.BuildStreamReply(streamID, outbound.ReasoningContent, outbound.Content, true, nil, nil)

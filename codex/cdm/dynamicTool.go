@@ -8,13 +8,14 @@ import (
 	"strings"
 
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 )
 
 type toolGroup struct {
 	nameSpace string
 	spaceDesc string
-	tools     []types.Tool
+	tools     []tools.Tool
 }
 
 func (t *toolGroup) ToDynamicTool() *jsonRpc.DynamicTool {
@@ -30,7 +31,7 @@ func (t *toolGroup) ToDynamicTool() *jsonRpc.DynamicTool {
 			Name:         tool.Name(),
 			Description:  tool.Description() + "【注意】调用时请指定正确的命名空间[" + ret.Name + "]",
 			DeferLoading: false,
-			InputSchema:  tool.Parameters(),
+			InputSchema:  toolInputSchema(tool.Parameters()),
 		}
 		ret.Tools = append(ret.Tools, dt)
 	}
@@ -50,7 +51,7 @@ func (a *Agent) dynamicTools() []jsonRpc.DynamicTool {
 	return ret
 }
 
-func (a *Agent) dynamicToolDo(state *types.State, call *jsonRpc.ToolCall) (*jsonRpc.ToolResponse, error) {
+func (a *Agent) dynamicToolDo(state *common.AgentMessage, call *jsonRpc.ToolCall) (*jsonRpc.ToolResponse, error) {
 	slog.Info("dynamic tool do :" + call.Tool + " => " + call.CallId)
 	var tGroup *toolGroup
 	for _, toolNs := range a.tools {
@@ -79,10 +80,10 @@ func (a *Agent) dynamicToolDo(state *types.State, call *jsonRpc.ToolCall) (*json
 				return nil, err
 			}
 			inputItems := make([]jsonRpc.InputItem, 0)
-			if result.Content != "" {
+			if result != "" {
 				inputItems = append(inputItems, jsonRpc.InputItem{
 					Type: "inputText",
-					Text: result.Content,
+					Text: result,
 				})
 			}
 			return &jsonRpc.ToolResponse{
@@ -107,4 +108,22 @@ func (a *Agent) dynamicToolDo(state *types.State, call *jsonRpc.ToolCall) (*json
 			},
 		},
 	}, errors.New(errMsg)
+}
+
+// toolInputSchema 把新版 tools.ToolInput 转成 codex 协议的 inputSchema。
+func toolInputSchema(in tools.ToolInput) jsonRpc.ToolInput {
+	out := jsonRpc.ToolInput{
+		Type:     in.Type,
+		Required: in.Required,
+	}
+	if len(in.Properties) > 0 {
+		out.Properties = make(map[string]jsonRpc.ToolProperties, len(in.Properties))
+		for name, prop := range in.Properties {
+			out.Properties[name] = jsonRpc.ToolProperties{
+				Type:        prop.Type,
+				Description: prop.Description,
+			}
+		}
+	}
+	return out
 }

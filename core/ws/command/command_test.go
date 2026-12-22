@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestDispatchRejectsNonClientKind(t *testing.T) {
@@ -47,9 +47,11 @@ func TestDispatchRejectsUnknownType(t *testing.T) {
 
 func TestSessionKeyMatchesInputMessage(t *testing.T) {
 	reg, _ := newTestRegistry(nil, nil)
-	in := &types.InputMessage{Channel: "ws", AccountID: "web", ChatID: "c1"}
-	if got := reg.SessionKey("web", "c1"); got != in.SessionID() {
-		t.Fatalf("会话键不一致: %s != %s", got, in.SessionID())
+	in := &messages.InputMessage{Sender: &messages.Sender{
+		Channel: "ws", AccountID: "web", ChatID: "c1",
+	}}
+	if got := reg.SessionKey("web", "c1"); got != in.Sender.SessionID() {
+		t.Fatalf("会话键不一致: %s != %s", got, in.Sender.SessionID())
 	}
 }
 

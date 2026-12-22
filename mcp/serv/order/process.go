@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
 	"github.com/kinwyb/buibuiCodex/mcp/models"
 	"github.com/kinwyb/buibuiCodex/mcp/serv"
@@ -23,8 +22,8 @@ func (o *orderProcess) Description() string {
 	return "可以根据订单号查询生产系统中订单进度信息"
 }
 
-func (o *orderProcess) Parameters() *types.ToolParams {
-	return &types.ToolParams{
+func (o *orderProcess) Parameters() *jsonRpc.ToolInput {
+	return &jsonRpc.ToolInput{
 		Type: "object",
 		Properties: map[string]jsonRpc.ToolProperties{
 			"orderCode": {

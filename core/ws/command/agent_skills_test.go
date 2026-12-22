@@ -6,24 +6,24 @@ import (
 	"context"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type fakeSkillAgents struct {
 	names  []string
-	skills map[string][]types.Skill
+	skills map[string][]messages.Skill
 }
 
 func (f fakeSkillAgents) ListAgents() []string { return f.names }
-func (f fakeSkillAgents) AgentSkills(_ context.Context, agent string) ([]types.Skill, error) {
+func (f fakeSkillAgents) AgentSkills(_ context.Context, agent string) ([]messages.Skill, error) {
 	return f.skills[agent], nil
 }
 
 func TestAgentSkillsReturnsLoadedSkills(t *testing.T) {
 	reg, hub := newTestRegistry(nil, fakeSkillAgents{
 		names: []string{"codex"},
-		skills: map[string][]types.Skill{
+		skills: map[string][]messages.Skill{
 			"codex": {{
 				Name:             "order-progress-analysis",
 				DisplayName:      "订单进度分析",

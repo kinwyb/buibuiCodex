@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // recordingPreflow 会被队列 worker 调用，读写都要加锁
@@ -49,7 +49,7 @@ func newPreflowRegistry(msgBus *bus.MessageBus, pf Preflow) (*Registry, *conn.Hu
 	}), hub
 }
 
-func consumeInput(t *testing.T, sub *bus.InboundSubscription) *types.InputMessage {
+func consumeInput(t *testing.T, sub *bus.InboundSubscription) *messages.InputMessage {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

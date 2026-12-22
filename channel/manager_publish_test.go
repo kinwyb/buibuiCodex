@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestManagerPublishInboundRoutesToRegisteredChannel(t *testing.T) {
@@ -24,12 +24,14 @@ func TestManagerPublishInboundRoutesToRegisteredChannel(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if err := manager.PublishInbound(ctx, &types.InputMessage{
-		Channel:  "wxcom:bot",
-		SenderID: "user-1",
-		ChatID:   "user-1",
-		ChatType: types.ChatTypeDirect,
-		Content:  "定时任务",
+	if err := manager.PublishInbound(ctx, &messages.InputMessage{
+		Sender: &messages.Sender{
+			Channel:  "wxcom:bot",
+			SenderID: "user-1",
+			ChatID:   "user-1",
+			ChatType: messages.ChatTypeDirect,
+		},
+		Content: "定时任务",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -37,17 +39,19 @@ func TestManagerPublishInboundRoutesToRegisteredChannel(t *testing.T) {
 	if !ok || msg == nil {
 		t.Fatal("消息没有进入注册渠道")
 	}
-	if msg.Content != "定时任务" || msg.Channel != "wxcom:bot" || msg.AccountID != "bot" {
+	if msg.Content != "定时任务" || msg.Sender.Channel != "wxcom:bot" || msg.Sender.AccountID != "bot" {
 		t.Fatalf("routed message = %#v", msg)
 	}
 
 	// 非注册渠道（如 ws）沿用原路径直接投递消息总线。
-	if err := manager.PublishInbound(ctx, &types.InputMessage{
-		Channel:  "ws",
-		SenderID: "user-1",
-		ChatID:   "ws_user-1",
-		ChatType: types.ChatTypeDirect,
-		Content:  "web",
+	if err := manager.PublishInbound(ctx, &messages.InputMessage{
+		Sender: &messages.Sender{
+			Channel:  "ws",
+			SenderID: "user-1",
+			ChatID:   "ws_user-1",
+			ChatType: messages.ChatTypeDirect,
+		},
+		Content: "web",
 	}); err != nil {
 		t.Fatal(err)
 	}

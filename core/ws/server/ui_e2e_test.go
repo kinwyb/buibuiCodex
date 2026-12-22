@@ -14,14 +14,16 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/kinwyb/buibuiCodex/core"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // pickTool 按名字取工具：走的是 agent 拿到工具的同一条路径（工具组注册表）
-func pickTool(t *testing.T, name string) types.Tool {
+func pickTool(t *testing.T, name string) tools.Tool {
 	t.Helper()
-	group := types.GetToolGroupByName("ui")
+	group := core.GetToolGroupByName("ui")
 	if group == nil {
 		t.Fatal("ui 工具组未注册")
 	}
@@ -51,16 +53,16 @@ func answerUIRequest(t *testing.T, conn *websocket.Conn, payload *protocol.UIRes
 }
 
 type toolResult struct {
-	msg *types.InputMessage
-	err error
+	content string
+	err     error
 }
 
 // callTool 在后台执行工具（浏览器侧要在测试协程里读帧，不能互相等）
-func callTool(tool types.Tool, state *types.State, params map[string]any) chan toolResult {
+func callTool(tool tools.Tool, state *common.AgentMessage, params map[string]any) chan toolResult {
 	done := make(chan toolResult, 1)
 	go func() {
-		msg, err := tool.Execute(context.Background(), state, params)
-		done <- toolResult{msg: msg, err: err}
+		content, err := tool.Execute(context.Background(), state, params)
+		done <- toolResult{content: content, err: err}
 	}()
 	return done
 }
@@ -74,9 +76,11 @@ func TestUIBridgeEndToEnd(t *testing.T) {
 	core.RegisterUITools(bridge)
 
 	// 真实链路里 chat.send 会带上来源渠道；界面工具只接受 Web 会话来源。
-	state := &types.State{
+	state := &common.AgentMessage{
 		SessionID: sessionID,
-		Input:     &types.InputMessage{Channel: "ws"},
+		Input: &messages.InputMessage{Sender: &messages.Sender{
+			Channel: "ws",
+		}},
 	}
 
 	// 1) ui_observe：agent 要快照
@@ -96,8 +100,8 @@ func TestUIBridgeEndToEnd(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("ui_observe 失败: %v", got.err)
 	}
-	if got.msg == nil || !strings.Contains(got.msg.Content, snapshotText) {
-		t.Fatalf("模型应拿到快照原文，实际 %+v", got.msg)
+	if !strings.Contains(got.content, snapshotText) {
+		t.Fatalf("模型应拿到快照原文，实际 %q", got.content)
 	}
 
 	// 2) ui_act：agent 执行命令，页面回执行结果
@@ -116,7 +120,7 @@ func TestUIBridgeEndToEnd(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("ui_act 失败: %v", got.err)
 	}
-	if got.msg == nil || !strings.Contains(got.msg.Content, "已刷新") || !strings.Contains(got.msg.Content, "rev=6") {
-		t.Fatalf("模型应拿到执行结果与新版本，实际 %+v", got.msg)
+	if !strings.Contains(got.content, "已刷新") || !strings.Contains(got.content, "rev=6") {
+		t.Fatalf("模型应拿到执行结果与新版本，实际 %q", got.content)
 	}
 }

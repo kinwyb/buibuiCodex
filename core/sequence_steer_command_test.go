@@ -6,28 +6,29 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type steerCommandHandler struct {
-	steered      chan *types.State
+	steered      chan *common.AgentMessage
 	messageCalls atomic.Int32
 	busyCalls    atomic.Int32
 }
 
-func (h *steerCommandHandler) messageHandler(context.Context, *types.State) {
+func (h *steerCommandHandler) messageHandler(context.Context, *common.AgentMessage) {
 	h.messageCalls.Add(1)
 }
 
-func (h *steerCommandHandler) busyNotification(context.Context, *types.InputMessage, bool) {
+func (h *steerCommandHandler) busyNotification(context.Context, *messages.InputMessage, bool) {
 	h.busyCalls.Add(1)
 }
 
-func (h *steerCommandHandler) agentSteer(_ context.Context, state *types.State) {
+func (h *steerCommandHandler) agentSteer(_ context.Context, state *common.AgentMessage) {
 	h.steered <- state
 }
 
-func (h *steerCommandHandler) agentUIEventSteer(context.Context, *types.State) bool {
+func (h *steerCommandHandler) agentUIEventSteer(context.Context, *common.AgentMessage) bool {
 	return false
 }
 
@@ -43,7 +44,7 @@ func TestSteerCommandDoesNotDispatchAsNewTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	seq := newSessionSequence(ctx, sub)
-	handler := &steerCommandHandler{steered: make(chan *types.State, 1)}
+	handler := &steerCommandHandler{steered: make(chan *common.AgentMessage, 1)}
 
 	done := make(chan struct{})
 	go func() {
@@ -51,13 +52,15 @@ func TestSteerCommandDoesNotDispatchAsNewTurn(t *testing.T) {
 		_ = seq.Start(handler)
 	}()
 
-	msg := &types.InputMessage{
-		ID:        "req-steer",
-		Session:   "ws_u1_c1",
-		AccountID: "u1",
-		SenderID:  "u1",
-		ChatID:    "c1",
-		Content:   "/steer 补充要求",
+	msg := &messages.InputMessage{
+		Sender: &messages.Sender{
+			Session:   "ws_u1_c1",
+			AccountID: "u1",
+			SenderID:  "u1",
+			ChatID:    "c1",
+		},
+		ID:      "req-steer",
+		Content: "/steer 补充要求",
 	}
 	if err := msgBus.PublishInput(ctx, msg); err != nil {
 		t.Fatal(err)

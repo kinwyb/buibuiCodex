@@ -14,9 +14,9 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/decision"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // scriptedDecider 按问题 id 给答案：page 选页面，entry 选入口。
@@ -85,7 +85,7 @@ func replyUI(t *testing.T, conn *websocket.Conn, reqEnv *protocol.Envelope, data
 	}
 }
 
-func consumeInput(t *testing.T, sub *bus.InboundSubscription) *types.InputMessage {
+func consumeInput(t *testing.T, sub *bus.InboundSubscription) *messages.InputMessage {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -176,8 +176,8 @@ func TestPreflowOpensPageAndEntryBeforeAgent(t *testing.T) {
 
 	// 消息进入总线时界面已经就位，说明文字随消息交给 agent
 	in := consumeInput(t, sub)
-	if in.Session != "ws_u1_c1" {
-		t.Fatalf("会话键 = %s", in.Session)
+	if in.Sender.Session != "ws_u1_c1" {
+		t.Fatalf("会话键 = %s", in.Sender.Session)
 	}
 	if in.ID != ackData.ReqID {
 		t.Errorf("ack 的 reqID 应就是这条消息的 ID，实际 %s / %s", ackData.ReqID, in.ID)

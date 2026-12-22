@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // ThreadBinding 会话到通道的绑定
@@ -115,9 +115,12 @@ func (s *ThreadBindingService) GetAgentForSession(sessionKey string) string {
 
 // ResolveChannel 根据消息确定目标通道
 // 优先级：显式绑定 > 消息的 Channel 字段
-func (s *ThreadBindingService) ResolveChannel(msg *types.Event) string {
+func (s *ThreadBindingService) ResolveChannel(msg *messages.Event) string {
+	if msg == nil || msg.Sender == nil {
+		return ""
+	}
 	// 构建 session key (OutboundMessage 没有 AccountID，使用 Channel:ChatID)
-	sessionKey := fmt.Sprintf("%s:%s", msg.Channel, msg.ChatID)
+	sessionKey := fmt.Sprintf("%s:%s", msg.Sender.Channel, msg.Sender.ChatID)
 
 	// 检查是否有绑定
 	if binding, ok := s.GetBinding(sessionKey); ok {
@@ -125,12 +128,15 @@ func (s *ThreadBindingService) ResolveChannel(msg *types.Event) string {
 	}
 
 	// 默认使用消息中的 Channel
-	return msg.Channel
+	return msg.Sender.Channel
 }
 
 // ResolveAgent 根据消息确定目标 agent
-func (s *ThreadBindingService) ResolveAgent(msg *types.Event) string {
-	sessionKey := fmt.Sprintf("%s:%s", msg.Channel, msg.ChatID)
+func (s *ThreadBindingService) ResolveAgent(msg *messages.Event) string {
+	if msg == nil || msg.Sender == nil {
+		return ""
+	}
+	sessionKey := fmt.Sprintf("%s:%s", msg.Sender.Channel, msg.Sender.ChatID)
 
 	if binding, ok := s.GetBinding(sessionKey); ok && binding.AgentName != "" {
 		return binding.AgentName

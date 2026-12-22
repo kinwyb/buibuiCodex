@@ -18,9 +18,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // 界面请求的操作码，与 protocol.UIRequestData.Op 一一对应
@@ -133,7 +134,7 @@ func RegisterUITools(bridge *UIBridge) {
 	if bridge == nil {
 		return
 	}
-	types.RegisterToolGroup("ui",
+	RegisterToolGroup("ui",
 		"操作 Web 界面：获取用户当前所见页面的快照，并执行界面上的命令",
 		&UIObserveTool{bridge: bridge},
 		&UIActTool{bridge: bridge},
@@ -162,20 +163,20 @@ func (t *UIObserveTool) Description() string {
 		patchHint
 }
 
-func (t *UIObserveTool) Parameters() types.ToolParams {
-	return types.ToolParams{
+func (t *UIObserveTool) Parameters() tools.ToolInput {
+	return tools.ToolInput{
 		Type:       "object",
-		Properties: map[string]jsonRpc.ToolProperties{},
+		Properties: map[string]tools.ToolProperties{},
 	}
 }
 
-func (t *UIObserveTool) Execute(ctx context.Context, state *types.State, _ map[string]any) (*types.InputMessage, error) {
+func (t *UIObserveTool) Execute(ctx context.Context, state *common.AgentMessage, _ map[string]any) (string, error) {
 	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), &protocol.UIRequestData{
 		Op:   uiOpObserve,
 		Mode: string(modeOf(state)),
 	})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	return uiResponseMessage(resp), nil
 }
@@ -202,10 +203,10 @@ func (t *UIActTool) Description() string {
 		patchHint
 }
 
-func (t *UIActTool) Parameters() types.ToolParams {
-	return types.ToolParams{
+func (t *UIActTool) Parameters() tools.ToolInput {
+	return tools.ToolInput{
 		Type: "object",
-		Properties: map[string]jsonRpc.ToolProperties{
+		Properties: map[string]tools.ToolProperties{
 			"cmd": {
 				Type:        "string",
 				Description: "命令 ID，必须来自最近一次 ui_observe 返回的 actions[].id",
@@ -223,10 +224,10 @@ func (t *UIActTool) Parameters() types.ToolParams {
 	}
 }
 
-func (t *UIActTool) Execute(ctx context.Context, state *types.State, params map[string]any) (*types.InputMessage, error) {
+func (t *UIActTool) Execute(ctx context.Context, state *common.AgentMessage, params map[string]any) (string, error) {
 	cmd, _ := params["cmd"].(string)
 	if cmd == "" {
-		return nil, errors.New("cmd 参数缺失：命令 ID 必须来自最近一次 ui_observe 的 actions[].id")
+		return "", errors.New("cmd 参数缺失：命令 ID 必须来自最近一次 ui_observe 的 actions[].id")
 	}
 	req := &protocol.UIRequestData{
 		Op:               uiOpAct,
@@ -237,7 +238,7 @@ func (t *UIActTool) Execute(ctx context.Context, state *types.State, params map[
 	if raw, ok := params["params"]; ok && raw != nil {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
-			return nil, fmt.Errorf("params 序列化失败: %w", err)
+			return "", fmt.Errorf("params 序列化失败: %w", err)
 		}
 		req.Params = encoded
 	}
@@ -247,7 +248,7 @@ func (t *UIActTool) Execute(ctx context.Context, state *types.State, params map[
 
 	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), req)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	/*
 	 * 分身模式的确认动作：页面桥返回 pendingApproval，说明命令尚未执行。
@@ -256,33 +257,30 @@ func (t *UIActTool) Execute(ctx context.Context, state *types.State, params map[
 	if resp != nil && resp.PendingApproval != nil {
 		approver := t.bridge.actionApprover()
 		if approver == nil {
-			return nil, errors.New("界面审批能力未启用：无法执行需要确认的界面动作")
+			return "", errors.New("界面审批能力未启用：无法执行需要确认的界面动作")
 		}
-		var origin *types.DelegationOrigin
+		var origin *messages.DelegationOrigin
 		if state != nil && state.Input != nil && state.Input.Delegation != nil {
-			o := state.Input.Delegation.Origin
-			origin = &o
+			origin = state.Input.Delegation.Origin
 		}
 		decision, waitErr := approver.Wait(ctx, channelOf(state), sessionIDOf(state), origin, resp.PendingApproval)
 		if waitErr != nil {
-			return nil, waitErr
+			return "", waitErr
 		}
 		if decision != "accept" {
 			title := resp.PendingApproval.Title
 			if title == "" {
 				title = resp.PendingApproval.ActionID
 			}
-			return &types.InputMessage{
-				Content: fmt.Sprintf("用户拒绝执行「%s」，操作未执行，页面未做任何修改。", title),
-			}, nil
+			return fmt.Sprintf("用户拒绝执行「%s」，操作未执行，页面未做任何修改。", title), nil
 		}
 		req.ConfirmToken = resp.PendingApproval.Token
 		resp, err = t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), req)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		if resp != nil && resp.PendingApproval != nil {
-			return nil, errors.New("审批令牌未被页面接受，请重新 ui_observe 后再操作")
+			return "", errors.New("审批令牌未被页面接受，请重新 ui_observe 后再操作")
 		}
 	}
 	if resp != nil && resp.OK && strings.HasSuffix(cmd, ".page") {
@@ -309,10 +307,10 @@ func (t *UINavigateTool) Description() string {
 		"参数不同会被当成不同页签，同一个页面会因此开出多个标签页。"
 }
 
-func (t *UINavigateTool) Parameters() types.ToolParams {
-	return types.ToolParams{
+func (t *UINavigateTool) Parameters() tools.ToolInput {
+	return tools.ToolInput{
 		Type: "object",
-		Properties: map[string]jsonRpc.ToolProperties{
+		Properties: map[string]tools.ToolProperties{
 			"view": {
 				Type:        "string",
 				Description: "目标页面标识（菜单的 View 字段），取值来自 ui_observe 的 navigation[].view 或本工具搜索结果的 view",
@@ -329,58 +327,58 @@ func (t *UINavigateTool) Parameters() types.ToolParams {
 	}
 }
 
-func (t *UINavigateTool) Execute(ctx context.Context, state *types.State, params map[string]any) (*types.InputMessage, error) {
+func (t *UINavigateTool) Execute(ctx context.Context, state *common.AgentMessage, params map[string]any) (string, error) {
 	view, _ := params["view"].(string)
 	query, _ := params["query"].(string)
 	view = strings.TrimSpace(view)
 	query = strings.TrimSpace(query)
 	if view == "" && query == "" {
-		return nil, errors.New("需要提供 view（要打开的页面）或 query（按名称搜索可用页面）")
+		return "", errors.New("需要提供 view（要打开的页面）或 query（按名称搜索可用页面）")
 	}
 
 	req := &protocol.UIRequestData{Op: uiOpNavigate, Mode: string(modeOf(state)), View: view, Query: query}
 	if raw, ok := params["params"]; ok && raw != nil {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
-			return nil, fmt.Errorf("params 序列化失败: %w", err)
+			return "", fmt.Errorf("params 序列化失败: %w", err)
 		}
 		req.Params = encoded
 	}
 
 	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), req)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	return uiResponseMessage(resp), nil
 }
 
 // sessionIDOf 取当前会话键（ws_<userID>_<chatID> 形态），即浏览器连接的订阅键
-func sessionIDOf(state *types.State) string {
+func sessionIDOf(state *common.AgentMessage) string {
 	if state == nil {
 		return ""
 	}
 	return state.SessionID
 }
 
-func targetIDOf(state *types.State) string {
+func targetIDOf(state *common.AgentMessage) string {
 	if state == nil || state.Input == nil || state.Input.Delegation == nil {
 		return ""
 	}
 	return state.Input.Delegation.TargetID
 }
 
-func modeOf(state *types.State) types.DelegationMode {
+func modeOf(state *common.AgentMessage) messages.DelegationMode {
 	if state == nil || state.Input == nil || state.Input.Delegation == nil {
 		return ""
 	}
 	return state.Input.Delegation.Mode
 }
 
-func channelOf(state *types.State) string {
-	if state == nil || state.Input == nil {
+func channelOf(state *common.AgentMessage) string {
+	if state == nil || state.Input == nil || state.Input.Sender == nil {
 		return ""
 	}
-	return state.Input.Channel
+	return state.Input.Sender.Channel
 }
 
 // uiResponseMessage 把浏览器回执转成模型可读的文本。
@@ -392,9 +390,9 @@ func channelOf(state *types.State) string {
 //
 //	第一行：元数据（ok/err、rev、result）
 //	后续行：ui-snap-c 编码的快照或补丁
-func uiResponseMessage(resp *protocol.UIResponseData) *types.InputMessage {
+func uiResponseMessage(resp *protocol.UIResponseData) string {
 	if resp == nil {
-		return &types.InputMessage{Content: "err\n界面没有返回任何结果"}
+		return "err\n界面没有返回任何结果"
 	}
 
 	snapStr := rawText(resp.Snapshot)
@@ -412,7 +410,7 @@ func uiResponseMessage(resp *protocol.UIResponseData) *types.InputMessage {
 			sb.WriteString("\n")
 			sb.WriteString(patchStr)
 		}
-		return &types.InputMessage{Content: sb.String()}
+		return sb.String()
 	}
 
 	// 成功回执：ok 头 + 可选的快照或补丁
@@ -428,7 +426,7 @@ func uiResponseMessage(resp *protocol.UIResponseData) *types.InputMessage {
 		sb.WriteString("\n")
 		sb.WriteString(patchStr)
 	}
-	return &types.InputMessage{Content: sb.String()}
+	return sb.String()
 }
 
 // rawText 取出回执里的编码文本。

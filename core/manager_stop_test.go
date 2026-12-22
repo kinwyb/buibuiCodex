@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 type blockingManagerAgent struct {
@@ -18,22 +18,23 @@ type blockingManagerAgent struct {
 	release chan struct{}
 }
 
-func (a *blockingManagerAgent) AgentID() string { return "blocking" }
-func (a *blockingManagerAgent) Init() error     { return nil }
-func (a *blockingManagerAgent) Skills(context.Context) ([]types.Skill, error) {
+func (a *blockingManagerAgent) AgentID() string                           { return "blocking" }
+func (a *blockingManagerAgent) SetRawEventHandler(common.RawEventHandler) {}
+func (a *blockingManagerAgent) Init() error                               { return nil }
+func (a *blockingManagerAgent) Skills(context.Context) ([]messages.Skill, error) {
 	return nil, nil
 }
-func (a *blockingManagerAgent) Prompt(context.Context, *types.State) error {
+func (a *blockingManagerAgent) Prompt(context.Context, *common.AgentMessage) error {
 	if a.prompts.Add(1) == 1 {
 		close(a.started)
 	}
 	<-a.release
 	return nil
 }
-func (a *blockingManagerAgent) Approve(any, jsonRpc.ApprovalDecision) error    { return nil }
-func (a *blockingManagerAgent) AnswerUserInput(any, map[string][]string) error { return nil }
-func (a *blockingManagerAgent) Steer(context.Context, *types.State) error      { return nil }
-func (a *blockingManagerAgent) Cancel(context.Context, string) error           { return nil }
+func (a *blockingManagerAgent) Approve(any, messages.ApprovalDecision) error      { return nil }
+func (a *blockingManagerAgent) AnswerUserInput(any, map[string][]string) error    { return nil }
+func (a *blockingManagerAgent) Steer(context.Context, *common.AgentMessage) error { return nil }
+func (a *blockingManagerAgent) Cancel(context.Context, string) error              { return nil }
 func (a *blockingManagerAgent) Stop() error {
 	// 模拟真实 Agent.Stop：先等待活跃 Prompt 结束。
 	<-a.release
@@ -51,9 +52,7 @@ func TestManagerStopRejectsNewMessagesWhileDraining(t *testing.T) {
 	if err := manager.Start(context.Background()); err != nil {
 		t.Fatalf("启动 Manager 失败: %v", err)
 	}
-	if err := msgBus.PublishInput(context.Background(), &types.InputMessage{
-		ID: "first", Channel: "probe", AccountID: "a", SenderID: "u", ChatID: "c", Content: "hello",
-	}); err != nil {
+	if err := msgBus.PublishInput(context.Background(), &messages.InputMessage{ID: "first", Content: "hello", Sender: &messages.Sender{Channel: "probe", AccountID: "a", SenderID: "u", ChatID: "c"}}); err != nil {
 		t.Fatalf("发布首条消息失败: %v", err)
 	}
 	select {
@@ -69,9 +68,7 @@ func TestManagerStopRejectsNewMessagesWhileDraining(t *testing.T) {
 	}()
 	time.Sleep(30 * time.Millisecond)
 
-	if err := msgBus.PublishInput(context.Background(), &types.InputMessage{
-		ID: "second", Channel: "probe", AccountID: "a", SenderID: "u", ChatID: "c", Content: "again",
-	}); err != nil {
+	if err := msgBus.PublishInput(context.Background(), &messages.InputMessage{ID: "second", Content: "again", Sender: &messages.Sender{Channel: "probe", AccountID: "a", SenderID: "u", ChatID: "c"}}); err != nil {
 		t.Fatalf("总线仍可发布消息，但不应被处理: %v", err)
 	}
 	time.Sleep(80 * time.Millisecond)

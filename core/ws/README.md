@@ -121,7 +121,7 @@ core/ws/
 ├── conn/            连接层
 │   ├── client.go    单连接：读写泵、心跳、背压、ack/error 回复
 │   └── hub.go       连接注册表、按会话订阅、广播、全局序号
-├── bridge/          总线桥接：types.Event → protocol.Envelope
+├── bridge/          总线桥接：messages.Event → protocol.Envelope
 ├── replay/          历史回放：turn_events → protocol.Envelope（与 bridge 产出同构）
 ├── filestore/       文件存储：落盘、索引、归属校验、过期回收
 ├── command/         上行命令：一个命令一个文件
@@ -208,7 +208,7 @@ server ──> command ──> replay ──> protocol
 
 ### 3.3 下行 · agent
 
-`type` 取值与 `types.EventType` 一致：
+`type` 取值与 `messages.EventType` 一致：
 
 | type | 含义 |
 | --- | --- |
@@ -332,7 +332,12 @@ agent 执行到需要授权的操作（命令 / 文件变更 / 权限）时，�
 | --- | --- |
 | `id` | 审批标识，回传时原样带上（即上游 JSON-RPC 请求 ID 的字符串形式） |
 | `content` | 人类可读说明（命令类为「执行命令：… ,理由：…」） |
-| `extra` | 结构化信息：`command`（argv 数组）、`cwd`、`reason`、`method`；命令 / 目录仅命令类审批有 |
+| `method` | 审批方法（codex 原始 JSON-RPC method） |
+| `reason` | 审批原因 |
+| `commands` | 命令类审批待执行的命令（argv 数组） |
+| `cwd` | 命令类审批的执行目录 |
+| `extra` | 其他扩展信息 |
+| `uiAction` | 界面动作审批信息：`actionId`、`view`、`title`、`summary`、`danger`、`target` |
 
 客户端用 `chat.approval` 回传：
 
@@ -928,7 +933,7 @@ userID 限制：只允许字母、数字、短横线，**不能含下划线**。
   - 关键帧（start / completed / tool / approval / error / finished）不参与合并，
     且发出前会先把该会话窗口里的积压落地，保证「增量在前、关键帧在后」；
     `*_completed` 之后顺手释掉该片段的状态；
-  - 带 `toolCalls` / `media` / `approval` / `extra` 的 delta 帧原样直发，不拼进文本帧；
+  - 带 `toolCalls` / `media` / `approval` 的 delta 帧原样直发，不拼进文本帧；
   - 排查：`stream_coalesce: false` 回到逐帧直发的旧行为；没 `Start` 起窗口时同样直发，
     所以单独调 `forward` 的测试不会看到帧被窗口吞掉。
 - 关闭顺序：`Stop` → 取消 ctx → 关闭 bridge 订阅 → `http.Server.Shutdown` → 广播 `system/shutdown` → 逐个关闭连接。
@@ -1007,7 +1012,7 @@ r.Register(protocol.TypeSessionPin, r.sessionPin)
    但也不要拿它当业务通道；真实发送一律走 `outQueue` + `writePump`。
 7. **`session_turns` 的关联字段靠 UPDATE 写入，且不会被覆盖**。正常轮次由 `cdm` 建 turn 时写入 `SessionID/ThreadID`；`manager` 完成时只补 `Answer`，因为 gorm 的 `Updates(struct)` 跳过零值字段。真正需要额外带 `SessionID` 的是**不走 cdm 建 turn 的路径**（`BeforeAgent` 拦截、`turn.Start` 失败），所以 `RequestSave` 改为在插入时就带上。新增写路径同样要带，否则该轮次在历史接口里查不到；也不要把 `TurnSave` 改成 `Save`，那会整行覆盖已有字段。`/steer` 是注入当前轮的控制输入，不落独立轮次；历史接口会跳过旧数据里遗留的 `/steer` 记录。
 8. **userID 不能含下划线**。会话键与归属判断依赖 `ws_<userID>_` 前缀，`alice_2` 会与 `alice` 混淆。默认 Authenticator 会直接拒绝这类 token；自定义 Authenticator 也必须保证返回值合法。
-9. **回放产物必须是 agent 信封，不能另起结构**。`replay.Build` 输出的是 `kind=agent` 的 `protocol.Envelope`，和 `bridge.convert` 逐字段对齐，前端才能共用一条渲染管线。新增事件映射时不要自定义新 type，优先复用 `types.EventType`；上游新增 item 类型时，在 `replay.itemStep` 的 switch 里补分支，否则会走 `default` 降级成原始 JSON（信息不丢但可读性差）。
+9. **回放产物必须是 agent 信封，不能另起结构**。`replay.Build` 输出的是 `kind=agent` 的 `protocol.Envelope`，和 `bridge.convert` 逐字段对齐，前端才能共用一条渲染管线。新增事件映射时不要自定义新 type，优先复用 `messages.EventType`；上游新增 item 类型时，在 `replay.itemStep` 的 switch 里补分支，否则会走 `default` 降级成原始 JSON（信息不丢但可读性差）。
 10. **`replay` 与 `bridge` 的字段口径要一致**。两边都在填 `AgentData`，任何一边改了 `role` / `delta` / `toolCalls` 的语义，另一边都得同步，否则历史与实时渲染出来会长得不一样。这也是 `replay` 单独成包而不是塞进 `command` 的原因：它和 `bridge` 是一对镜像实现。
 11. **新命令放独立文件，别塞回 `command.go`**。那个文件只做注册集成（接口、Deps、Registry、分发、会话键）。命令一旦混进去，找某条命令的行为就得翻整份文件；现在一个命令一个文件，出问题直接打开同名文件即可。
 12. **凡是要等浏览器回执的逻辑，都不能在 `conn.readPump` 上同步等**。`ui.response` 就是从这条读循环进来的，
@@ -1071,7 +1076,7 @@ go test -race ./core/db/ ./core/ws/...
 - **回放里的审批只展示**：历史 / 回放帧能还原审批，但那一轮早已结束，前端置为失效、不提供可点按钮；实时审批的允许 / 拒绝走 `chat.approval`（见 3.4.1）。
 - **对话列表只读 thread 表**：`session.list` 依赖 `sessions` 表关联出归属，若某会话在 `sessions` 里没有记录（历史数据缺失），对应 thread 不会出现在列表中；标题/预览取首末轮，中间轮次不参与。
 - **审批回传依赖上游在线**：`chat.approval` 直接把决定应答给 codex 的阻塞请求；若该轮已被取消或上游连接已断，应答会落空（服务端仍回 `ack`，但操作不会再执行）。
-- **媒体原样透传**：`AgentData.media` 里的 `types.Media` 直接下发；内联 `base64` 仍可传，但受 1MB 单帧限制，稍大的文件请走 3.8 的上传端点。
+- **媒体原样透传**：`AgentData.media` 里的 `messages.Media` 直接下发；内联 `base64` 仍可传，但受 1MB 单帧限制，稍大的文件请走 3.8 的上传端点。
 - **文件只在单机**：`filestore` 落在本地磁盘、索引在内存，多实例部署时上传与下载必须落到同一进程（或共享同一 `file_dir` 并接受索引不共享），也没有对象存储与 CDN 加速。
 - **agent 工作区不按用户隔离**：工作区是 agent 级别的，所有会话共享；3.9 的文件接口只校验「路径在不在工作区内」，不区分是谁的文件。它面向受信前端，默认关闭。
 - **附件不进历史**：`send_file` 推的是实时帧，不落 `turn_events`；回放时看不到当时发过的附件（文件多半也过期了）。

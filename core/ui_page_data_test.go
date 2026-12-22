@@ -13,8 +13,9 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/core/pathmap"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // pageResult 构造一与前端 table.ts 一致的 page 回执。
@@ -58,10 +59,10 @@ func pageTool(resp *protocol.UIResponseData, tmpDir string) *UIActTool {
 	return &UIActTool{bridge: bridge}
 }
 
-func pageState() *types.State {
-	return &types.State{
+func pageState() *common.AgentMessage {
+	return &common.AgentMessage{
 		SessionID: "ws_u1_c1",
-		Input:     &types.InputMessage{AgentName: "agentA"},
+		Input:     &messages.InputMessage{AgentName: "agentA"},
 	}
 }
 
@@ -86,10 +87,10 @@ func TestUIActSpillsLargePageRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("执行 page 命令失败: %v", err)
 	}
-	if !strings.HasPrefix(msg.Content, "ok rev=2 result=") {
-		t.Fatalf("回执头不符合预期: %s", msg.Content)
+	if !strings.HasPrefix(msg, "ok rev=2 result=") {
+		t.Fatalf("回执头不符合预期: %s", msg)
 	}
-	got := resultOf(t, msg.Content)
+	got := resultOf(t, msg)
 
 	var rows []json.RawMessage
 	if err := json.Unmarshal(got["rows"], &rows); err != nil {
@@ -144,10 +145,10 @@ func TestUIActKeepsSmallPageRowsInline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("执行 page 命令失败: %v", err)
 	}
-	if strings.Contains(msg.Content, `"meta"`) {
-		t.Fatalf("小结果不应落盘: %s", msg.Content)
+	if strings.Contains(msg, `"meta"`) {
+		t.Fatalf("小结果不应落盘: %s", msg)
 	}
-	got := resultOf(t, msg.Content)
+	got := resultOf(t, msg)
 	var rows []json.RawMessage
 	if err := json.Unmarshal(got["rows"], &rows); err != nil || len(rows) != 2 {
 		t.Fatalf("小结果应原样内联，rows=%d err=%v", len(rows), err)
@@ -161,8 +162,8 @@ func TestUIActDoesNotSpillNonPageCommands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("执行命令失败: %v", err)
 	}
-	if strings.Contains(msg.Content, `"meta"`) {
-		t.Fatalf("非 *.page 命令不应落盘: %s", msg.Content)
+	if strings.Contains(msg, `"meta"`) {
+		t.Fatalf("非 *.page 命令不应落盘: %s", msg)
 	}
 }
 
@@ -177,10 +178,10 @@ func TestUIActFallsBackToInlineWhenSpillFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("落盘失败不应让工具报错: %v", err)
 	}
-	if strings.Contains(msg.Content, `"meta"`) {
-		t.Fatalf("落盘失败应回退内联: %s", msg.Content)
+	if strings.Contains(msg, `"meta"`) {
+		t.Fatalf("落盘失败应回退内联: %s", msg)
 	}
-	got := resultOf(t, msg.Content)
+	got := resultOf(t, msg)
 	var rows []json.RawMessage
 	if err := json.Unmarshal(got["rows"], &rows); err != nil || len(rows) != 30 {
 		t.Fatalf("回退后应完整内联，rows=%d err=%v", len(rows), err)

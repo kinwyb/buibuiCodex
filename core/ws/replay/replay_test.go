@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // ev 构造一条落库事件，seq 由调用方递增以还原真实顺序
@@ -60,10 +60,10 @@ func TestBuildFullTurnAsAgentFrames(t *testing.T) {
 	}
 
 	kinds := []string{
-		string(types.EventReasoningCompleted),
-		string(types.EventToolCompleted),
-		string(types.EventToolCompleted),
-		string(types.EventMessageCompleted),
+		string(messages.EventReasoningCompleted),
+		string(messages.EventToolCompleted),
+		string(messages.EventToolCompleted),
+		string(messages.EventMessageCompleted),
 	}
 	for i, env := range frames {
 		if env.Kind != protocol.KindAgent {
@@ -91,16 +91,16 @@ func TestBuildFullTurnAsAgentFrames(t *testing.T) {
 		t.Fatalf("命令帧应带 1 个工具调用: %+v", command)
 	}
 	call := command.ToolCalls[0]
-	if call.Type != types.ToolTypeCommand || call.Params != "ls -la" || call.Result != "total 0" {
+	if call.Type != messages.ToolTypeCommand || call.Params != "ls -la" || call.Result != "total 0" {
 		t.Fatalf("命令调用不符合预期: %+v", call)
 	}
-	if call.Extra["cwd"] != "/work" {
+	if call.Extra.Map()["cwd"] != "/work" {
 		t.Fatalf("命令工作目录丢失: %+v", call.Extra)
 	}
 
 	// 动态工具：名字、参数、结果
 	tool := decodeFrame(t, frames[2])
-	if tool.ToolCalls[0].Type != types.ToolTypeFunction {
+	if tool.ToolCalls[0].Type != messages.ToolTypeFunction {
 		t.Fatalf("本地动态工具应保持 type=function: %+v", tool.ToolCalls[0])
 	}
 	if tool.ToolCalls[0].Name != "read_file" || tool.ToolCalls[0].Result != "package a" {
@@ -153,7 +153,7 @@ func TestBuildKeepsStartedAndCompleted(t *testing.T) {
 	}
 	start := decodeFrame(t, frames[0])
 	done := decodeFrame(t, frames[1])
-	if start.Event != string(types.EventToolStart) || done.Event != string(types.EventToolCompleted) {
+	if start.Event != string(messages.EventToolStart) || done.Event != string(messages.EventToolCompleted) {
 		t.Fatalf("事件类型不符合预期: %s / %s", start.Event, done.Event)
 	}
 	if start.ToolCalls[0].ID != done.ToolCalls[0].ID {
@@ -175,13 +175,13 @@ func TestBuildMapsUIEventsToToolSteps(t *testing.T) {
 		t.Fatalf("应生成一个事件工具帧，实际 %d", len(frames))
 	}
 	data := decodeFrame(t, frames[0])
-	if data.Event != string(types.EventToolCompleted) || data.Role != string(types.RoleTool) {
+	if data.Event != string(messages.EventToolCompleted) || data.Role != string(messages.RoleTool) {
 		t.Fatalf("事件批次应映射成工具完成帧: %+v", data)
 	}
 	if len(data.ToolCalls) != 1 || data.ToolCalls[0].Name != "ui_event" {
 		t.Fatalf("工具调用内容不符合预期: %+v", data.ToolCalls)
 	}
-	if data.ToolCalls[0].Extra["uiEvent"] != true || data.ToolCalls[0].Extra["userText"] != "请分析" {
+	if data.ToolCalls[0].Extra.Map()["uiEvent"] != true || data.ToolCalls[0].Extra.Map()["userText"] != "请分析" {
 		t.Fatalf("事件元数据不符合预期: %+v", data.ToolCalls[0].Extra)
 	}
 }
@@ -194,7 +194,7 @@ func TestBuildUserMessageContentArray(t *testing.T) {
 		t.Fatalf("应还原一帧用户消息，实际 %d", len(frames))
 	}
 	data := decodeFrame(t, frames[0])
-	if data.Event != string(types.EventUserMessageCompleted) || data.Role != string(types.RoleUser) {
+	if data.Event != string(messages.EventUserMessageCompleted) || data.Role != string(messages.RoleUser) {
 		t.Fatalf("应映射成用户消息完成帧: %+v", data)
 	}
 	if data.Content != "分析这个文件内容" {
@@ -204,7 +204,7 @@ func TestBuildUserMessageContentArray(t *testing.T) {
 		t.Fatalf("附件应解析进 media: %+v", data.Media)
 	}
 	media := data.Media[0]
-	if media.Type != types.MediaTypeFile || media.URL != "/tmp/a1759e3e_报价汇总.xlsx" || media.Metadata["filename"] != "报价汇总.xlsx" {
+	if media.Type != messages.MediaTypeFile || media.URL != "/tmp/a1759e3e_报价汇总.xlsx" || media.Metadata.Map()["filename"] != "报价汇总.xlsx" {
 		t.Fatalf("附件 media 结构不符: %+v", media)
 	}
 }
@@ -224,13 +224,13 @@ func TestBuildMapsUIEventsFromContentArray(t *testing.T) {
 		t.Fatalf("应生成一个事件工具帧，实际 %d", len(frames))
 	}
 	data := decodeFrame(t, frames[0])
-	if data.Event != string(types.EventToolCompleted) || data.Role != string(types.RoleTool) {
+	if data.Event != string(messages.EventToolCompleted) || data.Role != string(messages.RoleTool) {
 		t.Fatalf("事件批次应映射成工具完成帧: %+v", data)
 	}
 	if len(data.ToolCalls) != 1 || data.ToolCalls[0].Name != "ui_event" {
 		t.Fatalf("工具调用内容不符合预期: %+v", data.ToolCalls)
 	}
-	if data.ToolCalls[0].Extra["userText"] != "请分析" {
+	if data.ToolCalls[0].Extra.Map()["userText"] != "请分析" {
 		t.Fatalf("事件后的用户正文应单独带回: %+v", data.ToolCalls[0].Extra)
 	}
 }
@@ -289,7 +289,7 @@ func TestBuildApprovalAndFailures(t *testing.T) {
 	}
 
 	approval := decodeFrame(t, frames[0])
-	if approval.Event != string(types.EventApproval) {
+	if approval.Event != string(messages.EventApproval) {
 		t.Fatalf("审批帧类型不符合预期: %s", approval.Event)
 	}
 	if !strings.Contains(approval.Content, "rm -rf tmp") || !strings.Contains(approval.Content, "需要写文件") {
@@ -300,7 +300,7 @@ func TestBuildApprovalAndFailures(t *testing.T) {
 	}
 
 	failed := decodeFrame(t, frames[2])
-	if failed.Event != string(types.EventError) || failed.Error == nil {
+	if failed.Event != string(messages.EventError) || failed.Error == nil {
 		t.Fatalf("失败轮次应产出 error 帧: %+v", failed)
 	}
 	if failed.Error.Message != "模型超时" {
@@ -324,7 +324,7 @@ func TestBuildUserInputQuestions(t *testing.T) {
 		t.Fatalf("应还原 1 帧，实际 %d", len(frames))
 	}
 	frame := decodeFrame(t, frames[0])
-	if frame.Event != string(types.EventUserInput) {
+	if frame.Event != string(messages.EventUserInput) {
 		t.Fatalf("提问帧类型不符合预期: %s", frame.Event)
 	}
 	if frame.UserInput == nil || len(frame.UserInput.Questions) != 2 {
@@ -433,7 +433,7 @@ func TestBuildMapsMCPToolCallToToolSteps(t *testing.T) {
 	}
 
 	start := decodeFrame(t, frames[0])
-	if start.Event != string(types.EventToolStart) || start.Role != string(types.RoleTool) {
+	if start.Event != string(messages.EventToolStart) || start.Role != string(messages.RoleTool) {
 		t.Fatalf("开始帧类型不符: %+v", start)
 	}
 	if start.Meta["codex_item_type"] != "mcpToolCall" || start.Meta["unparsed"] != nil {
@@ -441,16 +441,16 @@ func TestBuildMapsMCPToolCallToToolSteps(t *testing.T) {
 	}
 	startCall := start.ToolCalls[0]
 	// type 就是前端区分 MCP 与本地工具的标记，回放要和实时流给同一个值
-	if startCall.Name != "order_efficiency" || startCall.Type != types.ToolTypeMCP {
+	if startCall.Name != "order_efficiency" || startCall.Type != messages.ToolTypeMCP {
 		t.Fatalf("MCP 工具应标记为 type=mcp: %+v", startCall)
 	}
 	if startCall.Params != `{"startDate":"2026-09-15"}` {
 		t.Fatalf("入参不符: %q", startCall.Params)
 	}
-	if startCall.Extra["server"] != "boda" {
+	if startCall.Extra.Map()["server"] != "boda" {
 		t.Fatalf("应带 MCP 服务名: %+v", startCall.Extra)
 	}
-	if _, ok := startCall.Extra["success"]; ok {
+	if _, ok := startCall.Extra.Map()["success"]; ok {
 		t.Fatalf("inProgress 阶段不应表态 success: %+v", startCall.Extra)
 	}
 	if frames[0].EventID != "call_1" || frames[1].EventID != "call_1" {
@@ -458,7 +458,7 @@ func TestBuildMapsMCPToolCallToToolSteps(t *testing.T) {
 	}
 
 	done := decodeFrame(t, frames[1])
-	if done.Event != string(types.EventToolCompleted) {
+	if done.Event != string(messages.EventToolCompleted) {
 		t.Fatalf("完成帧类型不符: %+v", done)
 	}
 	doneCall := done.ToolCalls[0]
@@ -466,7 +466,7 @@ func TestBuildMapsMCPToolCallToToolSteps(t *testing.T) {
 		t.Fatalf("结果应展开 result.content[].text，实际 %q", doneCall.Result)
 	}
 	// extra 经过信封序列化再解出，数字统一是 float64
-	if doneCall.Extra["success"] != true || doneCall.Extra["durationMs"] != float64(321) {
+	if doneCall.Extra.Map()["success"] != true || doneCall.Extra.Map()["durationMs"] != float64(321) {
 		t.Fatalf("完成帧 extra 不符: %+v", doneCall.Extra)
 	}
 
@@ -478,7 +478,7 @@ func TestBuildMapsMCPToolCallToToolSteps(t *testing.T) {
 	if failedCall.Result != "resources/list failed" {
 		t.Fatalf("失败无结果时应退回错误信息，实际 %q", failedCall.Result)
 	}
-	if failedCall.Extra["success"] != false || failedCall.Extra["error"] != "resources/list failed" {
+	if failedCall.Extra.Map()["success"] != false || failedCall.Extra.Map()["error"] != "resources/list failed" {
 		t.Fatalf("失败帧 extra 不符: %+v", failedCall.Extra)
 	}
 }

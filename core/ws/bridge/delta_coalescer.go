@@ -14,7 +14,7 @@
 //     带宽保持 O(n)；改成每帧发全文会退化成 O(n²)，长回答下反而更贵。
 //  2. 按**片段**分组（sessionID + reqID + eventID + 类型），不按 reqID。
 //     一轮里思考与正文的多个 eventID 会交错，按 reqID 合并会把两段混成一个。
-//  3. 不改写上游事件对象。总线 fanout 会把同一个 *types.Event（以及它的 *types.Message）
+//  3. 不改写上游事件对象。总线 fanout 会把同一个 *messages.Event（以及它的 *messages.Message）
 //     指针发给所有订阅者（ws、企业微信、日志），就地改 Content 会污染别的渠道与落库。
 //
 // 什么时候不生效：没有 Start 起窗口、或配置里关掉合并时，一律逐帧直发，与改造前完全一致。
@@ -27,8 +27,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // 合并参数默认值
@@ -91,7 +91,7 @@ type segmentState struct {
 	// pending 窗口里攒着、尚未发出的增量
 	pending strings.Builder
 	// last 最近一条事件，作为合并帧的元数据来源（agent / metadata / chunk 等）
-	last *types.Event
+	last *messages.Event
 }
 
 // advance 并入一条增量，返回真正需要追加的文本。
@@ -114,7 +114,7 @@ func (s *segmentState) advance(text string) (inc string, keep bool) {
 // deltaCoalescer 增量帧合并器。可合并的文本增量进窗口，其余事件一律先落地再直发。
 type deltaCoalescer struct {
 	cfg  CoalesceConfig
-	emit func(*types.Event)
+	emit func(*messages.Event)
 
 	mu    sync.Mutex
 	segs  map[coalesceKey]*segmentState
@@ -128,7 +128,7 @@ type deltaCoalescer struct {
 }
 
 // newDeltaCoalescer 创建合并器；emit 必须是「非阻塞」的出口（bridge.send → hub.Dispatch → 入队）
-func newDeltaCoalescer(cfg CoalesceConfig, emit func(*types.Event)) *deltaCoalescer {
+func newDeltaCoalescer(cfg CoalesceConfig, emit func(*messages.Event)) *deltaCoalescer {
 	return &deltaCoalescer{
 		cfg:    cfg.withDefaults(),
 		emit:   emit,
@@ -188,7 +188,7 @@ func (c *deltaCoalescer) Close() {
 // Push 收一条事件：
 //   - 可合并的文本增量进窗口，同片段拼接，攒够字节数立刻落地；
 //   - 其余事件先把该会话窗口里的增量落地再原样发出，保证「增量在前、关键帧在后」。
-func (c *deltaCoalescer) Push(event *types.Event) {
+func (c *deltaCoalescer) Push(event *messages.Event) {
 	if event == nil {
 		return
 	}
@@ -200,13 +200,13 @@ func (c *deltaCoalescer) Push(event *types.Event) {
 	defer c.mu.Unlock()
 
 	if !c.active || !useWindow {
-		c.flushSessionLocked(event.SessionID)
+		c.flushSessionLocked(event.SessionID())
 		c.dropCompletedLocked(event)
 		c.emit(event)
 		return
 	}
 
-	key := coalesceKey{event.SessionID, event.ReqID, event.EventID, kind}
+	key := coalesceKey{event.SessionID(), event.ReqID, event.EventID, kind}
 	seg := c.segs[key]
 	if seg == nil {
 		if len(c.segs) >= c.cfg.MaxSegments {
@@ -271,18 +271,18 @@ func (c *deltaCoalescer) emitLocked(key coalesceKey, seg *segmentState) {
 
 // dropCompletedLocked 收尾帧之后该片段不会再有增量，顺手释掉 accum，
 // 避免长会话下状态越攒越多
-func (c *deltaCoalescer) dropCompletedLocked(event *types.Event) {
+func (c *deltaCoalescer) dropCompletedLocked(event *messages.Event) {
 	var kind string
 	switch event.Type {
-	case types.EventMessageCompleted:
+	case messages.EventMessageCompleted:
 		kind = coalesceKindMessage
-	case types.EventReasoningCompleted:
+	case messages.EventReasoningCompleted:
 		kind = coalesceKindReasoning
 	default:
 		return
 	}
 
-	key := coalesceKey{event.SessionID, event.ReqID, event.EventID, kind}
+	key := coalesceKey{event.SessionID(), event.ReqID, event.EventID, kind}
 	if _, ok := c.segs[key]; !ok {
 		return
 	}
@@ -299,7 +299,7 @@ func (c *deltaCoalescer) dropCompletedLocked(event *types.Event) {
 // mergeableDelta 判断这条事件是不是可合并的纯文本增量。
 // 带工具、媒体、审批、extra 的 delta 帧不合并：convert 会把这些字段随帧下发，
 // 拼进文本帧里就丢了。
-func mergeableDelta(event *types.Event) (kind string, text string, ok bool) {
+func mergeableDelta(event *messages.Event) (kind string, text string, ok bool) {
 	if event == nil || event.Message == nil {
 		return "", "", false
 	}
@@ -307,17 +307,17 @@ func mergeableDelta(event *types.Event) (kind string, text string, ok bool) {
 		return "", "", false
 	}
 	msg := event.Message
-	if msg.Media != nil || len(msg.ToolCalls) > 0 || msg.ApprovalID != nil || len(msg.Extra) > 0 {
+	if msg.Media != nil || len(msg.ToolCalls) > 0 || msg.ApprovalID != nil || msg.Approval != nil {
 		return "", "", false
 	}
 
 	switch event.Type {
-	case types.EventMessageDelta:
+	case messages.EventMessageDelta:
 		if msg.Content == "" || msg.ReasoningContent != "" {
 			return "", "", false
 		}
 		return coalesceKindMessage, msg.Content, true
-	case types.EventReasoningDelta:
+	case messages.EventReasoningDelta:
 		if msg.ReasoningContent == "" || msg.Content != "" {
 			return "", "", false
 		}
@@ -328,7 +328,7 @@ func mergeableDelta(event *types.Event) (kind string, text string, ok bool) {
 
 // mergedEvent 用最近一条事件的元数据造一条合并帧。
 // 值拷贝事件与 Message：这两个指针在总线上被多个订阅者共享，就地改会互相污染。
-func mergedEvent(latest *types.Event, kind, text string) *types.Event {
+func mergedEvent(latest *messages.Event, kind, text string) *messages.Event {
 	ev := *latest
 	msg := *latest.Message
 	msg.IsDetla = true

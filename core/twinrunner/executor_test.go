@@ -16,9 +16,10 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/delegation"
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/core/ws/server"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	delegationtypes "github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 
 func TestExecutorUsesActiveExecutorWithoutCallingRunner(t *testing.T) {
@@ -48,11 +49,11 @@ func TestExecutorUsesActiveExecutorWithoutCallingRunner(t *testing.T) {
 		ReadyTimeout:   time.Second,
 		RequestTimeout: time.Second,
 	})
-	result, err := exec.Delegate(context.Background(), types.DelegationRequest{
+	result, err := exec.Delegate(context.Background(), messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询今天的订单",
-		Mode:    types.DelegationModeRead,
-		Origin:  types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+		Mode:    messages.DelegationModeRead,
+		Origin:  messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	})
 	if err != nil {
 		t.Fatalf("Delegate error = %v", err)
@@ -112,16 +113,16 @@ func TestExecutorOpensRunnerAndDelegates(t *testing.T) {
 	})
 
 	type delegateResult struct {
-		result *types.DelegationResult
+		result *messages.DelegationResult
 		err    error
 	}
 	resultCh := make(chan delegateResult, 1)
 	go func() {
-		result, err := exec.Delegate(context.Background(), types.DelegationRequest{
+		result, err := exec.Delegate(context.Background(), messages.DelegationRequest{
 			UserID:  "u1",
 			Content: "查询今天的订单",
-			Mode:    types.DelegationModeRead,
-			Origin:  types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+			Mode:    messages.DelegationModeRead,
+			Origin:  messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 		})
 		resultCh <- delegateResult{result: result, err: err}
 	}()
@@ -187,7 +188,7 @@ func TestExecutorRejectsDisabledAndInvalidRequests(t *testing.T) {
 		ReadyTimeout:   time.Second,
 		RequestTimeout: time.Second,
 	})
-	validReq := types.DelegationRequest{UserID: "u1", Content: "q", Mode: types.DelegationModeRead}
+	validReq := messages.DelegationRequest{UserID: "u1", Content: "q", Mode: messages.DelegationModeRead}
 	if _, err := exec.Delegate(context.Background(), validReq); !errors.Is(err, delegation.ErrDelegationDisabled) {
 		t.Fatalf("disabled error = %v, want ErrDelegationDisabled", err)
 	}
@@ -205,12 +206,12 @@ func TestExecutorRejectsDisabledAndInvalidRequests(t *testing.T) {
 	})
 	tests := []struct {
 		name string
-		req  types.DelegationRequest
+		req  messages.DelegationRequest
 		want error
 	}{
-		{"empty user", types.DelegationRequest{Content: "q"}, delegation.ErrIdentityInvalid},
-		{"empty content", types.DelegationRequest{UserID: "u1"}, delegation.ErrContentRequired},
-		{"invalid mode", types.DelegationRequest{UserID: "u1", Content: "q", Mode: "write"}, delegation.ErrExecutorModeUnsupported},
+		{"empty user", messages.DelegationRequest{Content: "q"}, delegation.ErrIdentityInvalid},
+		{"empty content", messages.DelegationRequest{UserID: "u1"}, delegation.ErrContentRequired},
+		{"invalid mode", messages.DelegationRequest{UserID: "u1", Content: "q", Mode: "write"}, delegation.ErrExecutorModeUnsupported},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -258,10 +259,10 @@ func TestExecutorTokenFailureSkipsRunner(t *testing.T) {
 				ReadyTimeout:   time.Second,
 				RequestTimeout: time.Second,
 			})
-			_, err := exec.Delegate(context.Background(), types.DelegationRequest{
+			_, err := exec.Delegate(context.Background(), messages.DelegationRequest{
 				UserID:  "u1",
 				Content: "查询订单",
-				Mode:    types.DelegationModeRead,
+				Mode:    messages.DelegationModeRead,
 			})
 			if !errors.Is(err, ErrTokenUnavailable) {
 				t.Fatalf("Delegate error = %v, want ErrTokenUnavailable", err)
@@ -324,10 +325,10 @@ func TestExecutorPropagatesRunnerErrors(t *testing.T) {
 				ReadyTimeout:   time.Second,
 				RequestTimeout: timeout,
 			})
-			_, err := exec.Delegate(context.Background(), types.DelegationRequest{
+			_, err := exec.Delegate(context.Background(), messages.DelegationRequest{
 				UserID:  "u1",
 				Content: "查询订单",
-				Mode:    types.DelegationModeRead,
+				Mode:    messages.DelegationModeRead,
 			})
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("Delegate error = %v, want %v", err, tt.want)
@@ -372,10 +373,10 @@ func TestExecutorReadyTimeoutClosesRunnerPage(t *testing.T) {
 		ReadyTimeout:   30 * time.Millisecond,
 		RequestTimeout: time.Second,
 	})
-	_, err := exec.Delegate(context.Background(), types.DelegationRequest{
+	_, err := exec.Delegate(context.Background(), messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询订单",
-		Mode:    types.DelegationModeRead,
+		Mode:    messages.DelegationModeRead,
 	})
 	if !errors.Is(err, ErrRunnerReadyTimeout) {
 		t.Fatalf("Delegate error = %v, want ErrRunnerReadyTimeout", err)
@@ -440,15 +441,15 @@ func TestExecutorSingleFlightForSameUser(t *testing.T) {
 	})
 
 	type delegateResult struct {
-		result *types.DelegationResult
+		result *messages.DelegationResult
 		err    error
 	}
 	results := make(chan delegateResult, 2)
-	req := types.DelegationRequest{
+	req := messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询今天的订单",
-		Mode:    types.DelegationModeRead,
-		Origin:  types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+		Mode:    messages.DelegationModeRead,
+		Origin:  messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	}
 	go func() {
 		result, err := exec.Delegate(context.Background(), req)
@@ -541,11 +542,11 @@ func TestExecutorWaiterContextCancelDoesNotCancelEnsure(t *testing.T) {
 		RequestTimeout: 2 * time.Second,
 	})
 
-	req := types.DelegationRequest{
+	req := messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询今天的订单",
-		Mode:    types.DelegationModeRead,
-		Origin:  types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+		Mode:    messages.DelegationModeRead,
+		Origin:  messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	}
 	leaderDone := make(chan error, 1)
 	go func() {
@@ -621,11 +622,11 @@ func TestExecutorLeaderContextCancelDoesNotCancelEnsure(t *testing.T) {
 		RequestTimeout: 2 * time.Second,
 	})
 
-	req := types.DelegationRequest{
+	req := messages.DelegationRequest{
 		UserID:  "u1",
 		Content: "查询今天的订单",
-		Mode:    types.DelegationModeRead,
-		Origin:  types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+		Mode:    messages.DelegationModeRead,
+		Origin:  messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 	}
 	leaderCtx, cancelLeader := context.WithCancel(context.Background())
 	leaderDone := make(chan error, 1)
@@ -692,7 +693,7 @@ func TestEnsureReusesActiveExecutorInsideSingleflight(t *testing.T) {
 		RequestTimeout: time.Second,
 	})
 
-	_, err := exec.ensure(context.Background(), "u1", types.DelegationModeRead, false)
+	_, err := exec.ensure(context.Background(), "u1", messages.DelegationModeRead, false)
 	if !errors.Is(err, errActiveExecutor) {
 		t.Fatalf("ensure error = %v, want errActiveExecutor", err)
 	}
@@ -741,16 +742,16 @@ func TestExecutorSupersededByEmployeeBrowser(t *testing.T) {
 	})
 
 	type delegateResult struct {
-		result *types.DelegationResult
+		result *messages.DelegationResult
 		err    error
 	}
 	resultCh := make(chan delegateResult, 1)
 	go func() {
-		result, err := exec.Delegate(context.Background(), types.DelegationRequest{
+		result, err := exec.Delegate(context.Background(), messages.DelegationRequest{
 			UserID:  "u1",
 			Content: "查询今天的订单",
-			Mode:    types.DelegationModeRead,
-			Origin:  types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
+			Mode:    messages.DelegationModeRead,
+			Origin:  messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1", SenderID: "wx-u1"},
 		})
 		resultCh <- delegateResult{result: result, err: err}
 	}()
@@ -931,21 +932,21 @@ func TestResumeDelegationReusesRunnerSession(t *testing.T) {
 	})
 
 	type resumeResult struct {
-		d   types.DelegationContext
+		d   messages.DelegationContext
 		err error
 	}
 	resultCh := make(chan resumeResult, 1)
 	go func() {
-		d, err := exec.ResumeDelegation(context.Background(), types.DelegationResumeRequest{
+		d, err := exec.ResumeDelegation(context.Background(), delegationtypes.ResumeRequest{
 			ReqID:     "req-1",
 			SessionID: "ws_u1_twin_twin-u1",
 			UserID:    "u1",
-			Delegation: types.DelegationContext{
+			Delegation: messages.DelegationContext{
 				TaskID:   "req-1",
-				Executor: types.ExecutorWeb,
+				Executor: messages.ExecutorWeb,
 				TargetID: ViewerID("u1"),
-				Mode:     types.DelegationModeRead,
-				Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
+				Mode:     messages.DelegationModeRead,
+				Origin:   &messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
 			},
 		})
 		resultCh <- resumeResult{d: d, err: err}
@@ -1010,21 +1011,21 @@ func TestResumeDelegationOpensWhenRunnerSessionMissing(t *testing.T) {
 	})
 
 	type resumeResult struct {
-		d   types.DelegationContext
+		d   messages.DelegationContext
 		err error
 	}
 	resultCh := make(chan resumeResult, 1)
 	go func() {
-		d, err := exec.ResumeDelegation(context.Background(), types.DelegationResumeRequest{
+		d, err := exec.ResumeDelegation(context.Background(), delegationtypes.ResumeRequest{
 			ReqID:     "req-2",
 			SessionID: "ws_u1_twin_twin-u1",
 			UserID:    "u1",
-			Delegation: types.DelegationContext{
+			Delegation: messages.DelegationContext{
 				TaskID:   "req-2",
-				Executor: types.ExecutorWeb,
+				Executor: messages.ExecutorWeb,
 				TargetID: ViewerID("u1"),
-				Mode:     types.DelegationModeAction,
-				Origin:   types.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
+				Mode:     messages.DelegationModeAction,
+				Origin:   &messages.DelegationOrigin{Channel: "wxcom:bot", ChatID: "wx-u1"},
 			},
 		})
 		resultCh <- resumeResult{d: d, err: err}
@@ -1045,7 +1046,7 @@ func TestResumeDelegationOpensWhenRunnerSessionMissing(t *testing.T) {
 		if res.err != nil {
 			t.Fatalf("ResumeDelegation error = %v", res.err)
 		}
-		if res.d.TargetID != ViewerID("u1") || res.d.Mode != types.DelegationModeAction {
+		if res.d.TargetID != ViewerID("u1") || res.d.Mode != messages.DelegationModeAction {
 			t.Fatalf("恢复委派上下文 = %+v", res.d)
 		}
 	case <-time.After(3 * time.Second):

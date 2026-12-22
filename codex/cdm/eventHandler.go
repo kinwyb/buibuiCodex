@@ -14,7 +14,8 @@ import (
 	"github.com/kinwyb/buibuiCodex/codex"
 	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // deltaEventMethods 增量事件的 method 清单：逐 token 的文本增量与命令/文件输出流。
@@ -120,7 +121,7 @@ func (a *Agent) unknowThreadEventHandler(event *codex.Event) {
 		slog.Error("fail to find turn", "turnID", event.TurnID)
 		return
 	}
-	var state *types.State
+	var state *common.AgentMessage
 	a.epMu.Lock()
 	if ct, ok := a.eps[turn.SessionID]; ok {
 		state = ct.state
@@ -132,13 +133,15 @@ func (a *Agent) unknowThreadEventHandler(event *codex.Event) {
 			slog.Error("fail to find session", "sessionID", turn.SessionID)
 			return
 		}
-		state = types.NewState(&types.InputMessage{
-			ID:        turn.ReqID,
-			Session:   turn.SessionID,
-			Channel:   session.Channel,
-			AccountID: session.AccountID,
-			SenderID:  session.UserID,
-			ChatID:    session.ChatID,
+		state = common.NewAgentMessage(&messages.InputMessage{
+			ID: turn.ReqID,
+			Sender: &messages.Sender{
+				Session:   turn.SessionID,
+				Channel:   session.Channel,
+				AccountID: session.AccountID,
+				SenderID:  session.UserID,
+				ChatID:    session.ChatID,
+			},
 			Content:   turn.Question,
 			AgentName: a.AgentID(),
 			Timestamp: time.Now(),
@@ -148,7 +151,7 @@ func (a *Agent) unknowThreadEventHandler(event *codex.Event) {
 }
 
 // turnEvent 对话事件处理
-func (a *Agent) turnEvent(state *types.State, completed chan<- error) func(event *codex.Event) {
+func (a *Agent) turnEvent(state *common.AgentMessage, completed chan<- error) func(event *codex.Event) {
 	return func(event *codex.Event) {
 		a.codexEventParse(state, event)
 		if event.Method == string(codex.TurnCompleted) {
@@ -191,7 +194,7 @@ func (a *Agent) turnEvent(state *types.State, completed chan<- error) func(event
 }
 
 // codexEventParse 通知事件解析
-func (a *Agent) codexEventParse(state *types.State, notification *codex.Event) {
+func (a *Agent) codexEventParse(state *common.AgentMessage, notification *codex.Event) {
 	if notification.Type == codex.EventTypeRequest {
 		a.codexRequestParse(state, notification)
 		return
@@ -200,26 +203,24 @@ func (a *Agent) codexEventParse(state *types.State, notification *codex.Event) {
 		return
 	}
 	event := state.BuildEvent()
-	event.Metadata = map[string]any{
-		"codex_event_mehtod": notification.Method,
-		"codex_thread_id":    notification.ThreadID,
-		"codex_turn_id":      notification.TurnID,
-	}
-	msg := &types.Message{
-		Role:             types.RoleAssistant,
+	event.Metadata = messages.NewMetaData()
+	event.Metadata.SetValue("codex_event_mehtod", notification.Method)
+	event.Metadata.SetValue("codex_thread_id", notification.ThreadID)
+	event.Metadata.SetValue("codex_turn_id", notification.TurnID)
+	msg := &messages.Message{
+		Role:             messages.RoleAssistant,
 		IsDetla:          false,
 		ReasoningContent: "",
 		Content:          "",
 		ToolCalls:        nil,
 		Media:            nil,
-		Extra:            nil,
 	}
 	event.Message = msg
 	switch codex.NotificationMethod(notification.Method) {
 	// 1. 节点状态更新（捕获思考开始、工具调用开始）
 	case codex.ItemStarted, codex.ItemCompleted:
 		a.lifeEventParse(event, notification)
-		if event.Type == types.EventMessageCompleted {
+		if event.Type == messages.EventMessageCompleted {
 			// 存入state中
 			state.AddNewMessage(event.Message)
 		}
@@ -231,13 +232,13 @@ func (a *Agent) codexEventParse(state *types.State, notification *codex.Event) {
 		}
 		msg.IsDetla = true
 		event.EventID = itemEvt.ItemID
-		event.Metadata["codex_item_type"] = itemEvt.DeltaType
+		event.Metadata.SetValue("codex_item_type", itemEvt.DeltaType)
 		switch itemEvt.DeltaType {
 		case jsonRpc.AgentMessage:
-			event.Type = types.EventMessageDelta
+			event.Type = messages.EventMessageDelta
 			msg.Content = itemEvt.Delta
 		case jsonRpc.Reasoning:
-			event.Type = types.EventReasoningDelta
+			event.Type = messages.EventReasoningDelta
 			msg.ReasoningContent = itemEvt.Delta
 		}
 	case codex.ThreadTokenUsageUpdated:
@@ -261,14 +262,14 @@ func (a *Agent) codexEventParse(state *types.State, notification *codex.Event) {
 		}
 		// 计数器是给前端展示的，不落 Message：整帧只有 Usage 有意义。
 		// 同一轮内可能多次推送，EventID 统一用 turnID，前端据此覆盖而不是追加。
-		event.Type = types.EventTokenUsage
+		event.Type = messages.EventTokenUsage
 		event.EventID = itemEvt.TurnID
 		event.Usage = usage
 		if event.Metadata == nil {
-			event.Metadata = map[string]any{}
+			event.Metadata = messages.NewMetaData()
 		}
-		event.Metadata["codex_token_total"] = usage.Total.TotalTokens
-		event.Metadata["codex_token_last"] = usage.Last.TotalTokens
+		event.Metadata.SetValue("codex_token_total", usage.Total.TotalTokens)
+		event.Metadata.SetValue("codex_token_last", usage.Last.TotalTokens)
 		slog.Debug("turn token 用量更新",
 			"turnID", itemEvt.TurnID,
 			"totalTokens", usage.Total.TotalTokens,
@@ -280,7 +281,7 @@ func (a *Agent) codexEventParse(state *types.State, notification *codex.Event) {
 }
 
 // codexRequestParse 请求事件解析
-func (a *Agent) codexRequestParse(state *types.State, request *codex.Event) {
+func (a *Agent) codexRequestParse(state *common.AgentMessage, request *codex.Event) {
 	switch codex.ServerRequestMethod(request.Method) {
 	case codex.ItemToolCall:
 		itemEvt, err := request.To[jsonRpc.ToolCall]()
@@ -316,34 +317,29 @@ func (a *Agent) codexRequestParse(state *types.State, request *codex.Event) {
 		}
 		event := state.BuildEvent()
 		event.EventID = fmt.Sprintf("%v", request.ID)
-		event.Type = types.EventApproval
-		// 结构化附加信息：前端弹窗据此把「要执行什么命令、在哪个目录、为什么」讲清楚。
+		event.Type = messages.EventApproval
+		// 结构化审批信息：前端弹窗据此把「要执行什么命令、在哪个目录、为什么」讲清楚。
 		// 命令 / 目录只有命令类审批才有，权限 / 文件变更类只带理由。
-		approvalExtra := map[string]any{
-			"reason": itemEvt.Reason,
-			"method": request.Method,
-		}
-		if len(itemEvt.Command) > 0 {
-			approvalExtra["command"] = itemEvt.Command
-		}
-		if itemEvt.Cwd != "" {
-			approvalExtra["cwd"] = itemEvt.Cwd
-		}
-		event.Message = &types.Message{
-			Role:             types.RoleSystem,
+		event.Message = &messages.Message{
+			Role:             messages.RoleSystem,
 			IsDetla:          false,
 			ReasoningContent: "",
 			Content:          itemEvt.Reason,
-			Extra:            approvalExtra,
 			ApprovalID:       request.ID,
+			Approval: &messages.MessageApproval{
+				Method:   request.Method,
+				Reason:   itemEvt.Reason,
+				Commands: itemEvt.Command,
+				Cwd:      itemEvt.Cwd,
+			},
 		}
 		if strings.Contains(strings.ToLower(request.Method), "command") {
 			event.Message.Content = fmt.Sprintf("执行命令：%v,理由：%s", itemEvt.Command, itemEvt.Reason)
 		}
 		if event.Metadata == nil {
-			event.Metadata = map[string]any{}
+			event.Metadata = messages.NewMetaData()
 		}
-		event.Metadata["approval_request"] = string(request.RawData)
+		event.Metadata.SetValue("approval_request", string(request.RawData))
 		a.epMu.Lock()
 		a.pendingInput[fmt.Sprint(request.ID)] = state.SessionID
 		a.epMu.Unlock()
@@ -356,23 +352,23 @@ func (a *Agent) codexRequestParse(state *types.State, request *codex.Event) {
 		}
 		event := state.BuildEvent()
 		event.EventID = fmt.Sprintf("%v", request.ID)
-		event.Type = types.EventUserInput
-		questions := make([]types.UserInputQuestion, 0, len(itemEvt.Questions))
+		event.Type = messages.EventUserInput
+		questions := make([]messages.UserInputQuestion, 0, len(itemEvt.Questions))
 		texts := make([]string, 0, len(itemEvt.Questions))
 		for _, q := range itemEvt.Questions {
-			options := make([]types.UserInputOption, 0, len(q.Options))
+			options := make([]messages.UserInputOption, 0, len(q.Options))
 			for _, opt := range q.Options {
-				options = append(options, types.UserInputOption{Label: opt.Label, Description: opt.Description})
+				options = append(options, messages.UserInputOption{Label: opt.Label, Description: opt.Description})
 			}
-			questions = append(questions, types.UserInputQuestion{
+			questions = append(questions, messages.UserInputQuestion{
 				ID: q.ID, Header: q.Header, Question: q.Question, Options: options,
 			})
 			texts = append(texts, q.Question)
 		}
-		event.Message = &types.Message{
-			Role:    types.RoleSystem,
+		event.Message = &messages.Message{
+			Role:    messages.RoleSystem,
 			Content: strings.Join(texts, "\n"),
-			UserInput: &types.UserInputRequest{
+			UserInput: &messages.UserInputRequest{
 				ID:               request.ID,
 				Questions:        questions,
 				AutoResolutionMs: itemEvt.AutoResolutionMs,
@@ -399,7 +395,7 @@ func (a *Agent) serverRequestResolved(event *codex.Event) {
 	a.epMu.Lock()
 	sessionID, ok := a.pendingInput[key]
 	delete(a.pendingInput, key)
-	var state *types.State
+	var state *common.AgentMessage
 	if ok {
 		if ct, exists := a.eps[sessionID]; exists {
 			state = ct.state
@@ -410,7 +406,7 @@ func (a *Agent) serverRequestResolved(event *codex.Event) {
 		return
 	}
 	forward := state.BuildEvent()
-	forward.Type = types.EventRequestResolved
+	forward.Type = messages.EventRequestResolved
 	forward.EventID = key
 	state.EventHandler(forward)
 }
@@ -420,7 +416,7 @@ func (a *Agent) serverRequestResolved(event *codex.Event) {
 // item 类型 -> 事件类型的映射只在下面这一个 switch 里做：填充载荷与决定事件类型必须来自
 // 同一处判断。此处曾存在第二份映射表覆盖 event.Type，dynamicToolCall 不在那份表里，
 // 结果事件类型被清空、在 codexEventParse 里被静默丢弃，前端永远收不到工具调用帧。
-func (a *Agent) lifeEventParse(event *types.Event, notification *codex.Event) {
+func (a *Agent) lifeEventParse(event *messages.Event, notification *codex.Event) {
 	itemEvt, err := notification.To[jsonRpc.ItemLifecycleEvent]()
 	if err != nil {
 		slog.Warn("item lifecycle event error", "error", err)
@@ -428,97 +424,102 @@ func (a *Agent) lifeEventParse(event *types.Event, notification *codex.Event) {
 	}
 	event.EventID = itemEvt.Item.ID
 	if event.Metadata == nil {
-		event.Metadata = map[string]any{}
+		event.Metadata = messages.NewMetaData()
 	}
-	event.Metadata["codex_item_type"] = itemEvt.Item.Type
+	event.Metadata.SetValue("codex_item_type", itemEvt.Item.Type)
 	msg := event.Message
 	item := itemEvt.Item
 
-	var eType types.EventType
+	var eType messages.EventType
 	switch item.Type {
 	case jsonRpc.Reasoning:
 		msg.ReasoningContent = strings.Join(itemEvt.Item.ReasoningItemDetail.Summary, "\n")
-		eType = types.EventReasoningStart
+		eType = messages.EventReasoningStart
 	case jsonRpc.AgentMessage:
 		msg.Content = item.AgentMessageItemDetail.Text
-		eType = types.EventMessageStart
+		eType = messages.EventMessageStart
 	case jsonRpc.CommandExecution:
-		msg.Role = types.RoleTool
-		calls := types.ToolCall{
+		msg.Role = messages.RoleTool
+		extra := messages.NewMetaData()
+		for i, v := range item.CommandActions {
+			extra.SetValue(fmt.Sprintf("action_%d", i), fmt.Sprintf("%s_%s", v.Type, v.Command))
+		}
+		calls := messages.ToolCall{
 			ID:     item.ID,
-			Type:   types.ToolTypeCommand,
+			Type:   messages.ToolTypeCommand,
 			Name:   "command",
 			Params: item.Command,
 			Result: item.CommandExecutionItemDetail.AggregatedOutput,
-			Extra:  make(map[string]any),
-		}
-		for i, v := range item.CommandActions {
-			calls.Extra[fmt.Sprintf("action_%d", i)] = fmt.Sprintf("%s_%s", v.Type, v.Command)
+			Extra:  extra,
 		}
 		msg.ToolCalls = append(msg.ToolCalls, calls)
-		eType = types.EventToolStart
+		eType = messages.EventToolStart
 	case jsonRpc.WebSearch:
-		msg.Role = types.RoleTool
-		calls := types.ToolCall{
+		msg.Role = messages.RoleTool
+		extra := messages.NewMetaData()
+		for i, v := range item.WebSearchItemDetail.Action.Queries {
+			extra.SetValue(fmt.Sprintf("query_%d", i), v)
+		}
+		calls := messages.ToolCall{
 			ID:     item.ID,
-			Type:   types.ToolTypeWebSearch,
+			Type:   messages.ToolTypeWebSearch,
 			Name:   "web_search",
 			Params: item.Query,
 			Result: rawJSONText(item.WebSearchItemDetail.Results),
-			Extra:  make(map[string]any),
-		}
-		for i, v := range item.WebSearchItemDetail.Action.Queries {
-			calls.Extra[fmt.Sprintf("query_%d", i)] = v
+			Extra:  extra,
 		}
 		msg.ToolCalls = append(msg.ToolCalls, calls)
-		eType = types.EventToolStart
+		eType = messages.EventToolStart
 	// MCP 工具调用与本地动态工具走同一条渲染分支：都是「函数型工具 + 入参 + 结果」，
 	// 差别只在结果载体（result.content vs contentItems）与来源标识（server vs namespace），
 	// 这两点已经在 jsonRpc 的解析里抹平。此前 mcpToolCall 落到 default 分支只打日志，
 	// 事件类型为空被 codexEventParse 丢弃，前端完全看不到 MCP 调用。
 	case jsonRpc.DynamicToolCall, jsonRpc.MCPToolCall:
-		msg.Role = types.RoleTool
+		msg.Role = messages.RoleTool
 		// 类型即标记：前端靠 toolCalls[].type 区分本地工具与 MCP 工具，
 		// MCP 的服务名另外放在 extra.server 里。
-		toolType := types.ToolTypeFunction
+		toolType := messages.ToolTypeFunction
 		if item.Type == jsonRpc.MCPToolCall {
-			toolType = types.ToolTypeMCP
+			toolType = messages.ToolTypeMCP
 		}
 		// 报文里没有 callId，item.ID 本身就是 call_xxx，回给模型时用的就是它
-		msg.ToolCalls = append(msg.ToolCalls, types.ToolCall{
+		extra := messages.NewMetaData()
+		for key, value := range item.ToolExtras() {
+			extra.SetValue(key, value)
+		}
+		msg.ToolCalls = append(msg.ToolCalls, messages.ToolCall{
 			ID:     item.ID,
 			Type:   toolType,
 			Name:   item.ToolCallItemDetail.Tool,
 			Params: toolParamsText(item.ToolCallItemDetail.Arguments),
 			Result: item.ToolCallItemDetail.ResultOrError(),
-			Extra:  item.ToolExtras(),
+			Extra:  extra,
 		})
-		eType = types.EventToolStart
+		eType = messages.EventToolStart
 	case jsonRpc.UserMessage:
-		msg.Media = types.MediaFromAttachments(item.UserAttachments)
-		if batch, userText, ok := types.ParseUIEventContent(item.Text); ok {
-			msg.Role = types.RoleTool
-			extra := map[string]any{
-				"uiEvent":    true,
-				"eventCount": len(batch.Events),
-			}
+		msg.Media = mediaFromAttachments(item.UserAttachments)
+		if batch, userText, ok := messages.ParseUIEventContent(item.Text); ok {
+			msg.Role = messages.RoleTool
+			extra := messages.NewMetaData()
+			extra.SetValue("uiEvent", true)
+			extra.SetValue("eventCount", len(batch.Events))
 			if userText != "" {
-				extra["userText"] = userText
+				extra.SetValue("userText", userText)
 			}
-			msg.ToolCalls = []types.ToolCall{{
+			msg.ToolCalls = []messages.ToolCall{{
 				ID:     item.ID,
-				Type:   types.ToolTypeFunction,
+				Type:   messages.ToolTypeFunction,
 				Name:   "ui_event",
-				Params: types.UIEventToolParams(batch),
+				Params: messages.UIEventToolParams(batch),
 				Extra:  extra,
 			}}
-			event.Metadata["ui_event"] = true
-			eType = types.EventToolStart
+			event.Metadata.SetValue("ui_event", true)
+			eType = messages.EventToolStart
 		} else {
 			// 与回放同构：正文取拼好的 Text，角色是 user，不再塞原始 JSON
-			msg.Role = types.RoleUser
+			msg.Role = messages.RoleUser
 			msg.Content = item.Text
-			eType = types.EventUserMessageStart
+			eType = messages.EventUserMessageStart
 		}
 	default:
 		slog.Warn(fmt.Sprintf("⚠️ life item [%s %s] => %s \n", notification.Method, item.Type, notification.RawData.String()))
@@ -528,17 +529,43 @@ func (a *Agent) lifeEventParse(event *types.Event, notification *codex.Event) {
 	// item/completed 是该条目的结束帧：上面的 starting 类型统一收敛为对应的 completed 类型。
 	if eType != "" && codex.NotificationMethod(notification.Method) == codex.ItemCompleted {
 		switch eType {
-		case types.EventReasoningStart:
-			eType = types.EventReasoningCompleted
-		case types.EventMessageStart:
-			eType = types.EventMessageCompleted
-		case types.EventToolStart:
-			eType = types.EventToolCompleted
-		case types.EventUserMessageStart:
-			eType = types.EventUserMessageCompleted
+		case messages.EventReasoningStart:
+			eType = messages.EventReasoningCompleted
+		case messages.EventMessageStart:
+			eType = messages.EventMessageCompleted
+		case messages.EventToolStart:
+			eType = messages.EventToolCompleted
+		case messages.EventUserMessageStart:
+			eType = messages.EventUserMessageCompleted
 		}
 	}
 	event.Type = eType
+}
+
+// mediaFromAttachments 把 userMessage 回显解析出的附件还原成消息媒体。
+// 实时事件由 codex 层在这里转换一次，下游（ws / channel）直接消费 Media。
+func mediaFromAttachments(items []jsonRpc.InputItem) []messages.Media {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]messages.Media, 0, len(items))
+	for _, item := range items {
+		switch item.Type {
+		case "image":
+			out = append(out, messages.ImageMedia(item.URL))
+		case "localImage":
+			out = append(out, messages.Media{Type: messages.MediaTypeImage, URL: item.Path})
+		default:
+			meta := messages.NewMediaMetaData()
+			meta.SetFileName(item.Name)
+			out = append(out, messages.Media{
+				Type:     messages.MediaTypeFile,
+				URL:      item.URL,
+				Metadata: meta,
+			})
+		}
+	}
+	return out
 }
 
 // rawJSONText 把 json.RawMessage 转成前端可读文本。

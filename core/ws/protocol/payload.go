@@ -6,7 +6,7 @@ package protocol
 import (
 	"encoding/json"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // AgentData KindAgent 的载荷。
@@ -43,7 +43,7 @@ import (
 //	{"v":1,"kind":"agent","type":"message_completed","sessionID":"ws_web_c1","seq":42,"chunk":31,
 //	 "data":{"event":"message_completed","delta":false,"content":"生产良率为 98.2%"}}
 type AgentData struct {
-	// Event 事件类型，与 types.EventType 取值一致
+	// Event 事件类型，与 messages.EventType 取值一致
 	Event string `json:"event"`
 	// Agent 产生该事件的 agent 名称
 	Agent string `json:"agent,omitempty"`
@@ -58,9 +58,9 @@ type AgentData struct {
 	// Reasoning 思考内容，含义由 Delta 决定：true 为增量片段，false 为全量快照
 	Reasoning string `json:"reasoning,omitempty"`
 	// ToolCalls 工具调用（含结果）
-	ToolCalls []types.ToolCall `json:"toolCalls,omitempty"`
+	ToolCalls []messages.ToolCall `json:"toolCalls,omitempty"`
 	// Media 媒体文件
-	Media []types.Media `json:"media,omitempty"`
+	Media []messages.Media `json:"media,omitempty"`
 	// Source 数字分身任务的来源渠道；普通 Web 会话为空。
 	Source *TaskSourceData `json:"source,omitempty"`
 	// Approval 审批信息，仅 approval 事件携带
@@ -69,7 +69,7 @@ type AgentData struct {
 	UserInput *UserInputData `json:"userInput,omitempty"`
 	// Usage token 用量，仅 token_usage 事件携带。
 	// 同一轮会多次推送（每次模型调用后更新），前端按 eventID 覆盖即可。
-	Usage *types.TokenUsage `json:"usage,omitempty"`
+	Usage *messages.TokenUsage `json:"usage,omitempty"`
 	// Error 错误信息，仅 error 事件携带
 	Error *ErrorBody `json:"error,omitempty"`
 	// Meta 透传元数据
@@ -86,14 +86,35 @@ type TaskSourceData struct {
 	AccountID string `json:"accountID,omitempty"`
 }
 
-// ApprovalData 审批请求
+// ApprovalData 审批请求。
+// 审批信息按上游请求结构化透出，前端不再从 extra map 里解析。
 type ApprovalData struct {
 	// ID 审批标识，客户端回传时使用
 	ID string `json:"id"`
 	// Content 审批内容描述
 	Content string `json:"content,omitempty"`
-	// Extra 附加信息
+	// Method 审批方法（codex 原始 JSON-RPC method）
+	Method string `json:"method,omitempty"`
+	// Reason 审批原因
+	Reason string `json:"reason,omitempty"`
+	// Commands 命令类审批待执行的命令
+	Commands []string `json:"commands,omitempty"`
+	// Cwd 命令类审批的执行目录
+	Cwd string `json:"cwd,omitempty"`
+	// Extra 其他扩展信息
 	Extra map[string]any `json:"extra,omitempty"`
+	// UIAction 界面动作审批信息
+	UIAction *ApprovalUIActionData `json:"uiAction,omitempty"`
+}
+
+// ApprovalUIActionData 审批关联的界面动作信息。
+type ApprovalUIActionData struct {
+	ActionID string `json:"actionId,omitempty"`
+	View     string `json:"view,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Summary  string `json:"summary,omitempty"`
+	Danger   bool   `json:"danger,omitempty"`
+	Target   any    `json:"target,omitempty"`
 }
 
 // UserInputData 结构化提问，前端按问题渲染选项并回传作答
@@ -101,7 +122,7 @@ type UserInputData struct {
 	// ID 请求标识，回传 chat.user_input 时作为 requestID 带回
 	ID string `json:"id"`
 	// Questions 问题列表
-	Questions []types.UserInputQuestion `json:"questions"`
+	Questions []messages.UserInputQuestion `json:"questions"`
 	// AutoResolutionMs 非零时上游超时后会自动以空答案落掉该请求，
 	// 并以 request_resolved 事件通知前端收起卡片
 	AutoResolutionMs int64 `json:"autoResolutionMs,omitempty"`
@@ -239,7 +260,7 @@ type ChatSendData struct {
 	Content string `json:"content,omitempty"`
 	// Media 媒体文件。小图可以直接内联 base64，但单帧上限 1MB（见 MaxMessageSize），
 	// 稍大的文件请先走文件上传接口拿 fileID，再用 FileIDs 引用。
-	Media []types.Media `json:"media,omitempty"`
+	Media []messages.Media `json:"media,omitempty"`
 	// FileIDs 已上传文件的标识，按顺序追加到 Media 之后。
 	// 服务端会取出真实路径与文件名，拼成 Media 再投递，因此帧里不需要带文件内容。
 	FileIDs []string `json:"fileIDs,omitempty"`
@@ -319,7 +340,7 @@ type SessionListItem struct {
 	CreatedAt  int64 `json:"createdAt"`
 	LastUpdate int64 `json:"lastUpdate"`
 	// Usage 该对话的累计用量，取 Usage.Total（Last 为空），用于列表直接展示消耗
-	Usage *types.TokenUsage `json:"usage,omitempty"`
+	Usage *messages.TokenUsage `json:"usage,omitempty"`
 }
 
 // SessionListResult 对话列表响应，按 lastUpdate 倒序
@@ -398,7 +419,7 @@ type HistoryTurn struct {
 	Source *TaskSourceData `json:"source,omitempty"`
 	// Usage 本轮 token 用量：只有 Last（本轮）与 ModelContextWindow 有值，
 	// Total 留空，对话累计看 HistoryThread.Usage。老数据没有记录时为 nil。
-	Usage *types.TokenUsage `json:"usage,omitempty"`
+	Usage *messages.TokenUsage `json:"usage,omitempty"`
 }
 
 // HistoryThread 一个线程及其轮次
@@ -410,7 +431,7 @@ type HistoryThread struct {
 	Turns      []HistoryTurn `json:"turns"`
 	HasMore    bool          `json:"hasMore,omitempty"`
 	// Usage 该对话的累计用量，取 Usage.Total；Last 无意义（为空）。
-	Usage *types.TokenUsage `json:"usage,omitempty"`
+	Usage *messages.TokenUsage `json:"usage,omitempty"`
 }
 
 // SessionHistoryResult 历史消息响应，threads 按创建时间升序，turns 按 seq 升序。

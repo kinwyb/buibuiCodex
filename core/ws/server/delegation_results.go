@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 const delegatedReplyTimeout = 10 * time.Second
@@ -15,7 +15,7 @@ type delegatedTask struct {
 	UserID    string
 	SessionID string
 	TargetID  string
-	Origin    types.DelegationOrigin
+	Origin    messages.DelegationOrigin
 	LastText  string
 	CreatedAt time.Time
 	started   bool
@@ -44,8 +44,8 @@ func (s *Server) startDelegatedTask(task *delegatedTask) {
 
 // RestoreDelegatedTask 服务重启后把恢复中的数字分身任务重新纳入跟踪，
 // 使恢复 turn 的终态仍能按 ReqID 回发原始渠道。
-func (s *Server) RestoreDelegatedTask(taskID, userID, sessionID, targetID string, origin types.DelegationOrigin, createdAt time.Time) {
-	if taskID == "" {
+func (s *Server) RestoreDelegatedTask(taskID, userID, sessionID, targetID string, origin *messages.DelegationOrigin, createdAt time.Time) {
+	if taskID == "" || origin == nil {
 		return
 	}
 	task := &delegatedTask{
@@ -53,7 +53,7 @@ func (s *Server) RestoreDelegatedTask(taskID, userID, sessionID, targetID string
 		UserID:    userID,
 		SessionID: sessionID,
 		TargetID:  targetID,
-		Origin:    origin,
+		Origin:    *origin,
 		CreatedAt: createdAt,
 	}
 	s.trackDelegatedTask(task)
@@ -61,7 +61,7 @@ func (s *Server) RestoreDelegatedTask(taskID, userID, sessionID, targetID string
 }
 
 // SendDelegationReply 把文本直接发回数字分身来源渠道，用于无法继续执行或补发已完成结果。
-func (s *Server) SendDelegationReply(ctx context.Context, origin types.DelegationOrigin, content string) error {
+func (s *Server) SendDelegationReply(ctx context.Context, origin messages.DelegationOrigin, content string) error {
 	if s.opts.DelegationReplies == nil {
 		return errors.New("delegation reply sink unavailable")
 	}
@@ -75,7 +75,7 @@ func (s *Server) notifyTaskEnded(task *delegatedTask) {
 }
 
 // CancelLatest 取消来源会话最近创建的活动委派任务。
-func (s *Server) CancelLatest(_ context.Context, origin types.DelegationOrigin) (bool, error) {
+func (s *Server) CancelLatest(_ context.Context, origin messages.DelegationOrigin) (bool, error) {
 	s.delegationMu.Lock()
 	var latest *delegatedTask
 	for _, task := range s.delegatedTasks {
@@ -102,7 +102,7 @@ func (s *Server) CancelLatest(_ context.Context, origin types.DelegationOrigin) 
 	return true, nil
 }
 
-func sameDelegationOrigin(a, b types.DelegationOrigin) bool {
+func sameDelegationOrigin(a, b messages.DelegationOrigin) bool {
 	return a.Channel == b.Channel &&
 		a.AccountID == b.AccountID &&
 		a.ChatID == b.ChatID &&
@@ -165,12 +165,12 @@ func (s *Server) runDelegationResults(ctx context.Context) {
 	}
 }
 
-func (s *Server) handleDelegationResult(event *types.Event) {
+func (s *Server) handleDelegationResult(event *messages.Event) {
 	if event == nil || event.ReqID == "" {
 		return
 	}
 	switch event.Type {
-	case types.EventMessageCompleted:
+	case messages.EventMessageCompleted:
 		if event.Message == nil || event.Message.Content == "" {
 			return
 		}
@@ -179,7 +179,7 @@ func (s *Server) handleDelegationResult(event *types.Event) {
 			task.LastText = event.Message.Content
 		}
 		s.delegationMu.Unlock()
-	case types.EventError:
+	case messages.EventError:
 		if !event.Terminal {
 			return
 		}
@@ -192,7 +192,7 @@ func (s *Server) handleDelegationResult(event *types.Event) {
 			content = "分身执行失败：" + event.Message.Content
 		}
 		s.sendDelegatedResult(task, content)
-	case types.EventUserInput, types.EventApproval:
+	case messages.EventUserInput, messages.EventApproval:
 		task, ok := s.takeDelegatedTask(event.ReqID)
 		if !ok {
 			return
@@ -203,7 +203,7 @@ func (s *Server) handleDelegationResult(event *types.Event) {
 			s.log.Warn("delegation canceller unavailable", "task", task.ReqID, "session", task.SessionID)
 		}
 		s.sendDelegatedResult(task, "当前任务需要人工确认，请在 Web 页面处理后重新发起")
-	case types.EventFinished:
+	case messages.EventFinished:
 		task, ok := s.takeDelegatedTask(event.ReqID)
 		if !ok {
 			return

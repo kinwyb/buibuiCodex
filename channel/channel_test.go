@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestChannelBase(t *testing.T) {
@@ -77,9 +77,11 @@ func TestBaseChannelPublishInboundHonorsAllowedIDs(t *testing.T) {
 		AllowedIDs: []string{"user1"},
 	}, msgBus, "")
 	ctx := context.Background()
-	err = base.PublishInbound(ctx, &types.InputMessage{
-		SenderID: "user2",
-		Content:  "blocked",
+	err = base.PublishInbound(ctx, &messages.InputMessage{
+		Sender: &messages.Sender{
+			SenderID: "user2",
+		},
+		Content: "blocked",
 	})
 	if !errors.Is(err, ErrSenderNotAllowed) {
 		t.Fatalf("blocked sender error = %v, want ErrSenderNotAllowed", err)
@@ -90,26 +92,30 @@ func TestBaseChannelPublishInboundHonorsAllowedIDs(t *testing.T) {
 		t.Fatalf("blocked sender was published: %#v", msg)
 	}
 
-	if err := base.PublishInbound(ctx, &types.InputMessage{
-		SenderID: "user1",
-		Content:  "allowed",
+	if err := base.PublishInbound(ctx, &messages.InputMessage{
+		Sender: &messages.Sender{
+			SenderID: "user1",
+		},
+		Content: "allowed",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	msg, ok := sub.Consume(ctx)
-	if !ok || msg.SenderID != "user1" {
+	if !ok || msg.Sender.SenderID != "user1" {
 		t.Fatalf("allowed sender was not published: %#v", msg)
 	}
 
 	open := NewChannelBase("test", "bot", BaseChannelConfig{Enabled: true}, msgBus, "")
-	if err := open.PublishInbound(ctx, &types.InputMessage{
-		SenderID: "anyone",
-		Content:  "unrestricted",
+	if err := open.PublishInbound(ctx, &messages.InputMessage{
+		Sender: &messages.Sender{
+			SenderID: "anyone",
+		},
+		Content: "unrestricted",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	msg, ok = sub.Consume(ctx)
-	if !ok || msg.SenderID != "anyone" {
+	if !ok || msg.Sender.SenderID != "anyone" {
 		t.Fatalf("empty allow list should accept all senders: %#v", msg)
 	}
 }
@@ -232,20 +238,14 @@ func TestThreadBindingService(t *testing.T) {
 	}
 
 	// Test ResolveChannel
-	msg := &types.Event{
-		Channel: "tui",
-		ChatID:  "chat2",
-	}
+	msg := &messages.Event{Sender: &messages.Sender{Channel: "tui", ChatID: "chat2"}}
 	targetChan = service.ResolveChannel(msg)
 	if targetChan != "slack" {
 		t.Errorf("Expected 'slack', got '%s'", targetChan)
 	}
 
 	// Test ResolveChannel for non-bound session
-	msg2 := &types.Event{
-		Channel: "tui",
-		ChatID:  "chat3",
-	}
+	msg2 := &messages.Event{Sender: &messages.Sender{Channel: "tui", ChatID: "chat3"}}
 	targetChan = service.ResolveChannel(msg2)
 	if targetChan != "tui" {
 		t.Errorf("Expected 'tui' for non-bound session, got '%s'", targetChan)
@@ -265,16 +265,16 @@ type MockChannel struct {
 	running   bool
 }
 
-func (m *MockChannel) Send(ctx context.Context, event *types.Event) error {
+func (m *MockChannel) Send(ctx context.Context, event *messages.Event) error {
 	return nil
 }
-func (m *MockChannel) SendStream(ctx context.Context, event *types.Event) error {
+func (m *MockChannel) SendStream(ctx context.Context, event *messages.Event) error {
 	return nil
 }
-func (m *MockChannel) HandleEvent(ctx context.Context, event *types.Event) error {
+func (m *MockChannel) HandleEvent(ctx context.Context, event *messages.Event) error {
 	return nil
 }
-func (m *MockChannel) HandleRequest(ctx context.Context, tp types.SyncMessageType, event *types.Event) (*types.InputMessage, error) {
+func (m *MockChannel) HandleRequest(ctx context.Context, tp messages.SyncEventType, event *messages.Event) (*messages.InputMessage, error) {
 	return nil, nil
 }
 func (m *MockChannel) Name() string      { return m.name }

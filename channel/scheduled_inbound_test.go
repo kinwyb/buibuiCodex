@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestScheduledInboundStopContentIsNotTreatedAsStopCommand(t *testing.T) {
@@ -25,12 +25,14 @@ func TestScheduledInboundStopContentIsNotTreatedAsStopCommand(t *testing.T) {
 	}
 	source.ConfigureDigitalTwin(nil, canceller, source, DigitalTwinPolicy{})
 
-	if err := source.PublishInbound(context.Background(), &types.InputMessage{
-		SenderID: "wx-u1",
-		ChatID:   "wx-u1",
-		ChatType: types.ChatTypeDirect,
+	if err := source.PublishInbound(context.Background(), &messages.InputMessage{
+		Sender: &messages.Sender{
+			SenderID: "wx-u1",
+			ChatID:   "wx-u1",
+			ChatType: messages.ChatTypeDirect,
+		},
 		Content:  "停止",
-		Metadata: map[string]any{types.MetadataScheduledTaskID: "task-1"},
+		Metadata: taskMeta("task-1"),
 	}); err != nil {
 		t.Fatalf("发布定时任务消息失败: %v", err)
 	}
@@ -63,13 +65,15 @@ func TestManagerPublishInboundRepliesWhenSenderNotAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := manager.PublishInbound(context.Background(), &types.InputMessage{
-		Channel:  "wxcom:work",
-		SenderID: "wx-stranger",
-		ChatID:   "wx-stranger",
-		ChatType: types.ChatTypeDirect,
+	err := manager.PublishInbound(context.Background(), &messages.InputMessage{
+		Sender: &messages.Sender{
+			Channel:  "wxcom:work",
+			SenderID: "wx-stranger",
+			ChatID:   "wx-stranger",
+			ChatType: messages.ChatTypeDirect,
+		},
 		Content:  "定时任务",
-		Metadata: map[string]any{types.MetadataScheduledTaskID: "task-1"},
+		Metadata: taskMeta("task-1"),
 	})
 	if !errors.Is(err, ErrSenderNotAllowed) {
 		t.Fatalf("err = %v, want ErrSenderNotAllowed", err)
@@ -77,4 +81,10 @@ func TestManagerPublishInboundRepliesWhenSenderNotAllowed(t *testing.T) {
 	if source.gotChatID != "wx-stranger" || source.gotText != SenderNotAllowedText {
 		t.Fatalf("白名单拒绝提示 = %q/%q", source.gotChatID, source.gotText)
 	}
+}
+
+func taskMeta(taskID string) *messages.MetaData {
+	meta := messages.NewMetaData()
+	meta.SetTaskID(taskID)
+	return meta
 }

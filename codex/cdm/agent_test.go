@@ -4,14 +4,14 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/codex"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 func TestBuildInputIncludesSelectedSkill(t *testing.T) {
 	turn := codex.NewTurn(nil, nil)
-	input := &types.InputMessage{
+	input := &messages.InputMessage{
 		Content: "分析订单进度",
-		Skills: []types.Skill{{
+		Skills: []messages.Skill{{
 			Name: "order-progress-analysis",
 			Path: "/root/.codex/skills/order-progress-analysis/SKILL.md",
 		}},

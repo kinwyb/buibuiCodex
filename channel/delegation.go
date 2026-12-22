@@ -7,15 +7,15 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/core/delegation"
 	"github.com/kinwyb/buibuiCodex/core/twinrunner"
-	"github.com/kinwyb/buibuiCodex/core/types"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 // Delegator 是消息渠道向 Web 数字分身提交任务的窄接口。
 //
 // 具体实现由 WebSocket 服务提供；通道层不依赖连接、Hub 或协议细节。
 type Delegator interface {
-	Delegate(ctx context.Context, req types.DelegationRequest) (*types.DelegationResult, error)
-	CancelLatest(ctx context.Context, executor types.ExecutorType, origin types.DelegationOrigin) (bool, error)
+	Delegate(ctx context.Context, req messages.DelegationRequest) (*messages.DelegationResult, error)
+	CancelLatest(ctx context.Context, executor messages.ExecutorType, origin messages.DelegationOrigin) (bool, error)
 }
 
 // TextSender 向通道主动发送一段最终文本。
@@ -44,7 +44,7 @@ type DigitalTwinPolicySwitch interface {
 // 是否委派、拒绝提示和停止处理由 BaseChannel 统一完成。
 type DigitalTwinPolicy struct {
 	Enabled         bool
-	Mode            types.DelegationMode
+	Mode            messages.DelegationMode
 	PrivateChatOnly bool
 	AllowedSenders  []string
 	UserMap         map[string]string
@@ -85,9 +85,8 @@ func digitalTwinErrorText(err error) string {
 }
 
 // isScheduledInbound 判断消息是否由定时任务等内部触发源产生。
-func isScheduledInbound(msg *types.InputMessage) bool {
-	taskID, _ := msg.Metadata[types.MetadataScheduledTaskID].(string)
-	return taskID != ""
+func isScheduledInbound(msg *messages.InputMessage) bool {
+	return msg.Metadata.TaskID() != ""
 }
 
 func isStopCommand(content string) bool {

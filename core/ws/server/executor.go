@@ -4,9 +4,9 @@ import (
 	"context"
 	"slices"
 
-	"github.com/kinwyb/buibuiCodex/core/types"
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 const executorBridgeVersion = 1
@@ -28,9 +28,9 @@ func (s *Server) handleExecutorReady(_ context.Context, c *conn.Client, env *pro
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeExecutorTargetMismatch, Message: "执行器标识不一致"})
 		return
 	}
-	mode := types.DelegationMode(data.Mode)
+	mode := messages.DelegationMode(data.Mode)
 	if mode == "" {
-		mode = types.DelegationModeRead
+		mode = messages.DelegationModeRead
 	}
 	if !mode.Valid() {
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "不支持的执行器模式"})
