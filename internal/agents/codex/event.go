@@ -156,19 +156,6 @@ func (a *Agent) turnEventHandler(state *common.AgentMessage, finish func(error))
 	}
 }
 
-// emitRawEvent 把需要上层扩展感知的 codex 事件（如 turn 边界、动态工具请求）交给扩展链路，
-// 用于绑定 TurnID / RunTurnID 及扩展侧补全。Type 留空：Manager 只执行扩展补充与幂等落库，
-// 不发布到总线；原始事件的全量落库由 clientEvent → RawEventHandler 负责。
-func (a *Agent) emitRawEvent(state *common.AgentMessage, notification *clientEvent, eventID string) {
-	if state == nil || state.EventHandler == nil || notification == nil {
-		return
-	}
-	event := state.BuildEvent()
-	setCodexMetadata(event, notification)
-	event.EventID = eventID
-	state.EventHandler(event)
-}
-
 // parseEvent 把单个 codex 事件解析成消息事件并下发给 state.EventHandler。
 func (a *Agent) parseEvent(state *common.AgentMessage, notification *clientEvent) {
 	if state == nil {
@@ -179,11 +166,9 @@ func (a *Agent) parseEvent(state *common.AgentMessage, notification *clientEvent
 		a.parseRequestEvent(state, notification)
 		return
 	}
-	// turn/started、turn/completed 不对外产出业务帧，只把原始协议事件交给扩展落库：
-	// 前者用于及时绑定 TurnID / RunTurnID，后者供旧 replay 还原失败轮次。
+	// turn/started、turn/completed 不产出业务帧；原始事件已由 clientEvent → RecordRawEvent 落库。
 	if notification.Method == string(rpcitem.TurnStarted) ||
 		notification.Method == string(rpcitem.TurnCompleted) {
-		a.emitRawEvent(state, notification, "")
 		return
 	}
 	if state.EventHandler == nil {
@@ -371,11 +356,6 @@ func (a *Agent) parseRequestEvent(state *common.AgentMessage, request *clientEve
 			return
 		}
 		slog.Info("request tool call", "requestID", request.ID, "call_id", toolCall.CallId)
-		callID := toolCall.CallId
-		if callID == "" {
-			callID = fmt.Sprintf("%v", request.ID)
-		}
-		a.emitRawEvent(state, request, callID)
 		resp, doErr := a.dynamicToolDo(context.Background(), state, &toolCall)
 		if doErr != nil {
 			slog.Error("dynamic tool do error", "error", doErr)

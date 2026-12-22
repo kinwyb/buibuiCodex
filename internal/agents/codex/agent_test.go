@@ -35,14 +35,9 @@ func TestPromptStartsThreadStreamsEventsAndKeepsUnknownSubscription(t *testing.T
 
 	var mu sync.Mutex
 	var events []*messages.Event
-	var rawEvents []*messages.Event
 	state.EventHandler = func(event *messages.Event) {
 		mu.Lock()
-		if event.Type == "" {
-			rawEvents = append(rawEvents, event)
-		} else {
-			events = append(events, event)
-		}
+		events = append(events, event)
 		mu.Unlock()
 	}
 
@@ -112,23 +107,6 @@ func TestPromptStartsThreadStreamsEventsAndKeepsUnknownSubscription(t *testing.T
 		if types[i] != wantTypes[i] {
 			t.Fatalf("第 %d 个事件类型不符: got %s want %s", i, types[i], wantTypes[i])
 		}
-	}
-
-	mu.Lock()
-	rawCopy := append([]*messages.Event(nil), rawEvents...)
-	mu.Unlock()
-	if len(rawCopy) != 1 {
-		t.Fatalf("应上送一条 turn/completed 原始事件，实际 %d", len(rawCopy))
-	}
-	raw := rawCopy[0]
-	if raw.Type != "" || raw.Metadata == nil ||
-		raw.Metadata.GetString("codex_event_type") != string(EventTypeNotification) ||
-		raw.Metadata.GetString("codex_event_method") != string(rpcitem.TurnCompleted) ||
-		raw.Metadata.GetString("codex_thread_id") != "th-1" ||
-		raw.Metadata.GetString("codex_root_turn_id") != "tu-1" ||
-		raw.Metadata.GetString("codex_turn_id") != "tu-1" ||
-		raw.Metadata.GetString("codex_raw_data") == "" {
-		t.Fatalf("turn/completed 原始事件不符: %+v meta=%+v", raw, raw.Metadata)
 	}
 
 	// thread/start 参数应带工作区、模型与沙盒配置。
@@ -774,13 +752,6 @@ func TestPromptRegistersAndExecutesDynamicTool(t *testing.T) {
 		}))
 
 	state := newTestMessage()
-	var eventMu sync.Mutex
-	var rawEvents []*messages.Event
-	state.EventHandler = func(event *messages.Event) {
-		eventMu.Lock()
-		rawEvents = append(rawEvents, event)
-		eventMu.Unlock()
-	}
 	done := make(chan error, 1)
 	go func() { done <- agent.Prompt(context.Background(), state) }()
 	waitFor(t, func() bool {
@@ -842,24 +813,6 @@ func TestPromptRegistersAndExecutesDynamicTool(t *testing.T) {
 		t.Fatal("Prompt 未返回")
 	}
 
-	eventMu.Lock()
-	captured := append([]*messages.Event(nil), rawEvents...)
-	eventMu.Unlock()
-	if len(captured) != 3 {
-		t.Fatalf("应上送两次 tool call 与一次 turn/completed，实际 %d", len(captured))
-	}
-	wantMethods := []string{string(rpcitem.ItemToolCall), string(rpcitem.ItemToolCall), string(rpcitem.TurnCompleted)}
-	wantIDs := []string{"call-1", "call-2", ""}
-	for i, raw := range captured {
-		if raw.Type != "" || raw.EventID != wantIDs[i] || raw.Metadata == nil ||
-			raw.Metadata.GetString("codex_event_method") != wantMethods[i] ||
-			raw.Metadata.GetString("codex_raw_data") == "" {
-			t.Fatalf("原始事件 %d 不符: %+v meta=%+v", i, raw, raw.Metadata)
-		}
-	}
-	if captured[0].Metadata.GetString("codex_event_type") != string(EventTypeRequest) {
-		t.Fatalf("tool call 原始事件类型不符: %+v", captured[0].Metadata)
-	}
 }
 
 func TestInspectTurnReadsStatusAndAnswer(t *testing.T) {
