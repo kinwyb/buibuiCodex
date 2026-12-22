@@ -63,39 +63,5 @@ func (r webDelegationResumer) ResumeDelegation(ctx context.Context, req delegati
 	return d, nil
 }
 
-// legacyChannelDelegator 让仍在使用旧 channel 包的通道走 internal/delegation：
-// 委派成功后登记任务，让 Manager 统一收敛结果；停止命令先取消已跟踪任务再兜底问执行器。
-type legacyChannelDelegator struct {
-	bus   *delegation.Bus
-	tasks *delegation.Manager
-}
-
-func (d legacyChannelDelegator) Delegate(ctx context.Context, req messages.DelegationRequest) (*messages.DelegationResult, error) {
-	result, err := d.bus.Delegate(ctx, &req)
-	if err != nil {
-		return nil, err
-	}
-	if result != nil && result.TaskID != "" {
-		d.tasks.Track(delegation.Task{
-			ReqID:     result.TaskID,
-			UserID:    req.UserID,
-			SessionID: result.SessionID,
-			Origin:    req.Origin,
-		})
-	}
-	return result, nil
-}
-
-func (d legacyChannelDelegator) CancelLatest(
-	ctx context.Context,
-	executor messages.ExecutorType,
-	origin messages.DelegationOrigin,
-) (bool, error) {
-	if handled, err := d.tasks.CancelLatest(ctx, origin); handled || err != nil {
-		return handled, err
-	}
-	return d.bus.CancelLatest(ctx, executor, origin)
-}
-
 // webDelegationReadyWait 未启用 twin runner 时等待人工执行器重连的时长。
 const webDelegationReadyWait = 10 * time.Second

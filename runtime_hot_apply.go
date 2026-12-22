@@ -6,10 +6,11 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/kinwyb/buibuiCodex/channel"
 	"github.com/kinwyb/buibuiCodex/core/adminapi"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/ws"
+	"github.com/kinwyb/buibuiCodex/internal/channel"
+	"github.com/kinwyb/buibuiCodex/internal/channel/wxcom"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/mcp"
 )
@@ -96,7 +97,7 @@ func (h *runtimeHotApplier) apply(cfg *config.RuntimeConfig) error {
 		if cfg.Channels != nil {
 			bindings = cfg.Channels.ThreadBindings
 		}
-		h.channelManager.ReplaceThreadBindings(bindings)
+		h.channelManager.ReplaceThreadBindings(channelThreadBindingsFromCore(bindings))
 		if err := h.applyDigitalTwin(cfg); err != nil {
 			return err
 		}
@@ -116,7 +117,7 @@ func (h *runtimeHotApplier) applyDigitalTwin(cfg *config.RuntimeConfig) error {
 		if !account.Enabled {
 			continue
 		}
-		channelName := channel.WxComChannel
+		channelName := string(wxcom.WxCom)
 		if accountID != "" {
 			channelName += ":" + accountID
 		}
@@ -132,8 +133,8 @@ func (h *runtimeHotApplier) applyDigitalTwin(cfg *config.RuntimeConfig) error {
 	return firstErr
 }
 
-func digitalTwinPolicy(account config.WxComAccountConfig) channel.DigitalTwinPolicy {
-	policy := channel.DigitalTwinPolicy{}
+func digitalTwinPolicy(account config.WxComAccountConfig) messages.DigitalTwinPolicy {
+	policy := messages.DigitalTwinPolicy{}
 	if account.DigitalTwin == nil {
 		return policy
 	}

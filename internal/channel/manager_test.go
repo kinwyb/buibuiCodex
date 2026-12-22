@@ -405,3 +405,60 @@ func TestDispatchOutboundUsesThreadBinding(t *testing.T) {
 		t.Fatal("未绑定会话的出站消息未走来源通道")
 	}
 }
+
+type policyFakeChannel struct {
+	*fakeChannel
+	policy  *messages.DigitalTwinPolicy
+	enabled *bool
+}
+
+func (p *policyFakeChannel) SetPolicy(policy *messages.DigitalTwinPolicy) {
+	p.policy = policy
+}
+
+func (p *policyFakeChannel) SetDigitalTwinEnabled(enabled bool) {
+	p.enabled = &enabled
+}
+
+func TestManagerUpdatesDigitalTwinPolicy(t *testing.T) {
+	bus := common.NewMessageBus(8)
+	defer bus.Close()
+	m := channel.NewManager(bus)
+
+	ch := &policyFakeChannel{fakeChannel: newFakeChannel("wxcom:work", "wxcom", "bot_work")}
+	if err := m.Register(ch); err != nil {
+		t.Fatal(err)
+	}
+	policy := messages.DigitalTwinPolicy{Enabled: true, Mode: messages.DelegationModeAction, AllowedSenders: []string{"u1"}}
+	if err := m.ApplyDigitalTwinPolicy("wxcom:work", policy); err != nil {
+		t.Fatalf("ApplyDigitalTwinPolicy failed: %v", err)
+	}
+	if ch.policy == nil || !ch.policy.Enabled || ch.policy.Mode != messages.DelegationModeAction ||
+		len(ch.policy.AllowedSenders) != 1 {
+		t.Fatalf("策略未应用: %+v", ch.policy)
+	}
+	if err := m.SetDigitalTwinEnabled("wxcom:work", false); err != nil {
+		t.Fatalf("SetDigitalTwinEnabled failed: %v", err)
+	}
+	if ch.enabled == nil || *ch.enabled {
+		t.Fatalf("开关未应用: %v", ch.enabled)
+	}
+
+	if err := m.ApplyDigitalTwinPolicy("wxcom:missing", policy); err == nil {
+		t.Fatal("不存在的通道应返回错误")
+	}
+	if err := m.SetDigitalTwinEnabled("wxcom:missing", true); err == nil {
+		t.Fatal("不存在的通道应返回错误")
+	}
+
+	plain := newFakeChannel("wxcom:plain", "wxcom", "bot_plain")
+	if err := m.Register(plain); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyDigitalTwinPolicy("wxcom:plain", policy); err == nil {
+		t.Fatal("不支持策略的通道应返回错误")
+	}
+	if err := m.SetDigitalTwinEnabled("wxcom:plain", true); err == nil {
+		t.Fatal("不支持开关的通道应返回错误")
+	}
+}

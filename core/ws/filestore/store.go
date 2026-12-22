@@ -1,7 +1,7 @@
 // Package filestore 管理 ws 会话里流转的文件：落地、索引、按归属取用与过期回收。
 //
 // 它只为 ws 服务：上行把浏览器上传的字节写到磁盘并返回 fileID，
-// 下行把 agent 产出的文件登记成可下载资源。与 channel/wxcom 的 media 不同，
+// 下行把 agent 产出的文件登记成可下载资源。与 internal/channel/wxcom 的 media 不同，
 // 这里没有第三方存储、没有 AES 密钥、没有 media_id —— 文件就在本机，
 // 浏览器凭 fileID + 身份从 HTTP 端点取回。
 //

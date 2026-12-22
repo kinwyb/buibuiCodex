@@ -98,3 +98,39 @@ func TestPushInputMessageRejectsDisallowedSender(t *testing.T) {
 		t.Fatalf("被拒绝的消息不应推送: %+v", pusher.pushed)
 	}
 }
+
+func TestSetDigitalTwinEnabledKeepsPolicySnapshot(t *testing.T) {
+	pusher := &capturePusher{}
+	ch := NewBaseChannel("wxcom:work", "bot_1", nil, "", pusher)
+	ch.SetPolicy(&messages.DigitalTwinPolicy{
+		Enabled:        true,
+		Mode:           messages.DelegationModeAction,
+		AllowedSenders: []string{"u1"},
+	})
+
+	push := func(content string) *messages.InputMessage {
+		msg := &messages.InputMessage{Sender: &messages.Sender{SenderID: "u1"}, Content: content}
+		if err := ch.PushInputMessage(context.Background(), msg); err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+	first := push("first")
+	ch.SetDigitalTwinEnabled(false)
+	second := push("second")
+	ch.SetDigitalTwinEnabled(true)
+	third := push("third")
+
+	if first.DelegationPolicy == nil || !first.DelegationPolicy.Enabled ||
+		first.DelegationPolicy.Mode != messages.DelegationModeAction {
+		t.Fatalf("首次消息应保留原策略快照: %+v", first.DelegationPolicy)
+	}
+	if second.DelegationPolicy != nil {
+		t.Fatalf("关闭后不应携带策略: %+v", second.DelegationPolicy)
+	}
+	if third.DelegationPolicy == nil || !third.DelegationPolicy.Enabled ||
+		third.DelegationPolicy.Mode != messages.DelegationModeAction ||
+		len(third.DelegationPolicy.AllowedSenders) != 1 {
+		t.Fatalf("重新开启后应恢复完整策略: %+v", third.DelegationPolicy)
+	}
+}

@@ -94,12 +94,19 @@ func (c *Channel) PushInputMessage(ctx context.Context, msg *messages.InputMessa
 		return err
 	}
 	// 数字分身未启用时不带策略，分身层据此直接走常规流程
-	if c.policy != nil && c.policy.Enabled {
-		msg.DelegationPolicy = c.policy
-	} else {
-		msg.DelegationPolicy = nil
-	}
+	msg.DelegationPolicy = c.policySnapshot()
 	return c.msgPusher.PushInptMessage(ctx, msg)
+}
+
+// policySnapshot 返回当前策略的独立副本，避免运行期切换策略影响已入站消息。
+func (c *Channel) policySnapshot() *messages.DigitalTwinPolicy {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.policy == nil || !c.policy.Enabled {
+		return nil
+	}
+	snapshot := *c.policy
+	return &snapshot
 }
 
 // PushInputEvent 发布渠道事件（模板卡片、反馈等），不参与数字分身分流
@@ -139,8 +146,28 @@ func (c *Channel) SyncInput(ctx context.Context, event *messages.InputEvent) (*m
 	return c.msgPusher.SyncInput(ctx, event)
 }
 
+// SetPolicy 替换完整数字分身策略。
 func (c *Channel) SetPolicy(policy *messages.DigitalTwinPolicy) {
-	c.policy = policy
+	c.mu.Lock()
+	if policy == nil {
+		c.policy = nil
+	} else {
+		copied := *policy
+		c.policy = &copied
+	}
+	c.mu.Unlock()
+}
+
+// SetDigitalTwinEnabled 运行时切换当前接入点的数字分身分流开关。
+func (c *Channel) SetDigitalTwinEnabled(enabled bool) {
+	c.mu.Lock()
+	var next messages.DigitalTwinPolicy
+	if c.policy != nil {
+		next = *c.policy
+	}
+	next.Enabled = enabled
+	c.policy = &next
+	c.mu.Unlock()
 }
 
 // NewBaseChannel 创建通道基础实现

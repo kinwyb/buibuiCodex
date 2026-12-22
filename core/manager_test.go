@@ -9,10 +9,11 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/channel"
-	_ "github.com/kinwyb/buibuiCodex/channel/wxcom"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/db"
+	"github.com/kinwyb/buibuiCodex/internal/channel"
+	channelconfig "github.com/kinwyb/buibuiCodex/internal/channel/config"
+	_ "github.com/kinwyb/buibuiCodex/internal/channel/wxcom"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
@@ -36,18 +37,18 @@ func TestNewManager(t *testing.T) {
 	}
 	msgBus := common.NewMessageBus(100)
 
-	channel := channel.NewManager(msgBus)
-	err = channel.InitializeFromConfig(ctx, cfg.Channels)
+	channelManager := channel.NewManager(msgBus)
+	err = channelManager.InitializeFromConfig(ctx, testChannelConfig(cfg.Channels))
 	if err != nil {
 		slog.Error("init channel failed", "error", err)
 		return
 	}
-	err = channel.StartAll(ctx)
+	err = channelManager.StartAll(ctx)
 	if err != nil {
 		slog.Error("start channel failed", "error", err)
 		return
 	}
-	defer channel.StopAll()
+	defer channelManager.StopAll()
 	sqlite, err := db.NewSQLiteStorage(filepath.Join(cfg.Workspace, "buibui.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -127,4 +128,51 @@ func TestNewManager(t *testing.T) {
 	<-sigChan
 
 	fmt.Println("\n正在安全关闭 Go 服务与 app-server 进程...")
+}
+
+func testChannelConfig(cfg *config.ChannelsConfig) *channel.ChannelsConfig {
+	if cfg == nil {
+		return nil
+	}
+	out := &channel.ChannelsConfig{
+		ThreadBindings: make([]channelconfig.ThreadBindingConfig, 0, len(cfg.ThreadBindings)),
+	}
+	for _, b := range cfg.ThreadBindings {
+		out.ThreadBindings = append(out.ThreadBindings, channelconfig.ThreadBindingConfig{
+			SessionKey:    b.SessionKey,
+			TargetChannel: b.TargetChannel,
+			TargetAgent:   b.TargetAgent,
+			Priority:      b.Priority,
+		})
+	}
+	if cfg.WxCom != nil {
+		accounts := make(map[string]channelconfig.WxComAccountConfig, len(cfg.WxCom.Accounts))
+		for id, acc := range cfg.WxCom.Accounts {
+			var twin *channelconfig.DigitalTwinConfig
+			if acc.DigitalTwin != nil {
+				twin = &channelconfig.DigitalTwinConfig{
+					Enabled:         acc.DigitalTwin.Enabled,
+					Mode:            acc.DigitalTwin.Mode,
+					PrivateChatOnly: acc.DigitalTwin.PrivateChatOnly,
+					AllowedSenders:  acc.DigitalTwin.AllowedSenders,
+					UserMap:         acc.DigitalTwin.UserMap,
+				}
+			}
+			accounts[id] = channelconfig.WxComAccountConfig{
+				Enabled:           acc.Enabled,
+				BotID:             acc.BotID,
+				Secret:            acc.Secret,
+				WSURL:             acc.WSURL,
+				HeartbeatInterval: acc.HeartbeatInterval,
+				ReconnectInterval: acc.ReconnectInterval,
+				MaxReconnect:      acc.MaxReconnect,
+				RequestTimeout:    acc.RequestTimeout,
+				AllowedIDs:        acc.AllowedIDs,
+				DefaultAgent:      acc.DefaultAgent,
+				DigitalTwin:       twin,
+			}
+		}
+		out.WxCom = &channelconfig.WxComChannelConfig{Enabled: cfg.WxCom.Enabled, Accounts: accounts}
+	}
+	return out
 }

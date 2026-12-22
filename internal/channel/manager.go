@@ -249,6 +249,34 @@ func (m *Manager) applyThreadBindings(bindings []config.ThreadBindingConfig) {
 	m.bindings.Replace(replaced)
 }
 
+// SetDigitalTwinEnabled 运行时切换指定通道的数字分身开关。
+func (m *Manager) SetDigitalTwinEnabled(channelName string, enabled bool) error {
+	ch, ok := m.Get(channelName)
+	if !ok {
+		return fmt.Errorf("channel %s not found", channelName)
+	}
+	switchable, ok := ch.(base.DigitalTwinSwitch)
+	if !ok {
+		return fmt.Errorf("channel %s does not support digital twin switch", channelName)
+	}
+	switchable.SetDigitalTwinEnabled(enabled)
+	return nil
+}
+
+// ApplyDigitalTwinPolicy 运行时替换指定通道的完整数字分身策略。
+func (m *Manager) ApplyDigitalTwinPolicy(channelName string, policy messages.DigitalTwinPolicy) error {
+	ch, ok := m.Get(channelName)
+	if !ok {
+		return fmt.Errorf("channel %s not found", channelName)
+	}
+	switchable, ok := ch.(base.DigitalTwinPolicySwitch)
+	if !ok {
+		return fmt.Errorf("channel %s does not support digital twin policy", channelName)
+	}
+	switchable.SetPolicy(&policy)
+	return nil
+}
+
 // SendText 向指定通道的会话发送一段文本（供数字分身层发送提示/回执）
 func (m *Manager) SendText(ctx context.Context, channelName, chatID, content string) error {
 	ch, ok := m.Get(channelName)

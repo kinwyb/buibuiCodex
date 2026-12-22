@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/gookit/rotatefile"
-	"github.com/kinwyb/buibuiCodex/channel"
-	_ "github.com/kinwyb/buibuiCodex/channel/wxcom"
 	"github.com/kinwyb/buibuiCodex/core"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/twinrunner"
 	"github.com/kinwyb/buibuiCodex/core/ws"
+	"github.com/kinwyb/buibuiCodex/internal/channel"
+	"github.com/kinwyb/buibuiCodex/internal/channel/wxcom"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/delegation"
@@ -192,16 +192,14 @@ func main() {
 	}
 	layer := delegation.New(delegationBus, manager, channelManager, slog.Default(), delegation.WithTaskManager(tasks))
 	manager.SetInboundFilter(layer.Handle)
-	channelManager.SetDelegator(legacyChannelDelegator{bus: delegationBus, tasks: tasks})
-	channelManager.SetApprovalResolver(uiApprovalGate)
-	if err = channelManager.InitializeFromConfig(ctx, runtimeCfg.Channels); err != nil {
+	if err = channelManager.InitializeFromConfig(ctx, channelConfigFromCore(runtimeCfg.Channels)); err != nil {
 		slog.Error("init channel failed", "error", err)
 		return
 	}
 	defer channelManager.StopAll()
 	// 定时任务只是触发来源：产生的消息重新进入来源渠道的入站链路。
 	if cronManager := manager.CronManager(); cronManager != nil {
-		cronManager.SetInboundRouter(channelManager)
+		cronManager.SetInboundRouter(channelInboundRouter{channels: channelManager})
 	}
 	if adminServer != nil && hotRestartDigest != nil {
 		adminServer.SetHotApplier(newRuntimeHotApplier(
@@ -279,7 +277,7 @@ func reloadWxComDigitalTwinSwitches(cfgPath string, manager *channel.Manager) er
 		return nil
 	}
 	for accountID, accountCfg := range cfg.Channels.WxCom.Accounts {
-		channelName := channel.WxComChannel
+		channelName := string(wxcom.WxCom)
 		if accountID != "" {
 			channelName += ":" + accountID
 		}
