@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
 	"github.com/kinwyb/buibuiCodex/mcp/models"
 	"github.com/kinwyb/buibuiCodex/mcp/serv"
@@ -22,10 +22,10 @@ func (o *orderProcess) Description() string {
 	return "可以根据订单号查询生产系统中订单进度信息"
 }
 
-func (o *orderProcess) Parameters() *jsonRpc.ToolInput {
-	return &jsonRpc.ToolInput{
+func (o *orderProcess) Parameters() *common.ToolInput {
+	return &common.ToolInput{
 		Type: "object",
-		Properties: map[string]jsonRpc.ToolProperties{
+		Properties: map[string]common.ToolProperties{
 			"orderCode": {
 				Type:        "string",
 				Description: "订单号多个订单号按，分隔",

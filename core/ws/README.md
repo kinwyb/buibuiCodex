@@ -3,11 +3,11 @@
 面向 Web 前端的实时消息通道：把 agent 的流式输出转发给浏览器，同时接收浏览器发来的提问与中断指令。
 
 ```
-下行：agent ──> core.Manager ──> MessageBus ──> bridge ──> conn.Hub ──> Client ──WS──> 浏览器
-上行：浏览器 ──WS──> Client ──> server ──> command ──> MessageBus ──> core.Manager
+下行：agent ──> internal.Manager ──> MessageBus ──> bridge ──> conn.Hub ──> Client ──WS──> 浏览器
+上行：浏览器 ──WS──> Client ──> server ──> command ──> MessageBus ──> internal.Manager
 ```
 
-ws 不直接调用 agent，也不经过 `channel` 层：上行把消息投入 `MessageBus`，由现有的 `core.Manager` 消费；下行订阅同一总线的 `chatEvents`，转成自己的协议再分发。
+ws 不直接调用 agent，也不经过 `channel` 层：上行把消息投入 `MessageBus`，由现有的 `internal.Manager` 消费；下行订阅同一总线的 `chatEvents`，转成自己的协议再分发。
 
 ---
 
@@ -525,11 +525,11 @@ POST /ws/files        落盘到 file_dir，返回 fileID
   ↓
 chat.send{fileIDs}    命令层取回本地路径，拼成 Media{URL: /abs/path, Metadata: {filename}}
   ↓
-core.Manager          mapMediaToContainer 把文件移到该 agent 的 <WorkSpace>/tmp，
+internal/agents.Manager   mapInputMedia 把文件移到该 agent 的 <WorkSpace>/tmp，
                       并把 URL 换成容器路径（/tmp/xxx）交给模型
 ```
 
-路径转换刻意放在 `core.Manager` 而不是命令层：`chat.send` 执行的时刻还不知道
+路径转换刻意放在 `internal/agents.Manager` 而不是命令层：`chat.send` 执行的时刻还不知道
 最终由哪个 agent 处理（前端可能指定，也可能落到默认 agent），而每个 agent 的
 工作区映射是不同的。**不要在这条链路上提前把路径转成容器路径。**
 
@@ -1003,10 +1003,10 @@ r.Register(protocol.TypeSessionPin, r.sessionPin)
 
 ## 8. 修改注意事项（踩坑点）
 
-1. **`message_completed` 必须是全量文本**。它来自 `codex/cdm/eventHandler.go` 的 `item.AgentMessageItemDetail.Text`。若上游改成只发增量，第 6 节的丢帧策略立刻不安全，前端会永久缺字。`bridge_test.go` 有断言守着这一点。
+1. **`message_completed` 必须是全量文本**。它来自 `internal/agents/codex/event.go` 的 `item.AgentMessageItemDetail.Text`。若上游改成只发增量，第 6 节的丢帧策略立刻不安全，前端会永久缺字。`bridge_test.go` 有断言守着这一点。
 2. **`bridge.Run` 必须保证退出时注销订阅**。总线 fanout 是单 goroutine 顺序 push 且不带超时，残留订阅无人消费时，队列写满会阻塞整个 fanout，连带企业微信一起收不到消息。当前用 `defer b.Close()` + 两层 `recover` 兜住，改动时不要删。
 3. **不要在 `bridge` 里做耗时操作**。它是总线上的消费者，慢一点就会反压到所有渠道。marshal 已放在 `Hub.deliver`（每条事件一次），大 base64 媒体是唯一潜在慢点。增量合并的出口 `bridge.send` 也在同一条链上（`deltaCoalescer` 持锁调用 emit），因此 `emit` 必须保持「入队即返回」，不要往里塞阻塞操作或 IO。
-4. **不要复用 `channel.StreamBuffer`**，ws 的合并在 `bridge/delta_coalescer.go`。企业微信那份是「按 reqID 分组 + 累积全文覆盖同一条消息」：搬过来会把一轮里交错的多个 `eventID` 片段混成一个，而且每帧重发全文，带宽从 O(n) 变成 O(n²)，长回答下反而更贵。ws 这份的三条差别：按片段分组、**窗口内只拼接增量**、关键帧先落地积压再直发。
+4. **不要复用 `internal/channel/base.StreamBuffer`**，ws 的合并在 `bridge/delta_coalescer.go`。企业微信那份是「按 reqID 分组 + 累积全文覆盖同一条消息」：搬过来会把一轮里交错的多个 `eventID` 片段混成一个，而且每帧重发全文，带宽从 O(n) 变成 O(n²)，长回答下反而更贵。ws 这份的三条差别：按片段分组、**窗口内只拼接增量**、关键帧先落地积压再直发。
 5. **`conn` 不要 import `server`**，用 `conn.Handler` 接口；`bridge` 不要依赖 `Hub` 具体类型，用 `Dispatcher` 接口。破坏这两条会形成循环依赖。
 6. **`Client.Outbound()` 只是旁路副本，仅用于测试与调试**：它不参与投递，消费它不会偷走消息，
    但也不要拿它当业务通道；真实发送一律走 `outQueue` + `writePump`。
@@ -1018,12 +1018,12 @@ r.Register(protocol.TypeSessionPin, r.sessionPin)
 12. **凡是要等浏览器回执的逻辑，都不能在 `conn.readPump` 上同步等**。`ui.response` 就是从这条读循环进来的，
     在 `chat.send` 里直接 `Request` 会稳定超时（本项目实现时踩过：现象是「页面没反应」，日志只有
     `ui request timeout after 2s`）。正确做法是 `routeQueue.submit` 排队，见 3.7 与 `command/preflow_queue.go`。
-    同理，agent 的界面工具走的是另一条链路（`core.UIBridge` → `Server.Request`），不在读循环上，才允许同步等。
+    同理，agent 的界面工具走的是另一条链路（`internal/agents/tools.UIBridge` → `Server.Request`），不在读循环上，才允许同步等。
 13. **`channel` 不要随便改**。它同时是会话键前缀和 `bus.SyncEvent` 的路由键（见 3.8）。
     改成 `wxcom:work` 之类会导致历史会话因为前缀不一致而查不出来。数字分身任务的文件
     双投递由 `SendFileTool` 根据 `Delegation.Origin` 单独路由，不靠修改 WS channel。
 14. **文件路径不要在命令层转成容器路径**。`chat.send` 执行时还不知道最终哪个 agent 处理，
-    各 agent 的工作区映射也不同。统一交给 `core.Manager.mapMediaToContainer`（投递前调用），
+    各 agent 的工作区映射也不同。统一交给 `internal/agents.Manager.mapInputMedia`（投递前调用），
     它会移动文件并换成 `/tmp/...`。提前转换会得到一个容器里不存在、宿主机上也找不到的路径。
 15. **上传文件的落盘名带 fileID 前缀**。附件随后被移到 agent 工作区的 `tmp`，那里按文件名铺平，
     不带前缀会在同名文件之间互相覆盖（用户连着传两个「报告.xlsx」就中招）。展示名用 `Item.Name`，别用路径末段。

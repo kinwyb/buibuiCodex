@@ -12,8 +12,8 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/kinwyb/buibuiCodex/codex/proc"
-	"github.com/kinwyb/buibuiCodex/codex/proc/docker"
+	"github.com/kinwyb/buibuiCodex/internal/agents/codex/proc"
+	"github.com/kinwyb/buibuiCodex/internal/agents/codex/proc/docker"
 	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/common"
@@ -183,20 +183,12 @@ func (a *Agent) dynamicTools() []rpcitem.DynamicTool {
 			Description: group.Desc,
 		}
 		for _, t := range group.Tools {
-			params := t.Parameters()
-			schema := rpcitem.ToolInput{Type: params.Type, Required: params.Required}
-			if len(params.Properties) > 0 {
-				schema.Properties = make(map[string]rpcitem.ToolProperties, len(params.Properties))
-				for key, prop := range params.Properties {
-					schema.Properties[key] = rpcitem.ToolProperties{Type: prop.Type, Description: prop.Description}
-				}
-			}
 			dt.Tools = append(dt.Tools, rpcitem.ToolDescription{
 				Type:         "function",
 				Name:         t.Name(),
 				Description:  t.Description() + "【注意】调用时请指定正确的命名空间[" + dt.Name + "]",
 				DeferLoading: false,
-				InputSchema:  schema,
+				InputSchema:  t.Parameters(),
 			})
 		}
 		ret = append(ret, dt)

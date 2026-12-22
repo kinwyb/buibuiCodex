@@ -708,3 +708,30 @@ func waitForCondition(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("等待条件超时")
 }
+
+type managerTaskObserver struct {
+	started []string
+	ended   []string
+}
+
+func (o *managerTaskObserver) TaskStarted(userID string) { o.started = append(o.started, userID) }
+func (o *managerTaskObserver) TaskEnded(userID string)   { o.ended = append(o.ended, userID) }
+
+func TestManagerReusesProvidedDataAndTaskObserver(t *testing.T) {
+	storage, err := db.NewSQLiteStorage(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatalf("打开测试数据库失败: %v", err)
+	}
+	data := db.NewData(storage)
+	observer := &managerTaskObserver{}
+	m := New(Options{Data: data, DelegationTaskObserver: observer})
+	defer m.Stop()
+
+	if m.DB() != data {
+		t.Fatal("应复用传入的 db.Data")
+	}
+	m.DelegationTasks().Track(delegation.Task{ReqID: "task-1", UserID: "u1"})
+	if len(observer.started) != 1 || observer.started[0] != "u1" {
+		t.Fatalf("DelegationTaskObserver 未收到任务开始: %+v", observer.started)
+	}
+}

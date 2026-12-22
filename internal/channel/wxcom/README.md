@@ -150,7 +150,7 @@ Agent 事件（*messages.Event）
 `HandleRequest`：
 
 ```
-core/tools.SendFileTool
+internal/agents/tools.SendFileTool
   └─ common.MessageBus.SyncEvent(SyncEventTypeSendFile, event)
        └─ 按 event.Sender.Channel 路由到 wxcom.Channel.HandleRequest
             ├─ 读取本地文件或下载 http URL
@@ -221,9 +221,9 @@ core/tools.SendFileTool
 common.MessageBus
   ├─ delegation.Bus（注册 ws / twinrunner 执行器）
   ├─ delegation.Manager（任务跟踪、结果回发、恢复；实现 Recovery）
-  ├─ delegation.Layer（入站策略分流）→ manager.SetInboundFilter(layer.Handle)
+  ├─ delegation.Layer（入站策略分流）→ 注册为 agents Extension 的 HandleInput
   ├─ internal/channel.Manager（通道工厂与分发；实现 TextSender）
-  └─ core.UIActionApprovalGate.HandleSyncInput（注册在 MessageBus.RegisterSyncInput）
+  └─ internal.Manager.handleSyncInput（注册在 MessageBus.RegisterSyncInput）
 ```
 
 ## 配置

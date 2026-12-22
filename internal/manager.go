@@ -49,7 +49,10 @@ const (
 // Options 是组装 Manager 的依赖与可调参数。零值可用：
 // 内部会创建消息总线、空存储与默认扩展，按需再注入数据库、执行器等。
 type Options struct {
-	// Storage 数据库存储；为 nil 时会话 / 定时任务 / 配置存储退化为空实现。
+	// Data 已打开的存储入口；非空时直接复用，Storage 会被忽略。
+	// Manager 接管其生命周期，Stop 时关闭。
+	Data *db.Data
+	// Storage 数据库存储；Data 为空且 Storage 为 nil 时会话 / 定时任务 / 配置退化为空实现。
 	// Manager 接管其生命周期，Stop 时关闭。
 	Storage db.IStorage
 	// Logger 日志器；nil 使用 slog.Default()。
@@ -70,6 +73,8 @@ type Options struct {
 	// RecoveryGate 会话恢复扫描门闩：关闭前不扫描待恢复对话，
 	// 由上层在 ws / 数字分身执行器就绪后放行；nil 表示立即扫描。
 	RecoveryGate <-chan struct{}
+	// DelegationTaskObserver 数字分身任务起止回调（如 twin runner 活动上报），可为空。
+	DelegationTaskObserver delegation.TaskObserver
 }
 
 // ToolRegistrar 既能作为 agent 注册，也支持挂载本地动态工具（*codex.Agent 实现）。
@@ -126,8 +131,12 @@ func New(opts Options) *Manager {
 		bufferSize = defaultBusBuffer
 	}
 
+	data := opts.Data
+	if data == nil {
+		data = db.NewData(opts.Storage)
+	}
 	m := &Manager{
-		data:        db.NewData(opts.Storage),
+		data:        data,
 		bus:         common.NewMessageBus(bufferSize),
 		pathMappers: make(map[string]*files.PathMapper),
 	}
@@ -158,7 +167,11 @@ func New(opts Options) *Manager {
 		agents.WithMaxBurstPerKey(opts.MaxBurstPerKey),
 		agents.WithWorkerLimits(workerLimits),
 	)
-	m.tasks = delegation.NewManager(m.channels, m.agents)
+	var taskOpts []delegation.ManagerOption
+	if opts.DelegationTaskObserver != nil {
+		taskOpts = append(taskOpts, delegation.WithTaskObserver(opts.DelegationTaskObserver))
+	}
+	m.tasks = delegation.NewManager(m.channels, m.agents, taskOpts...)
 	layer := delegation.New(m.delegation, m.agents, m.channels, logger,
 		delegation.WithTaskManager(m.tasks))
 

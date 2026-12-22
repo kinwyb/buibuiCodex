@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -35,7 +35,7 @@ type IMcpTool interface {
 	Description() string
 
 	// Parameters JSON Schema 参数定义
-	Parameters() *jsonRpc.ToolInput
+	Parameters() *common.ToolInput
 
 	// Execute 执行工具
 	Execute(info *UserInfo, params Param) (string, error)
@@ -69,7 +69,7 @@ func buildMcpTool(tool IMcpTool) server.ServerTool {
 	if len(schema) == 0 {
 		params := tool.Parameters()
 		if params == nil {
-			params = &jsonRpc.ToolInput{
+			params = &common.ToolInput{
 				Type: "object",
 			}
 		}

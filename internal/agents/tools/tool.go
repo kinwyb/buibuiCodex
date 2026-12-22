@@ -10,17 +10,10 @@ import (
 )
 
 // ToolInput 工具参数 JSON Schema。
-type ToolInput struct {
-	Type       string                    `json:"type"`
-	Properties map[string]ToolProperties `json:"properties"`
-	Required   []string                  `json:"required,omitempty"`
-}
+type ToolInput = common.ToolInput
 
 // ToolProperties 单个参数描述。
-type ToolProperties struct {
-	Type        string `json:"type"`
-	Description string `json:"description"`
-}
+type ToolProperties = common.ToolProperties
 
 // Tool 工具接口
 type Tool interface {

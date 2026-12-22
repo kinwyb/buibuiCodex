@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/kinwyb/buibuiCodex/codex/proc/docker"
+	"github.com/kinwyb/buibuiCodex/internal/agents/codex/proc/docker"
 )
 
 type SafeProcConfig = docker.StartParam

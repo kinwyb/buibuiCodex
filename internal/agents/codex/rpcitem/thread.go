@@ -1,6 +1,10 @@
 package rpcitem
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/kinwyb/buibuiCodex/internal/common"
+)
 
 // StartThreadParams 创建 Thread 请求参数
 type StartThreadParams struct {
@@ -21,22 +25,11 @@ type DynamicTool struct {
 }
 
 type ToolDescription struct {
-	Type         string    `json:"type"`
-	Name         string    `json:"name"`
-	Description  string    `json:"description"`
-	DeferLoading bool      `json:"deferLoading"`
-	InputSchema  ToolInput `json:"inputSchema"`
-}
-
-type ToolInput struct {
-	Type       string                    `json:"type"`
-	Properties map[string]ToolProperties `json:"properties"`
-	Required   []string                  `json:"required,omitempty"`
-}
-
-type ToolProperties struct {
-	Type        string `json:"type"`
-	Description string `json:"description"`
+	Type         string           `json:"type"`
+	Name         string           `json:"name"`
+	Description  string           `json:"description"`
+	DeferLoading bool             `json:"deferLoading"`
+	InputSchema  common.ToolInput `json:"inputSchema"`
 }
 
 type SandboxMode string

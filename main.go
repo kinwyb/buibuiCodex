@@ -11,30 +11,16 @@ import (
 	"time"
 
 	"github.com/gookit/rotatefile"
-	"github.com/kinwyb/buibuiCodex/core"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/twinrunner"
 	"github.com/kinwyb/buibuiCodex/core/ws"
+	internalapp "github.com/kinwyb/buibuiCodex/internal"
 	"github.com/kinwyb/buibuiCodex/internal/channel"
 	"github.com/kinwyb/buibuiCodex/internal/channel/wxcom"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
-	"github.com/kinwyb/buibuiCodex/internal/delegation"
 	"github.com/kinwyb/buibuiCodex/mcp"
 )
-
-// uiAwareApprover 先认领界面动作审批，未命中再交给 Manager（codex 自带审批）。
-type uiAwareApprover struct {
-	*core.Manager
-	gate *core.UIActionApprovalGate
-}
-
-func (a *uiAwareApprover) Approve(sessionID string, approvalID any, decision string) error {
-	if handled, err := a.gate.Resolve(sessionID, approvalID, decision); handled {
-		return err
-	}
-	return a.Manager.Approve(sessionID, approvalID, decision)
-}
 
 func main() {
 	cfgPath := "/Users/wangyingbin/Developer/go/src/bgAgent/buibuiCodex/buibui.json"
@@ -75,7 +61,6 @@ func main() {
 	}
 	runtimeCfg := loaded.Config
 	dataStorage := loaded.Data
-	msgBus := common.NewMessageBus(100)
 
 	var hotRestartDigest, hotConfigDigest []byte
 	if adminServer != nil && loaded.Source == config.RuntimeConfigSourceDB {
@@ -91,21 +76,30 @@ func main() {
 		}
 	}
 
-	manager := core.NewManager(msgBus, dataStorage)
-	defer manager.Stop()
 	// 恢复扫描要等 ws/runner 链路就绪后再放行，避免恢复 turn 的界面工具无传输层。
 	recoveryGate := make(chan struct{})
-	manager.SetRecoveryGate(recoveryGate)
-	// 界面工具（ui_observe / ui_act）：必须在 InitFromConfig 之前注册，
-	// 工具组是 agent 创建时统一挂载的。传输层要等 ws 起来后再注入。
-	uiBridge := core.NewUIBridge()
-	uiBridge.SetAgentTmpDir(manager.AgentTmpDir)
-	uiApprovalGate := core.NewUIActionApprovalGate(msgBus)
-	// 来源渠道的审批回执经总线同步入口进来，由界面动作审批门认领。
-	_ = msgBus.RegisterSyncInput(uiApprovalGate.HandleSyncInput)
-	uiBridge.SetActionApprover(uiApprovalGate)
-	core.RegisterUITools(uiBridge)
-	err = manager.InitFromConfig(ctx, &runtimeCfg.ManagerConfig)
+	var runnerClient *twinrunner.Client
+	var runnerObserver *twinrunner.Observer
+	if runtimeCfg.TwinRunner.IsEnabled() {
+		runnerClient = twinrunner.NewClient(runtimeCfg.TwinRunner.BaseURL, runtimeCfg.TwinRunner.Secret, runtimeCfg.TwinRunner.RequestTimeout())
+		// 页面空闲回收状态由 runner 维护，这里只通过 API 上报任务活动。
+		runnerObserver = twinrunner.NewObserver(twinrunner.ObserverOptions{
+			Client:  runnerClient,
+			Timeout: runtimeCfg.TwinRunner.RequestTimeout(),
+			Logger:  slog.Default(),
+		})
+	}
+
+	managerOpts := internalapp.Options{
+		Data:         dataStorage,
+		RecoveryGate: recoveryGate,
+	}
+	if runnerObserver != nil {
+		managerOpts.DelegationTaskObserver = runnerObserver
+	}
+	manager := internalapp.New(managerOpts)
+	defer manager.Stop()
+	err = manager.InitFromConfig(agentConfigFromCore(&runtimeCfg.ManagerConfig))
 	if err != nil {
 		slog.Error("register agents failed ", "error", err)
 		return
@@ -135,41 +129,17 @@ func main() {
 	go ms.Start(ctx)
 	defer ms.Stop(ctx)
 
-	// WS 与通道管理器先完成装配，外部通道最后启动；数字分流入站策略由
-	// internal/delegation.Layer 消费，旧通道的委派调用也统一走 internal/delegation.Bus。
-	channelManager := channel.NewManager(msgBus)
 	var wsServer *ws.Server
-	var runnerClient *twinrunner.Client
-	var runnerObserver *twinrunner.Observer
-	if runtimeCfg.TwinRunner.IsEnabled() {
-		runnerClient = twinrunner.NewClient(runtimeCfg.TwinRunner.BaseURL, runtimeCfg.TwinRunner.Secret, runtimeCfg.TwinRunner.RequestTimeout())
-		// 页面空闲回收状态由 runner 维护，这里只通过 API 上报任务活动。
-		runnerObserver = twinrunner.NewObserver(twinrunner.ObserverOptions{
-			Client:  runnerClient,
-			Timeout: runtimeCfg.TwinRunner.RequestTimeout(),
-			Logger:  slog.Default(),
-		})
-	}
-
-	delegationBus := delegation.NewBus()
-	taskOpts := make([]delegation.ManagerOption, 0, 1)
-	if runnerObserver != nil {
-		taskOpts = append(taskOpts, delegation.WithTaskObserver(runnerObserver))
-	}
-	// 数字分身任务由内部层统一跟踪、收敛结果并回发来源渠道。
-	tasks := delegation.NewManager(channelManager, manager, taskOpts...)
-	go tasks.Run(ctx, msgBus)
-
 	if runtimeCfg.WebSocket != nil && runtimeCfg.WebSocket.Enabled {
 		wsOpts := ws.Options{
 			Config:          runtimeCfg.WebSocket,
 			Delegation:      runtimeCfg.Delegation,
-			Bus:             msgBus,
-			Canceller:       manager,
-			Approver:        &uiAwareApprover{Manager: manager, gate: uiApprovalGate},
-			Agents:          manager,
+			Bus:             manager.Bus(),
+			Canceller:       manager.Agents(),
+			Approver:        &uiAwareApprover{agents: manager.Agents(), gate: manager.UIApproval()},
+			Agents:          manager.Agents(),
 			Turns:           dataStorage.Session(),
-			DelegationTasks: tasks,
+			DelegationTasks: manager.DelegationTasks(),
 			// agent 工作区浏览（配置 websocket.agent_files 才生效）
 			AgentFiles: manager,
 			Logger:     slog.Default(),
@@ -182,24 +152,17 @@ func main() {
 
 	if wsServer != nil {
 		resumer, regErr := registerWebDelegation(
-			delegationBus, wsServer, runtimeCfg.TwinRunner, runnerClient, twinrunner.EDPTokenProvider(), slog.Default())
+			manager.Delegation(), wsServer, runtimeCfg.TwinRunner, runnerClient, twinrunner.EDPTokenProvider(), slog.Default())
 		if regErr != nil {
 			slog.Error("register web delegation executor failed", "error", regErr)
 			return
 		}
-		tasks.SetResumer(resumer)
-		manager.SetDelegationRecovery(tasks)
+		manager.SetDelegationResumer(resumer)
 	}
-	layer := delegation.New(delegationBus, manager, channelManager, slog.Default(), delegation.WithTaskManager(tasks))
-	manager.SetInboundFilter(layer.Handle)
-	if err = channelManager.InitializeFromConfig(ctx, channelConfigFromCore(runtimeCfg.Channels)); err != nil {
+
+	if err = manager.InitializeChannels(ctx, channelConfigFromCore(runtimeCfg.Channels)); err != nil {
 		slog.Error("init channel failed", "error", err)
 		return
-	}
-	defer channelManager.StopAll()
-	// 定时任务只是触发来源：产生的消息重新进入来源渠道的入站链路。
-	if cronManager := manager.CronManager(); cronManager != nil {
-		cronManager.SetInboundRouter(channelManager)
 	}
 	if adminServer != nil && hotRestartDigest != nil {
 		adminServer.SetHotApplier(newRuntimeHotApplier(
@@ -208,16 +171,15 @@ func main() {
 			hotConfigDigest,
 			loaded.AdminService,
 			wsServer,
-			channelManager,
+			manager.Channels(),
 			ms,
 		))
 	}
 
 	if isDev {
-		go devLog(ctx, msgBus)
+		go devLog(ctx, manager.Bus())
 	}
-	err = manager.Start(ctx)
-	if err != nil {
+	if err = manager.Start(ctx); err != nil {
 		slog.Error("manager.Start failed", "error", err)
 		return
 	}
@@ -232,7 +194,7 @@ func main() {
 		// ws 前端能作答结构化提问；其余渠道的提问由 Manager 自动落空
 		manager.MarkInteractive(wsServer.Channel())
 		// ws 已就绪，把「服务端向浏览器提问」的能力交给界面工具
-		uiBridge.SetTransport(wsServer)
+		manager.UIBridge().SetTransport(wsServer.ToolsUITransport())
 		defer func() {
 			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer shutdownCancel()
@@ -240,11 +202,7 @@ func main() {
 		}()
 	}
 
-	if err = channelManager.StartAll(ctx); err != nil {
-		slog.Error("start channel failed", "error", err)
-		return
-	}
-	// ws、通道与界面传输层就绪后再放行恢复扫描：数字分身恢复可复用 runner 页面并回发结果。
+	// ws 与界面传输层就绪后再放行恢复扫描：数字分身恢复可复用 runner 页面并回发结果。
 	close(recoveryGate)
 
 	// 5. 监听系统中断信号（Ctrl+C 或 SIGTERM），实现优雅退出
@@ -259,7 +217,7 @@ func main() {
 			slog.Info("SIGHUP ignored in database runtime mode")
 			continue
 		}
-		if err := reloadWxComDigitalTwinSwitches(cfgPath, channelManager); err != nil {
+		if err := reloadWxComDigitalTwinSwitches(cfgPath, manager.Channels()); err != nil {
 			slog.Error("reload wxcom digital twin switches failed", "error", err)
 			continue
 		}

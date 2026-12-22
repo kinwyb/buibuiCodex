@@ -17,9 +17,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/kinwyb/buibuiCodex/codex"
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/agents/codex/rpcitem"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/db"
 )
@@ -35,17 +34,17 @@ const (
 // keyMethods 回放需要的关键帧 method 白名单。
 // 数据库侧按它过滤，把逐 token 的 delta 挡在查询之外。
 var keyMethods = []string{
-	string(codex.ItemStarted),
-	string(codex.ItemCompleted),
-	string(codex.ItemToolCall),
-	string(codex.ItemCommandExecutionRequestApproval),
-	string(codex.ExecCommandApproval),
-	string(codex.ItemFileChangeRequestApproval),
-	string(codex.ItemPermissionsRequestApproval),
-	string(codex.ApplyPatchApproval),
-	string(codex.ItemToolRequestUserInput),
-	string(codex.TurnCompleted),
-	string(codex.NotificationMethodError),
+	string(rpcitem.ItemStarted),
+	string(rpcitem.ItemCompleted),
+	string(rpcitem.ItemToolCall),
+	string(rpcitem.ItemCommandExecutionRequestApproval),
+	string(rpcitem.ExecCommandApproval),
+	string(rpcitem.ItemFileChangeRequestApproval),
+	string(rpcitem.ItemPermissionsRequestApproval),
+	string(rpcitem.ApplyPatchApproval),
+	string(rpcitem.ItemToolRequestUserInput),
+	string(rpcitem.TurnCompleted),
+	string(rpcitem.NotificationMethodError),
 }
 
 // KeyMethods 返回关键帧白名单，供调用方拼 db.TurnEventQuery.Methods。
@@ -127,22 +126,22 @@ func envelopeOf(ev db.TurnEvent, data *protocol.AgentData, eventID string, opts 
 // data 为 nil 表示该事件不参与回放。
 func stepOf(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
 	switch ev.Method {
-	case string(codex.ItemStarted), string(codex.ItemCompleted):
+	case string(rpcitem.ItemStarted), string(rpcitem.ItemCompleted):
 		return itemStep(ev, bodyLimit)
-	case string(codex.ItemCommandExecutionRequestApproval),
-		string(codex.ExecCommandApproval),
-		string(codex.ItemFileChangeRequestApproval),
-		string(codex.ItemPermissionsRequestApproval),
-		string(codex.ApplyPatchApproval):
+	case string(rpcitem.ItemCommandExecutionRequestApproval),
+		string(rpcitem.ExecCommandApproval),
+		string(rpcitem.ItemFileChangeRequestApproval),
+		string(rpcitem.ItemPermissionsRequestApproval),
+		string(rpcitem.ApplyPatchApproval):
 		// 审批帧的标识在 data.approval.id 里，不再占用 eventID
 		return approvalStep(ev, bodyLimit), ""
-	case string(codex.ItemToolRequestUserInput):
+	case string(rpcitem.ItemToolRequestUserInput):
 		return userInputStep(ev, bodyLimit), ""
-	case string(codex.ItemToolCall):
+	case string(rpcitem.ItemToolCall):
 		return toolCallStep(ev, bodyLimit)
-	case string(codex.TurnCompleted):
+	case string(rpcitem.TurnCompleted):
 		return turnCompletedStep(ev, bodyLimit), ""
-	case string(codex.NotificationMethodError):
+	case string(rpcitem.NotificationMethodError):
 		return errorStep(ev, bodyLimit), ""
 	default:
 		return nil, ""
@@ -151,12 +150,12 @@ func stepOf(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
 
 // itemStep 还原 item 生命周期事件（思考 / 消息 / 命令 / 搜索 / 工具）
 func itemStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
-	var lifecycle jsonRpc.ItemLifecycleEvent
+	var lifecycle rpcitem.ItemLifecycleEvent
 	if err := json.Unmarshal([]byte(ev.RawData), &lifecycle); err != nil {
 		return nil, ""
 	}
 	item := lifecycle.Item
-	done := ev.Method == string(codex.ItemCompleted)
+	done := ev.Method == string(rpcitem.ItemCompleted)
 	if item.Type == "" {
 		return nil, ""
 	}
@@ -169,17 +168,17 @@ func itemStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
 	}
 
 	switch item.Type {
-	case jsonRpc.Reasoning:
+	case rpcitem.Reasoning:
 		data.Event = eventOf(done, messages.EventReasoningCompleted, messages.EventReasoningStart)
 		data.Role = string(messages.RoleAssistant)
 		data.Reasoning, data.Truncated = clip(reasoningText(lifecycle), bodyLimit)
 
-	case jsonRpc.AgentMessage:
+	case rpcitem.AgentMessage:
 		data.Event = eventOf(done, messages.EventMessageCompleted, messages.EventMessageStart)
 		data.Role = string(messages.RoleAssistant)
 		data.Content, data.Truncated = clip(item.Text, bodyLimit)
 
-	case jsonRpc.UserMessage:
+	case rpcitem.UserMessage:
 		data.Media = mediaFromAttachments(item.UserAttachments)
 		if batch, userText, ok := messages.ParseUIEventContent(item.Text); ok {
 			data.Event = eventOf(done, messages.EventToolCompleted, messages.EventToolStart)
@@ -204,7 +203,7 @@ func itemStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
 			data.Content, data.Truncated = clip(item.Text, bodyLimit)
 		}
 
-	case jsonRpc.CommandExecution:
+	case rpcitem.CommandExecution:
 		data.Event = eventOf(done, messages.EventToolCompleted, messages.EventToolStart)
 		data.Role = string(messages.RoleTool)
 		extra := messages.NewMetaData()
@@ -231,7 +230,7 @@ func itemStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
 		call.Result, data.Truncated = clip(item.AggregatedOutput, bodyLimit)
 		data.ToolCalls = []messages.ToolCall{call}
 
-	case jsonRpc.WebSearch:
+	case rpcitem.WebSearch:
 		data.Event = eventOf(done, messages.EventToolCompleted, messages.EventToolStart)
 		data.Role = string(messages.RoleTool)
 		extra := messages.NewMetaData()
@@ -252,7 +251,7 @@ func itemStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
 		data.ToolCalls = []messages.ToolCall{call}
 
 	// dynamicToolCall 与 mcpToolCall 同构：函数型工具 + 入参 + 结果
-	case jsonRpc.DynamicToolCall, jsonRpc.MCPToolCall:
+	case rpcitem.DynamicToolCall, rpcitem.MCPToolCall:
 		data.Event = eventOf(done, messages.EventToolCompleted, messages.EventToolStart)
 		data.Role = string(messages.RoleTool)
 		name := item.Tool
@@ -266,7 +265,7 @@ func itemStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
 		}
 		// 类型即标记，与实时流一致：前端靠 toolCalls[].type 区分本地工具与 MCP 工具
 		toolType := messages.ToolTypeFunction
-		if item.Type == jsonRpc.MCPToolCall {
+		if item.Type == rpcitem.MCPToolCall {
 			toolType = messages.ToolTypeMCP
 		}
 		call := messages.ToolCall{
@@ -306,7 +305,7 @@ func itemStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
 
 // approvalStep 还原审批请求，让用户能看到「哪一步停下来等确认、被允许还是被拒」
 func approvalStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
-	var approval jsonRpc.BaseApprovalEvent
+	var approval rpcitem.BaseApprovalEvent
 	_ = json.Unmarshal([]byte(ev.RawData), &approval)
 
 	content := strings.TrimSpace(approval.Reason)
@@ -370,7 +369,7 @@ func userInputStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
 // toolCallStep 还原本地工具调用请求。
 // 正常流程后面还会跟上同 ID 的 item/completed（带结果），前端按工具 ID 覆盖即可。
 func toolCallStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) {
-	var call jsonRpc.ToolCall
+	var call rpcitem.ToolCall
 	if err := json.Unmarshal([]byte(ev.RawData), &call); err != nil {
 		return nil, ""
 	}
@@ -386,7 +385,7 @@ func toolCallStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) 
 		Event: string(messages.EventToolStart),
 		Role:  string(messages.RoleTool),
 		Delta: false,
-		Meta:  map[string]any{"codex_item_type": string(jsonRpc.DynamicToolCall)},
+		Meta:  map[string]any{"codex_item_type": string(rpcitem.DynamicToolCall)},
 	}
 	tool := messages.ToolCall{
 		ID:   call.CallId,
@@ -404,7 +403,7 @@ func toolCallStep(ev db.TurnEvent, bodyLimit int) (*protocol.AgentData, string) 
 // turnCompletedStep 只在轮次以错误收尾时产出帧。
 // 正常结束不需要额外帧——message_completed 已经代表回答收敛。
 func turnCompletedStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
-	var turnEvt jsonRpc.TurnEvent
+	var turnEvt rpcitem.TurnEvent
 	if err := json.Unmarshal([]byte(ev.RawData), &turnEvt); err != nil {
 		return nil
 	}
@@ -436,7 +435,7 @@ func turnCompletedStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
 
 // errorStep 还原 error 通知
 func errorStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
-	var errEvt jsonRpc.CodexErrorEvent
+	var errEvt rpcitem.CodexErrorEvent
 	if err := json.Unmarshal([]byte(ev.RawData), &errEvt); err != nil {
 		return nil
 	}
@@ -461,7 +460,7 @@ func errorStep(ev db.TurnEvent, bodyLimit int) *protocol.AgentData {
 
 // reasoningText 拼出完整思考文本。
 // summary 是可展示的思考摘要，content 是更原始的思考分段，两者都取以免丢内容。
-func reasoningText(lifecycle jsonRpc.ItemLifecycleEvent) string {
+func reasoningText(lifecycle rpcitem.ItemLifecycleEvent) string {
 	item := lifecycle.Item
 	parts := make([]string, 0, len(item.Summary)+len(item.Content))
 	for _, s := range item.Summary {
@@ -547,7 +546,7 @@ func metaFromMap(values map[string]any) *messages.MetaData {
 
 // mediaFromAttachments 把 codex userMessage 回显里的附件还原成 media。
 // 回放读的是落库的原始 codex 事件，不是实时事件里的 Message，所以需要就地转换一次。
-func mediaFromAttachments(items []jsonRpc.InputItem) []messages.Media {
+func mediaFromAttachments(items []rpcitem.InputItem) []messages.Media {
 	if len(items) == 0 {
 		return nil
 	}

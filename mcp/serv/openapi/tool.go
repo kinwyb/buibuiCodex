@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"net/url"
 	"reflect"
 	"sort"
@@ -69,7 +69,7 @@ func (t *OpenAPITool) Description() string {
 }
 
 // Parameters 使用原始 schema，此方法仅用于满足 IMcpTool 接口。
-func (t *OpenAPITool) Parameters() *jsonRpc.ToolInput {
+func (t *OpenAPITool) Parameters() *common.ToolInput {
 	return nil
 }
 
@@ -144,7 +144,7 @@ func (t *TypedOpenAPITool[T]) Description() string {
 }
 
 // Parameters 使用原始 schema，此方法仅用于满足 IMcpTool 接口。
-func (t *TypedOpenAPITool[T]) Parameters() *jsonRpc.ToolInput {
+func (t *TypedOpenAPITool[T]) Parameters() *common.ToolInput {
 	return nil
 }
 

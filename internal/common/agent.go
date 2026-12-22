@@ -62,6 +62,20 @@ type MCPConfig struct {
 	Headers map[string]string `json:"http_headers,omitempty"`
 }
 
+// ToolInput 工具参数 JSON Schema。
+// 所有 agent 动态工具与 MCP 工具共用同一份参数描述结构，不绑定具体 agent 协议。
+type ToolInput struct {
+	Type       string                    `json:"type"`
+	Properties map[string]ToolProperties `json:"properties"`
+	Required   []string                  `json:"required,omitempty"`
+}
+
+// ToolProperties 单个参数描述。
+type ToolProperties struct {
+	Type        string `json:"type"`
+	Description string `json:"description"`
+}
+
 // Merge 用 s 中非空字段覆盖当前 MCP 配置，用于 agent 级覆盖全局配置。
 func (m *MCPConfig) Merge(s *MCPConfig) {
 	if s == nil {

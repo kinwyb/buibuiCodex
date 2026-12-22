@@ -1,6 +1,6 @@
 // 本文件做一次端到端验证：agent 工具 -> 界面桥 -> ws 服务 -> 浏览器 -> 回执 -> 工具文本。
 //
-// 它覆盖的是 main.go 里那段装配（core.NewUIBridge + RegisterUITools + SetTransport(wsServer)）：
+// 它覆盖的是 main.go 里那段装配（internal/agents/tools.UIBridge + UIGroup + SetTransport）：
 // 单元测试分别验证了工具层与传输层，这里验证两者接起来是通的。
 
 package server
@@ -13,20 +13,15 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/kinwyb/buibuiCodex/core"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
-// pickTool 按名字取工具：走的是 agent 拿到工具的同一条路径（工具组注册表）
-func pickTool(t *testing.T, name string) tools.Tool {
+// pickTool 按名字取工具：走的是 agent 拿到工具的同一条路径（工具组）。
+func pickTool(t *testing.T, group *tools.ToolGroup, name string) tools.Tool {
 	t.Helper()
-	group := core.GetToolGroupByName("ui")
-	if group == nil {
-		t.Fatal("ui 工具组未注册")
-	}
 	for _, tool := range group.Tools {
 		if tool.Name() == name {
 			return tool
@@ -71,9 +66,9 @@ func TestUIBridgeEndToEnd(t *testing.T) {
 	s, conn := uiTestServer(t, 2*time.Second)
 	sessionID := subscribeSession(t, conn)
 
-	bridge := core.NewUIBridge()
-	bridge.SetTransport(s)
-	core.RegisterUITools(bridge)
+	bridge := tools.NewUIBridge()
+	bridge.SetTransport(s.ToolsUITransport())
+	group := tools.UIGroup(bridge)
 
 	// 真实链路里 chat.send 会带上来源渠道；界面工具只接受 Web 会话来源。
 	state := &common.AgentMessage{
@@ -89,7 +84,7 @@ func TestUIBridgeEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("编码快照失败: %v", err)
 	}
-	observe := callTool(pickTool(t, "ui_observe"), state, nil)
+	observe := callTool(pickTool(t, group, "ui_observe"), state, nil)
 	answerUIRequest(t, conn, &protocol.UIResponseData{
 		OK:       true,
 		Rev:      5,
@@ -105,7 +100,7 @@ func TestUIBridgeEndToEnd(t *testing.T) {
 	}
 
 	// 2) ui_act：agent 执行命令，页面回执行结果
-	act := callTool(pickTool(t, "ui_act"), state, map[string]any{
+	act := callTool(pickTool(t, group, "ui_act"), state, map[string]any{
 		"cmd":    "refresh",
 		"rev":    float64(5),
 		"params": map[string]any{},

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kinwyb/buibuiCodex/codex/jsonRpc"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
 	"github.com/kinwyb/buibuiCodex/mcp/models"
 	"github.com/kinwyb/buibuiCodex/mcp/serv"
@@ -21,10 +21,10 @@ func (o *orderMu) Description() string {
 	return "根据订单号查询订单生产过程中的物料使用情况，分析织、染、缝各个生产环节的损耗、分析投料的控制"
 }
 
-func (o *orderMu) Parameters() *jsonRpc.ToolInput {
-	return &jsonRpc.ToolInput{
+func (o *orderMu) Parameters() *common.ToolInput {
+	return &common.ToolInput{
 		Type: "object",
-		Properties: map[string]jsonRpc.ToolProperties{
+		Properties: map[string]common.ToolProperties{
 			"orderCode": {
 				Type:        "string",
 				Description: "订单号多个订单号按，分隔",
