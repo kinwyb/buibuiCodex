@@ -11,21 +11,21 @@ import (
 	"strings"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/pathmap"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 // SendFileTool 发送文件工具
 // 允许 LLM 调用工具发送文件给用户
 type SendFileTool struct {
 	bus    *bus.MessageBus
-	mapper *pathmap.PathMapper
+	mapper *files.PathMapper
 }
 
 // NewSendFileTool 创建发送文件工具
-func NewSendFileTool(bus *bus.MessageBus, mapper *pathmap.PathMapper) *SendFileTool {
+func NewSendFileTool(bus *bus.MessageBus, mapper *files.PathMapper) *SendFileTool {
 	return &SendFileTool{
 		bus:    bus,
 		mapper: mapper,

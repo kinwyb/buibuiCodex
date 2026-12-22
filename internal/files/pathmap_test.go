@@ -19,6 +19,28 @@ func TestPathMapperNoop(t *testing.T) {
 	}
 }
 
+func TestPathMapperEmptyConfig(t *testing.T) {
+	pm := NewPathMapper(&PathMapConfig{})
+	if !pm.IsNoop() {
+		t.Fatal("expected noop for empty config")
+	}
+}
+
+func TestPathMapperRoundTrip(t *testing.T) {
+	pm := NewPathMapper(&PathMapConfig{
+		Mappings: []PathMapping{
+			{Host: "/srv/shared", Container: "/data"},
+		},
+	})
+
+	original := "/srv/shared/20260901/abc123/report.xlsx"
+	container := pm.ToContainer(original)
+	back := pm.ToHost(container)
+	if back != original {
+		t.Errorf("round trip failed: %q -> %q -> %q", original, container, back)
+	}
+}
+
 func TestPathMapperBasicMapping(t *testing.T) {
 	pm := NewPathMapper(&PathMapConfig{
 		Mappings: []PathMapping{

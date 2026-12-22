@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/pathmap"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 // pageResult 构造一与前端 table.ts 一致的 page 回执。
@@ -190,7 +190,7 @@ func TestUIActFallsBackToInlineWhenSpillFails(t *testing.T) {
 
 func TestManagerAgentTmpDir(t *testing.T) {
 	m := NewManager(nil, nil)
-	m.pathMapper["agentA"] = pathmap.New(&pathmap.Config{Mappings: []pathmap.PathMapping{
+	m.pathMapper["agentA"] = files.NewPathMapper(&files.PathMapConfig{Mappings: []files.PathMapping{
 		{Host: "/host/agentA/workspace", Container: "/workspace"},
 		{Host: "/host/agentA/tmp", Container: "/tmp"},
 	}})
@@ -207,7 +207,7 @@ func TestManagerAgentTmpDir(t *testing.T) {
 func TestManagerAgentTmpDirs(t *testing.T) {
 	m := NewManager(nil, nil)
 	for _, name := range []string{"agentA", "agentB"} {
-		m.pathMapper[name] = pathmap.New(&pathmap.Config{Mappings: []pathmap.PathMapping{
+		m.pathMapper[name] = files.NewPathMapper(&files.PathMapConfig{Mappings: []files.PathMapping{
 			{Host: "/host/" + name + "/workspace", Container: "/workspace"},
 			{Host: "/host/" + name + "/tmp", Container: "/tmp"},
 		}})

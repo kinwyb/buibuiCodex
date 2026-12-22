@@ -14,18 +14,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kinwyb/buibuiCodex/core/agentfs"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
-	"github.com/kinwyb/buibuiCodex/core/pathmap"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 // fakeAgentFS 顶替 core.Manager：测试不需要拉起整个 agent 栈
 type fakeAgentFS struct {
-	agents map[string]*agentfs.FS
+	agents map[string]*files.AgentFS
 }
 
-func (f *fakeAgentFS) AgentFS(name string) (*agentfs.FS, bool) {
+func (f *fakeAgentFS) AgentFS(name string) (*files.AgentFS, bool) {
 	fs, ok := f.agents[name]
 	return fs, ok
 }
@@ -53,8 +52,8 @@ func newAgentEnv(t *testing.T, enabled bool) *agentEnv {
 		}
 	}
 
-	agentFS := &fakeAgentFS{agents: map[string]*agentfs.FS{
-		"codex": agentfs.New([]pathmap.PathMapping{
+	agentFS := &fakeAgentFS{agents: map[string]*files.AgentFS{
+		"codex": files.NewAgentFS([]files.PathMapping{
 			{Host: wsHost, Container: "/workspace"},
 			{Host: tmpHost, Container: "/tmp"},
 		}),
@@ -244,7 +243,7 @@ func TestAgentFilePutGetDelete(t *testing.T) {
 	if resp3.StatusCode != http.StatusOK {
 		t.Fatalf("meta 应 200，实际 %d", resp3.StatusCode)
 	}
-	var entry agentfs.Entry
+	var entry files.Entry
 	if err := json.Unmarshal(metaBody, &entry); err != nil {
 		t.Fatalf("meta 应为 JSON: %v", err)
 	}

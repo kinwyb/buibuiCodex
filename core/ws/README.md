@@ -609,13 +609,13 @@ curl -X PUT --data-binary @report.md \
 <WorkSpace>/tmp        <->  /tmp           临时文件
 ```
 
-服务端把这个 agent 的映射交给 `core/agentfs`，由它做三层校验：
+服务端把这个 agent 的映射交给 `internal/files`（`AgentFS`），由它做三层校验：
 
 1. 容器路径必须是绝对路径，`Clean` 后命中某个映射根（含根本身）；
 2. 拼出的宿主机路径 `Clean` 后仍在对应宿主根内；
 3. 解析软链接后仍在宿主根内——工作区里一个指向 `/etc` 的链接不能成为跳板。
 
-**不能直接复用 `pathmap.ToHost`**：它匹配不上时原样返回，那个语义适合拼接路径，
+**不能直接复用 `files.PathMapper.ToHost`**：它匹配不上时原样返回，那个语义适合拼接路径，
 不适合做安全边界。另外删除映射根本身是明确禁止的（`root_protected`）。
 
 其它约定：
@@ -1027,9 +1027,9 @@ r.Register(protocol.TypeSessionPin, r.sessionPin)
     它会移动文件并换成 `/tmp/...`。提前转换会得到一个容器里不存在、宿主机上也找不到的路径。
 15. **上传文件的落盘名带 fileID 前缀**。附件随后被移到 agent 工作区的 `tmp`，那里按文件名铺平，
     不带前缀会在同名文件之间互相覆盖（用户连着传两个「报告.xlsx」就中招）。展示名用 `Item.Name`，别用路径末段。
-16. **`pathmap.ToHost` 不能当安全边界**。它匹配不上时原样返回，用来拼路径没问题，
+16. **`files.PathMapper.ToHost` 不能当安全边界**。它匹配不上时原样返回，用来拼路径没问题，
     用来判「路径是否在工作区内」会直接放行 `/etc/passwd`。agent 工作区访问统一走
-    `core/agentfs`（三层校验：命中映射根、宿主路径前缀、软链接解析后仍在内），不要自己拼一遍。
+    `internal/files.AgentFS`（三层校验：命中映射根、宿主路径前缀、软链接解析后仍在内），不要自己拼一遍。
 
 ---
 
@@ -1054,7 +1054,7 @@ go test -race ./core/db/ ./core/ws/...
 | `server` | 真实握手 + hello、agent.list、ping/pong、401 鉴权、503 连接上限、EDP token→EmpID、自定义 Authenticator、非法 userID 拒绝 |
 | `filestore` | 落盘与取回、恰好等于上限、超限清理半成品、跨平台文件名清洗与超长截断、归属校验、Adopt 不动原文件、文件被移走后视为不存在、过期回收、按用户列表 |
 | `server` · 文件 | multipart / PUT 上传、超限 413、缺字段 400、下载内容与 Content-Disposition、`download=1` 强制另存、`meta=1`、他人文件 403、无 token 401、删除 204、chat.send 的 fileIDs 还原为本地绝对路径、他人 fileID 拒绝、send_file 推帧并能从下载端点取回、同步处理器注册幂等 |
-| `agentfs` | 根列表与存在性、列目录/Stat、越界与 `..` 逃逸、相对路径拒绝、软链接逃逸拒绝、读写覆盖、超限清理临时文件、父目录不存在拒绝、删目录需递归、删根拒绝、无映射时为空 |
+| `files` · agentfs | 根列表与存在性、列目录/Stat、越界与 `..` 逃逸、相对路径拒绝、软链接逃逸拒绝、读写覆盖、超限清理临时文件、父目录不存在拒绝、删目录需递归、删根拒绝、无映射时为空 |
 | `server` · agent 工作区 | 根列表、列目录与 parent、越界 403 / 相对路径 400 / 不存在 404、PUT 读写删、multipart 上传拼路径、非递归删目录 400、删根 403、未知 agent 404、无 token 401、开关关闭时端点不注册 |
 | `server` · `core` | 界面操作反向 RPC：`ui.request` 往返、无宿主立即失败、会话不一致拒绝、端到端（工具 → 桥 → ws → 浏览器 → 回执 → 工具文本）、工具入参校验与失败文本化 |
 

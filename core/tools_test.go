@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/core/bus"
-	"github.com/kinwyb/buibuiCodex/core/pathmap"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 func TestSendFileToolDelegationSendsWebAndOrigin(t *testing.T) {
@@ -51,7 +51,7 @@ func TestSendFileToolDelegationSendsWebAndOrigin(t *testing.T) {
 		},
 	})
 
-	result, err := NewSendFileTool(msgBus, pathmap.New(nil)).Execute(context.Background(), state, map[string]any{
+	result, err := NewSendFileTool(msgBus, files.NewPathMapper(nil)).Execute(context.Background(), state, map[string]any{
 		"file_path": filePath,
 	})
 	if err != nil {
@@ -99,7 +99,7 @@ func TestSendFileToolDelegationIgnoresWebFailure(t *testing.T) {
 		},
 	})
 
-	result, err := NewSendFileTool(msgBus, pathmap.New(nil)).Execute(context.Background(), state, map[string]any{
+	result, err := NewSendFileTool(msgBus, files.NewPathMapper(nil)).Execute(context.Background(), state, map[string]any{
 		"file_path": filePath,
 	})
 	if err != nil {
@@ -142,7 +142,7 @@ func TestSendFileToolDelegationAttemptsBothTargets(t *testing.T) {
 		},
 	})
 
-	_, err := NewSendFileTool(msgBus, pathmap.New(nil)).Execute(context.Background(), state, map[string]any{
+	_, err := NewSendFileTool(msgBus, files.NewPathMapper(nil)).Execute(context.Background(), state, map[string]any{
 		"file_path": filePath,
 	})
 	if !errors.Is(err, originErr) {
@@ -174,7 +174,7 @@ func TestSendFileToolOrdinaryChatKeepsWebRoute(t *testing.T) {
 		},
 	})
 
-	result, err := NewSendFileTool(msgBus, pathmap.New(nil)).Execute(context.Background(), state, map[string]any{
+	result, err := NewSendFileTool(msgBus, files.NewPathMapper(nil)).Execute(context.Background(), state, map[string]any{
 		"file_path": filePath,
 	})
 	if err != nil {

@@ -15,7 +15,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
-	"github.com/kinwyb/buibuiCodex/core/agentfs"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/ws/bridge"
@@ -25,6 +24,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
 )
 
@@ -97,9 +97,9 @@ type DelegationReplySink interface {
 // AgentFileSource 提供 agent 工作区访问能力，由 core.Manager 实现。
 //
 // 返回的文件视图以容器路径寻址（/workspace、/tmp），与 agent 自己看到的一致；
-// 越界与软链接逃逸的校验在 core/agentfs 内完成，server 只做 HTTP 层。
+// 越界与软链接逃逸的校验在 internal/files 内完成，server 只做 HTTP 层。
 type AgentFileSource interface {
-	AgentFS(agent string) (*agentfs.FS, bool)
+	AgentFS(agent string) (*files.AgentFS, bool)
 }
 
 // Server WebSocket 服务

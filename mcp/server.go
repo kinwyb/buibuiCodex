@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/fileclean"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 	"github.com/kinwyb/buibuiCodex/mcp/edp"
 	"github.com/kinwyb/buibuiCodex/mcp/serv"
 	"github.com/kinwyb/buibuiCodex/mcp/serv/finance"
@@ -111,7 +111,7 @@ func (m *Mcp) Start(ctx context.Context) error {
 		return err
 	}
 	m.tokenCache = cache
-	go fileclean.Run(ctx, m.tmpPath)
+	go files.RunCleanup(ctx, m.tmpPath)
 	serv.UserQueryFun = m.codexThreadParseUser
 	// 初始化 MCP 服务
 	s := server.NewMCPServer(m.cfg.Name, m.cfg.Version, server.WithToolCapabilities(true),

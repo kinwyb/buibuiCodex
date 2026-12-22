@@ -14,17 +14,15 @@ import (
 	"uuid"
 
 	"github.com/kinwyb/buibuiCodex/codex/cdm"
-	"github.com/kinwyb/buibuiCodex/core/agentfs"
 	"github.com/kinwyb/buibuiCodex/core/bus"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/cron"
 	"github.com/kinwyb/buibuiCodex/core/db"
-	"github.com/kinwyb/buibuiCodex/core/fileclean"
-	"github.com/kinwyb/buibuiCodex/core/pathmap"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/delegation"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 // RouterAgentResult agent 路由处理结果。
@@ -59,8 +57,8 @@ type Manager struct {
 	sessionAgentMux sync.Mutex
 	sessionAgent    map[string]string //session当前运行的agent
 	dataStorage     *db.Data
-	pathMapper      map[string]*pathmap.PathMapper // 路径映射器
-	agHandler       []AgentProcessHandler          // agent处理拦截器
+	pathMapper      map[string]*files.PathMapper // 路径映射器
+	agHandler       []AgentProcessHandler        // agent处理拦截器
 	cronManager     *cron.Manager
 	// interactiveChannels 具备结构化作答能力的渠道（ws 前端），mu 保护。
 	// 其余渠道收到 user_input 时自动以空答案落掉，避免 turn 挂死。
@@ -82,7 +80,7 @@ func NewManager(msgBus *bus.MessageBus, dbStorage *db.Data) *Manager {
 		ctx:                 ctx,
 		cancel:              cancel,
 		cancelCh:            make(chan string, 10),
-		pathMapper:          make(map[string]*pathmap.PathMapper),
+		pathMapper:          make(map[string]*files.PathMapper),
 		dataStorage:         dbStorage,
 		sessionAgent:        make(map[string]string),
 		interactiveChannels: make(map[string]bool),
@@ -213,8 +211,8 @@ func (m *Manager) InitFromConfig(ctx context.Context, cfg *config.ManagerConfig)
 		resolved.SessionDB = m.dataStorage.Session()
 
 		// 初始化路径映射器
-		agentPathMapper := pathmap.New(&pathmap.Config{
-			Mappings: []pathmap.PathMapping{
+		agentPathMapper := files.NewPathMapper(&files.PathMapConfig{
+			Mappings: []files.PathMapping{
 				{
 					Host:      filepath.Join(resolved.WorkSpace, "workspace"),
 					Container: "/workspace",
@@ -348,18 +346,18 @@ func (m *Manager) IsSessionRunning(sessionID string) bool {
 //
 // 视图按该 agent 的路径映射构造：容器里的 /workspace、/tmp 各自对应
 // 宿主机的 <WorkSpace>/workspace、<WorkSpace>/tmp。前端只用容器路径表达，
-// 越界与软链接逃逸的判定都在 agentfs 里做。
+// 越界与软链接逃逸的判定都在 internal/files 里做。
 //
 // agent 不存在、或没有配置路径映射时返回 false——宁可什么都不给，
 // 也不要退化成放开整个文件系统。
-func (m *Manager) AgentFS(agentName string) (*agentfs.FS, bool) {
+func (m *Manager) AgentFS(agentName string) (*files.AgentFS, bool) {
 	m.mu.RLock()
 	mapper, ok := m.pathMapper[agentName]
 	m.mu.RUnlock()
 	if !ok || mapper.IsNoop() {
 		return nil, false
 	}
-	return agentfs.New(mapper.Mappings()), true
+	return files.NewAgentFS(mapper.Mappings()), true
 }
 
 // AgentTmpDir 返回 agent 容器里 /tmp 对应的宿主机目录。
@@ -389,7 +387,7 @@ func (m *Manager) agentTmpDirs() []string {
 	return dirs
 }
 
-func tmpDirOf(mapper *pathmap.PathMapper) (string, bool) {
+func tmpDirOf(mapper *files.PathMapper) (string, bool) {
 	if mapper == nil || mapper.IsNoop() {
 		return "", false
 	}
@@ -424,7 +422,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.wg.Add(1)
 		go func() {
 			defer m.wg.Done()
-			fileclean.Run(m.ctx, dirs...)
+			files.RunCleanup(m.ctx, dirs...)
 		}()
 	}
 

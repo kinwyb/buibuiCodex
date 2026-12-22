@@ -175,7 +175,7 @@ func (s *Store) Adopt(owner, path, filename string) (*Item, error) {
 // Get 按 ID 取文件。已过期、或磁盘上已经没有这个文件时视为不存在。
 //
 // 磁盘校验不能省：上行附件在投递给 agent 时会被 core.Manager 的
-// mapMediaToContainer 移动到该 agent 的工作区（pathmap.MoveFileToContainer），
+// mapMediaToContainer 移动到该 agent 的工作区（files.PathMapper.MoveFileToContainer），
 // 原路径随即消失。索引里留着记录但文件已经不在，此时必须当作不存在，
 // 否则会把一个死路径交给下游。
 func (s *Store) Get(id string) (*Item, bool) {

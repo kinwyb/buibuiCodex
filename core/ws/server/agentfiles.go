@@ -7,7 +7,7 @@
 //	agentfiles.go agent 自己工作区的真实目录，按容器路径寻址，改动会直接影响 agent。
 //
 // 前端只知道容器路径（/workspace、/tmp），由请求里的 agent 名决定用哪套映射。
-// 路径解析与越界校验全在 core/agentfs 里，这里只做 HTTP 与错误码翻译。
+// 路径解析与越界校验全在 internal/files 里，这里只做 HTTP 与错误码翻译。
 //
 // 这是**受信前端**才能开的能力：它能读写整个工作区，等于把 agent 的文件系统
 // 摊开给页面。默认关闭，需要显式配置 websocket.agent_files = true。
@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kinwyb/buibuiCodex/core/agentfs"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 // agentRootsData GET /ws/agents 的响应
@@ -33,7 +33,7 @@ type agentRootsData struct {
 type agentRoots struct {
 	Name string `json:"name"`
 	// Roots 该 agent 可浏览的根（容器视角），含目录是否已创建
-	Roots []agentfs.Root `json:"roots"`
+	Roots []files.Root `json:"roots"`
 }
 
 // agentDirData GET /ws/agents/{agent}/files 的响应
@@ -44,14 +44,14 @@ type agentDirData struct {
 	// Parent 上一级目录，位于根时为空
 	Parent string `json:"parent,omitempty"`
 	// Roots 便于前端渲染根切换，不必再查一次 /ws/agents
-	Roots []agentfs.Root  `json:"roots"`
-	Items []agentfs.Entry `json:"items"`
+	Roots []files.Root  `json:"roots"`
+	Items []files.Entry `json:"items"`
 }
 
 // agentEntryData 写操作（上传/建目录）的响应
 type agentEntryData struct {
-	Agent string        `json:"agent"`
-	Entry agentfs.Entry `json:"entry"`
+	Agent string      `json:"agent"`
+	Entry files.Entry `json:"entry"`
 }
 
 // agentsBase agent 端点前缀，随升级路径走
@@ -252,7 +252,7 @@ func (s *Server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request) {
 		base = fs.Roots()[0].Container
 	}
 
-	var entry agentfs.Entry
+	var entry files.Entry
 	saved := false
 	for {
 		part, err := reader.NextPart()
@@ -333,7 +333,7 @@ var errAgentFilesDisabled = errors.New("agent 文件接口未启用")
 
 // agentFS 取某 agent 的文件视图。未启用与 agent 不存在要分开报，
 // 否则前端只会看到一个笼统的 404，分不清是没开功能还是名字写错。
-func (s *Server) agentFS(name string) (*agentfs.FS, error) {
+func (s *Server) agentFS(name string) (*files.AgentFS, error) {
 	if s.opts.AgentFiles == nil {
 		return nil, errAgentFilesDisabled
 	}
@@ -346,7 +346,7 @@ func (s *Server) agentFS(name string) (*agentfs.FS, error) {
 
 var errAgentNotFound = errors.New("指定的 agent 不存在或未配置工作区")
 
-// writeAgentFSError 把 agentfs 的错误翻译成 HTTP 状态码
+// writeAgentFSError 把 internal/files 的错误翻译成 HTTP 状态码
 func writeAgentFSError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errAgentFilesDisabled):
@@ -355,20 +355,20 @@ func writeAgentFSError(w http.ResponseWriter, err error) {
 			"agent 文件接口未启用，请设置 websocket.agent_files = true")
 	case errors.Is(err, errAgentNotFound):
 		writeJSONError(w, http.StatusNotFound, "agent_not_found", err.Error())
-	case errors.Is(err, agentfs.ErrOutOfScope):
+	case errors.Is(err, files.ErrOutOfScope):
 		// 越界与软链接逃逸都归到这里：不回显真实路径，避免探测目录结构
 		writeJSONError(w, http.StatusForbidden, "out_of_scope", "路径不在该 agent 的工作区内")
-	case errors.Is(err, agentfs.ErrNotAbsolute):
+	case errors.Is(err, files.ErrNotAbsolute):
 		writeJSONError(w, http.StatusBadRequest, "path_not_absolute", "path 必须是容器内绝对路径，如 /workspace/a.txt")
-	case errors.Is(err, agentfs.ErrNotFound):
+	case errors.Is(err, files.ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, "file_not_found", "文件或目录不存在")
-	case errors.Is(err, agentfs.ErrIsDir):
+	case errors.Is(err, files.ErrIsDir):
 		writeJSONError(w, http.StatusBadRequest, "is_directory", "目标是目录；读目录用 files 接口，删目录加 recursive=1")
-	case errors.Is(err, agentfs.ErrNotDir):
+	case errors.Is(err, files.ErrNotDir):
 		writeJSONError(w, http.StatusBadRequest, "not_directory", "目标不是目录")
-	case errors.Is(err, agentfs.ErrTooLarge):
+	case errors.Is(err, files.ErrTooLarge):
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "file_too_large", "文件超过上限")
-	case errors.Is(err, agentfs.ErrRootProtected):
+	case errors.Is(err, files.ErrRootProtected):
 		writeJSONError(w, http.StatusForbidden, "root_protected", "不允许删除工作区根目录")
 	default:
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
