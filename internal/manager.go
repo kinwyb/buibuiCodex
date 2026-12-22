@@ -7,6 +7,7 @@
 //	agents        agent 编排与扩展窗口（会话落库、历史注入、事件恢复 / 对账）
 //	agents/tools  本地动态工具（send_file、界面操作工具）
 //	channel       通道管理与具体渠道实现
+//	cron          定时任务调度、触发路由与 agent 工具
 //	delegation    数字分身接入层与任务收敛
 //	files         容器路径映射与临时文件回收
 //
@@ -31,13 +32,19 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/channel"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/cron"
 	"github.com/kinwyb/buibuiCodex/internal/db"
 	"github.com/kinwyb/buibuiCodex/internal/delegation"
 	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
-// defaultBusBuffer 消息总线默认缓冲大小。
-const defaultBusBuffer = 100
+// 对齐旧版默认行为：单会话 32 / 全局 1024 排队上限，历史注入 5 轮。
+const (
+	defaultBusBuffer        = 100
+	defaultMaxPendingPerKey = 32
+	defaultMaxPendingTotal  = 1024
+	defaultHistoryTurns     = 5
+)
 
 // Options 是组装 Manager 的依赖与可调参数。零值可用：
 // 内部会创建消息总线、空存储与默认扩展，按需再注入数据库、执行器等。
@@ -49,15 +56,14 @@ type Options struct {
 	Logger *slog.Logger
 	// BusBuffer 消息总线缓冲大小；<=0 使用默认值 100。
 	BusBuffer int
-	// Workers 并发处理的会话数；<=0 使用 agents 默认值。
+	// Workers 并发处理的会话数；<=0 使用默认值 5。
 	Workers int
-	// MaxBurstPerKey 同一会话连续处理条数上限；<=0 使用 agents 默认值。
+	// MaxBurstPerKey 同一会话连续处理条数上限；<=0 使用默认值 10。
 	MaxBurstPerKey int
-	// WorkerLimits 排队上限；零值表示不限制（默认行为）。
-	// 要对齐旧 sessionSequence 的限流，可设 {MaxPendingPerKey: 32, MaxPendingTotal: 1024}。
+	// WorkerLimits 排队上限；每项零值使用旧版默认（单会话 32 / 全局 1024），负数表示不限制。
 	WorkerLimits common.WorkerLimits
-	// CodexRoot Codex 会话文件根目录，用于新 thread 首轮的历史摘要注入；
-	// 为空或 HistoryTurns<=0 时不启用历史注入。
+	// CodexRoot Codex 会话文件根目录（sessions 所在目录），用于新 thread 首轮的历史摘要注入；
+	// 为空时按各 agent 工作区推导 <WorkSpace>/root。HistoryTurns 为零时默认 5，负数关闭。
 	CodexRoot string
 	// HistoryTurns 历史摘要注入的最大轮数。
 	HistoryTurns int
@@ -80,6 +86,7 @@ type Manager struct {
 	bus        *common.MessageBus
 	agents     *agents.Manager
 	channels   *channel.Manager
+	cron       *cron.Manager
 	delegation *delegation.Bus // 执行器注册与路由
 	tasks      *delegation.Manager
 	uiBridge   *tools.UIBridge
@@ -125,6 +132,9 @@ func New(opts Options) *Manager {
 		pathMappers: make(map[string]*files.PathMapper),
 	}
 	m.channels = channel.NewManager(m.bus)
+	m.cron = cron.NewManager(m.data.Task(), m.bus)
+	// 定时任务触发后经渠道入站链路回到常规流程（白名单、数字分身分流等）。
+	m.cron.SetInboundRouter(m.channels)
 	m.uiApproval = tools.NewUIActionApprovalGate(m.bus)
 	m.uiBridge = tools.NewUIBridge()
 	m.uiBridge.SetActionApprover(m.uiApproval)
@@ -133,12 +143,20 @@ func New(opts Options) *Manager {
 	// 来源渠道的审批回执经总线 SyncInput 进来，这里转给界面动作审批门认领。
 	_ = m.bus.RegisterSyncInput(m.handleSyncInput)
 
+	workerLimits := opts.WorkerLimits
+	if workerLimits.MaxPendingPerKey == 0 {
+		workerLimits.MaxPendingPerKey = defaultMaxPendingPerKey
+	}
+	if workerLimits.MaxPendingTotal == 0 {
+		workerLimits.MaxPendingTotal = defaultMaxPendingTotal
+	}
+
 	m.delegation = delegation.NewBus()
 	m.agents = agents.NewManager(m.bus,
 		agents.WithLogger(logger),
 		agents.WithWorkers(opts.Workers),
 		agents.WithMaxBurstPerKey(opts.MaxBurstPerKey),
-		agents.WithWorkerLimits(opts.WorkerLimits),
+		agents.WithWorkerLimits(workerLimits),
 	)
 	m.tasks = delegation.NewManager(m.channels, m.agents)
 	layer := delegation.New(m.delegation, m.agents, m.channels, logger,
@@ -165,8 +183,12 @@ func New(opts Options) *Manager {
 		recovery,
 		ext.NewSessionExtension(store),
 	}
-	if opts.CodexRoot != "" && opts.HistoryTurns > 0 {
-		exts = append(exts, ext.NewHistoryExtension(opts.CodexRoot, store, opts.HistoryTurns))
+	historyTurns := opts.HistoryTurns
+	if historyTurns == 0 {
+		historyTurns = defaultHistoryTurns
+	}
+	if historyTurns > 0 {
+		exts = append(exts, ext.NewHistoryExtension(opts.CodexRoot, store, historyTurns))
 	}
 	exts = append(exts,
 		ext.NewMetadataExtension(),
@@ -189,6 +211,9 @@ func (m *Manager) Agents() *agents.Manager { return m.agents }
 
 // Channels 返回通道管理器。
 func (m *Manager) Channels() *channel.Manager { return m.channels }
+
+// CronManager 返回定时任务管理器，供管理端配置任务。
+func (m *Manager) CronManager() *cron.Manager { return m.cron }
 
 // Delegation 返回数字分身执行器总线；WebSocket 等执行器在此注册。
 func (m *Manager) Delegation() *delegation.Bus { return m.delegation }
@@ -316,7 +341,8 @@ func (m *Manager) AgentFS(agentID string) (*files.AgentFS, bool) {
 	return files.NewAgentFS(mapper.Mappings()), true
 }
 
-// AttachTools 给 agent 挂载基础工具（send_file）与界面工具组（ui_observe / ui_act / ui_navigate）。
+// AttachTools 给 agent 挂载基础工具（send_file）、界面工具组（ui_observe / ui_act / ui_navigate）
+// 与定时任务工具组（task_add / task_list / task_delete）。
 func (m *Manager) AttachTools(agent ToolRegistrar) {
 	if agent == nil {
 		return
@@ -324,6 +350,9 @@ func (m *Manager) AttachTools(agent ToolRegistrar) {
 	agent.RegisterTool("base", "提供运行所需的基础操作",
 		tools.NewSendFileTool(m.bus, m.PathMapper(agent.AgentID())))
 	agent.RegisterToolGroup(m.uiGroup)
+	if m.cron != nil {
+		agent.RegisterToolGroup(m.cron.Tools())
+	}
 }
 
 // ResolveApproval 把会话维度的审批决定交给界面动作审批门。
@@ -361,7 +390,7 @@ func (m *Manager) handleSyncInput(_ context.Context, event *messages.InputEvent)
 	return result, nil
 }
 
-// Start 启动各组件：agent 调度与后台扩展 → 数字分身结果收敛与临时文件回收 → 通道。
+// Start 启动各组件：agent 调度与后台扩展 → 数字分身结果收敛与临时文件回收 → 通道 → 定时任务。
 func (m *Manager) Start(ctx context.Context) error {
 	m.lifeMu.Lock()
 	defer m.lifeMu.Unlock()
@@ -395,11 +424,20 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.wg.Wait()
 		return err
 	}
+	// 渠道已就绪后再启动定时任务，到点消息可以直接走渠道入站链路。
+	if err := m.cron.Start(m.ctx); err != nil {
+		m.cancel()
+		m.cron.Stop()
+		_ = m.channels.StopAll()
+		_ = m.agents.Stop()
+		m.wg.Wait()
+		return err
+	}
 	m.started = true
 	return nil
 }
 
-// Stop 逆序停止：通道 → agent（含后台扩展）→ 数字分身 / 清理协程，最后关闭总线与存储。
+// Stop 逆序停止：定时任务 → 通道 → agent（含后台扩展）→ 数字分身 / 清理协程，最后关闭总线与存储。
 // Stop 可重复调用，未启动时也会释放总线与存储。
 func (m *Manager) Stop() error {
 	m.lifeMu.Lock()
@@ -412,6 +450,10 @@ func (m *Manager) Stop() error {
 	cancel := m.cancel
 	m.lifeMu.Unlock()
 
+	// 先停定时任务，避免关闭过程中再触发新的入站消息。
+	if m.cron != nil {
+		m.cron.Stop()
+	}
 	if cancel != nil {
 		cancel()
 	}

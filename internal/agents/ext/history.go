@@ -32,8 +32,15 @@ type HistoryExtension struct {
 	maxTurns  int
 }
 
+// workspaceProvider 由能提供宿主机工作区的 agent 实现（如 codex.Agent）。
+// codex 的会话文件位于 <WorkSpace>/root/sessions，按 agent 各自工作区独立存放。
+type workspaceProvider interface {
+	WorkSpace() string
+}
+
 // NewHistoryExtension 创建历史上下文扩展。
-// codexRoot 是 codex 的根目录（sessions 目录所在位置），maxTurns 为注入的最大轮数。
+// codexRoot 是 codex 的根目录（sessions 目录所在位置）；为空时按 agent.WorkSpace()/root 推导。
+// maxTurns 为注入的最大轮数。
 func NewHistoryExtension(codexRoot string, store db.ISession, maxTurns int) *HistoryExtension {
 	return &HistoryExtension{
 		codexRoot: codexRoot,
@@ -55,7 +62,11 @@ func (e *HistoryExtension) BeforePrompt(ctx context.Context, state *common.Agent
 	if state.Input.Metadata != nil && state.Input.Metadata.NoHistory() {
 		return nil
 	}
-	history := e.history(ctx, state.SessionID, agent.AgentID())
+	root := e.resolveRoot(agent)
+	if root == "" {
+		return nil
+	}
+	history := e.history(ctx, root, state.SessionID, agent.AgentID())
 	if history == "" {
 		return nil
 	}
@@ -64,11 +75,30 @@ func (e *HistoryExtension) BeforePrompt(ctx context.Context, state *common.Agent
 	return nil
 }
 
-func (e *HistoryExtension) history(ctx context.Context, sessionID string, agent string) string {
-	if e == nil || e.store == nil || e.codexRoot == "" {
+// resolveRoot 优先使用显式配置的 codexRoot，未配置时按 agent 工作区推导 <WorkSpace>/root。
+func (e *HistoryExtension) resolveRoot(agent common.IAgent) string {
+	if e == nil {
 		return ""
 	}
-	sessionFilePath := e.sessionFilePath(ctx, sessionID, agent)
+	if e.codexRoot != "" {
+		return e.codexRoot
+	}
+	provider, ok := agent.(workspaceProvider)
+	if !ok {
+		return ""
+	}
+	workspace := provider.WorkSpace()
+	if workspace == "" {
+		return ""
+	}
+	return filepath.Join(workspace, "root")
+}
+
+func (e *HistoryExtension) history(ctx context.Context, codexRoot, sessionID string, agent string) string {
+	if e == nil || e.store == nil || codexRoot == "" {
+		return ""
+	}
+	sessionFilePath := e.sessionFilePath(ctx, codexRoot, sessionID, agent)
 	if sessionFilePath == "" {
 		return ""
 	}
@@ -90,12 +120,12 @@ func (e *HistoryExtension) history(ctx context.Context, sessionID string, agent 
 	return builder.String()
 }
 
-func (e *HistoryExtension) sessionFilePath(ctx context.Context, sessionID string, agent string) string {
+func (e *HistoryExtension) sessionFilePath(ctx context.Context, codexRoot, sessionID string, agent string) string {
 	dbThread := e.store.LastThread(ctx, sessionID, agent)
 	if dbThread == nil || dbThread.IsDel {
 		return ""
 	}
-	sessionDir := filepath.Join(e.codexRoot, "sessions",
+	sessionDir := filepath.Join(codexRoot, "sessions",
 		fmt.Sprintf("%d/%02d/%02d", dbThread.CreateTime.Year(), dbThread.CreateTime.Month(), dbThread.CreateTime.Day()))
 	if _, err := os.Stat(sessionDir); os.IsNotExist(err) {
 		slog.Debug("session dir does not exist", "dir", sessionDir)

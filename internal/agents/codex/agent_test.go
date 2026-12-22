@@ -16,7 +16,7 @@ import (
 )
 
 // 启动、流式事件、turn/completed 收尾与本地 thread/turn 清理的完整链路。
-func TestPromptStartsThreadStreamsEventsAndCleansUp(t *testing.T) {
+func TestPromptStartsThreadStreamsEventsAndKeepsUnknownSubscription(t *testing.T) {
 	conn := newStubRPC()
 	conn.onCall = func(ctx context.Context, method rpcitem.ClientRequestMethod, params, result any) error {
 		switch method {
@@ -160,7 +160,7 @@ func TestPromptStartsThreadStreamsEventsAndCleansUp(t *testing.T) {
 		t.Fatalf("turn/start 参数不符: %+v", turnParams)
 	}
 
-	// 本地运行态与 thread 订阅都应清理。
+	// 本地运行态要清理；thread 订阅保留，供迟到/未知 turn 事件继续路由。
 	agent.runMu.Lock()
 	_, turnStill := agent.turns[state.SessionID]
 	agent.runMu.Unlock()
@@ -170,9 +170,156 @@ func TestPromptStartsThreadStreamsEventsAndCleansUp(t *testing.T) {
 	c.threadMu.Lock()
 	_, subStill := c.threadSub["th-1"]
 	c.threadMu.Unlock()
-	if subStill {
-		t.Fatal("Prompt 返回后不应保留 thread 事件订阅")
+	if !subStill {
+		t.Fatal("Prompt 返回后应保留 thread 订阅以接收迟到/未知 turn 事件")
 	}
+}
+
+// 自动从会话最近记录选出的 thread 已无 rollout 时，应回退新建，而不是让会话永久失败。
+func TestPromptAutoThreadWithoutRolloutCreatesNewThread(t *testing.T) {
+	conn := newStubRPC()
+	conn.onCall = func(ctx context.Context, method rpcitem.ClientRequestMethod, params, result any) error {
+		switch method {
+		case rpcitem.ThreadStart:
+			return setResult(result, rpcitem.StartThreadResult{Thread: rpcitem.Thread{ID: "th-new"}})
+		case rpcitem.ThreadResume:
+			return errors.New("no rollout found for thread id th-old")
+		case rpcitem.TurnStart:
+			return setResult(result, rpcitem.StartTurnResult{
+				Turn: rpcitem.Turn{TurnID: "tu-1", RootTurnID: "tu-1"},
+			})
+		}
+		return nil
+	}
+	c := newTestClient(t, conn)
+	agent := newTestAgent(c)
+	state := newTestMessage()
+	state.Input.Metadata.SetThreadID("th-old")
+	state.Input.Metadata.SetValue(messages.MetaDataAutoThread, true)
+
+	done := make(chan error, 1)
+	go func() { done <- agent.Prompt(context.Background(), state) }()
+	waitFor(t, func() bool {
+		agent.runMu.Lock()
+		defer agent.runMu.Unlock()
+		return agent.turns[state.SessionID] != nil
+	})
+	conn.push(string(rpcitem.TurnCompleted), nil, map[string]any{
+		"threadId": "th-new", "turnId": "tu-1",
+		"turn": map[string]any{"id": "tu-1", "status": "completed"},
+	})
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("自动 thread 无 rollout 时应回退新建: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Prompt 未返回")
+	}
+	if got := state.Input.ThreadID(); got != "th-new" {
+		t.Fatalf("新 thread 应回写到输入元数据，实际 %q", got)
+	}
+	if len(conn.callsOf(rpcitem.ThreadStart)) != 1 {
+		t.Fatalf("应调用一次 thread/start，实际 %d", len(conn.callsOf(rpcitem.ThreadStart)))
+	}
+}
+
+// 显式指定的 thread 恢复失败时仍应报错，不能悄悄换新上下文。
+func TestPromptExplicitThreadResumeFailureReturnsError(t *testing.T) {
+	conn := newStubRPC()
+	conn.onCall = func(ctx context.Context, method rpcitem.ClientRequestMethod, params, result any) error {
+		if method == rpcitem.ThreadResume {
+			return errors.New("no rollout found for thread id th-explicit")
+		}
+		return nil
+	}
+	c := newTestClient(t, conn)
+	agent := newTestAgent(c)
+	state := newTestMessage()
+	state.Input.Metadata.SetThreadID("th-explicit")
+
+	err := agent.Prompt(context.Background(), state)
+	if err == nil || !strings.Contains(err.Error(), "恢复 thread th-explicit 失败") {
+		t.Fatalf("显式 thread 恢复失败应返回错误，实际 %v", err)
+	}
+	if len(conn.callsOf(rpcitem.ThreadStart)) != 0 {
+		t.Fatal("显式 thread 恢复失败时不应新建 thread")
+	}
+}
+
+// 未订阅到运行中 turn 的迟到事件（如重启后仍活跃的旧 turn）经 resolver 重建状态后继续处理：
+// 审批能下发到用户、动态工具能执行并回包。
+func TestUnknownTurnEventUsesResolverAndAnswersRequest(t *testing.T) {
+	conn := newStubRPC()
+	conn.onCall = func(ctx context.Context, method rpcitem.ClientRequestMethod, params, result any) error {
+		switch method {
+		case rpcitem.ThreadStart:
+			return setResult(result, rpcitem.StartThreadResult{Thread: rpcitem.Thread{ID: "th-1"}})
+		case rpcitem.TurnStart:
+			return setResult(result, rpcitem.StartTurnResult{
+				Turn: rpcitem.Turn{TurnID: "tu-1", RootTurnID: "tu-1"},
+			})
+		}
+		return nil
+	}
+	c := newTestClient(t, conn)
+	agent := newTestAgent(c)
+	state := newTestMessage()
+
+	done := make(chan error, 1)
+	go func() { done <- agent.Prompt(context.Background(), state) }()
+	waitFor(t, func() bool {
+		agent.runMu.Lock()
+		defer agent.runMu.Unlock()
+		return agent.turns[state.SessionID] != nil
+	})
+	conn.push(string(rpcitem.TurnCompleted), nil, map[string]any{
+		"threadId": "th-1", "turnId": "tu-1",
+		"turn": map[string]any{"id": "tu-1", "status": "completed"},
+	})
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Prompt 应成功: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Prompt 未返回")
+	}
+
+	// 用历史记录重建的 state 接住未知 turn 事件。
+	unknownState := newTestMessage()
+	unknownEvents := make(chan *messages.Event, 4)
+	unknownState.EventHandler = func(event *messages.Event) { unknownEvents <- event }
+	var gotTurnID, gotRunTurnID string
+	agent.SetUnknownTurnStateResolver(func(turnID, runTurnID string) *common.AgentMessage {
+		gotTurnID, gotRunTurnID = turnID, runTurnID
+		return unknownState
+	})
+
+	conn.push(string(rpcitem.ItemCommandExecutionRequestApproval), 901, map[string]any{
+		"threadId": "th-1", "turnId": "tu-old", "itemId": "call-old",
+		"reason": "重启前遗留的审批", "command": []string{"ls"}, "cwd": "/workspace",
+	})
+	approval := receiveEvent(t, unknownEvents)
+	if approval.Type != messages.EventApproval || approval.Message == nil || approval.Message.ApprovalID != 901 {
+		t.Fatalf("未知 turn 的审批事件应下发: %+v", approval)
+	}
+	if gotTurnID != "tu-old" || gotRunTurnID != "tu-old" {
+		t.Fatalf("resolver 入参不符: turnID=%q runTurnID=%q", gotTurnID, gotRunTurnID)
+	}
+
+	conn.push(string(rpcitem.ItemToolCall), 902, map[string]any{
+		"threadId": "th-1", "turnId": "tu-old", "callId": "call-1",
+		"namespace": "heldiamorder", "tool": "order_query", "arguments": map[string]any{},
+	})
+	waitFor(t, func() bool {
+		for _, resp := range conn.recordedResponses() {
+			if resp.id == 902 {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func TestPromptResumesThreadAndReturnsTurnError(t *testing.T) {
@@ -233,7 +380,7 @@ func TestPromptResumesThreadAndReturnsTurnError(t *testing.T) {
 }
 
 // turn 启动失败也要清理本地 thread 订阅与运行态。
-func TestPromptTurnStartFailureCleansThreadSubscription(t *testing.T) {
+func TestPromptTurnStartFailureClearsLocalTurn(t *testing.T) {
 	conn := newStubRPC()
 	conn.onCall = func(ctx context.Context, method rpcitem.ClientRequestMethod, params, result any) error {
 		switch method {
@@ -251,12 +398,6 @@ func TestPromptTurnStartFailureCleansThreadSubscription(t *testing.T) {
 	err := agent.Prompt(context.Background(), state)
 	if err == nil || !strings.Contains(err.Error(), "turn start fail") {
 		t.Fatalf("turn/start 失败应返回错误，实际 %v", err)
-	}
-	c.threadMu.Lock()
-	_, subStill := c.threadSub["th-1"]
-	c.threadMu.Unlock()
-	if subStill {
-		t.Fatal("turn/start 失败后不应保留 thread 事件订阅")
 	}
 	agent.runMu.Lock()
 	turnCount := len(agent.turns)

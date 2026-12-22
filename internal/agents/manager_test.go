@@ -58,6 +58,62 @@ func TestManagerPromptPublishesEventsAndFinished(t *testing.T) {
 	waitFor(t, func() bool { return !mgr.IsSessionRunning("s-1") })
 }
 
+type fakeUnknownProvider struct {
+	ExtensionFuncs
+	state     *common.AgentMessage
+	turnID    string
+	runTurnID string
+	calls     int
+}
+
+func (p *fakeUnknownProvider) ResolveUnknownTurnState(turnID, runTurnID string) *common.AgentMessage {
+	p.turnID = turnID
+	p.runTurnID = runTurnID
+	p.calls++
+	return p.state
+}
+
+func TestManagerWiresUnknownTurnResolverAndTracksAgent(t *testing.T) {
+	bus := common.NewMessageBus(16)
+	defer bus.Close()
+
+	state := common.NewAgentMessage(newTestInput("req-old", "s-1", "旧问题"))
+	provider := &fakeUnknownProvider{state: state}
+	agent := newFakeAgent("review")
+
+	mgr := NewManager(bus, WithExtension(provider))
+	mgr.RegisterAgent(agent, false)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	got := agent.resolveUnknownTurnState("turn-old", "run-old")
+	if got != state {
+		t.Fatal("未知 turn 状态应由扩展提供")
+	}
+	if provider.calls != 1 || provider.turnID != "turn-old" || provider.runTurnID != "run-old" {
+		t.Fatalf("解析器入参不符: calls=%d turnID=%q runTurnID=%q",
+			provider.calls, provider.turnID, provider.runTurnID)
+	}
+	if state.Input.AgentName != "review" {
+		t.Fatalf("应回填 agent 名，实际 %q", state.Input.AgentName)
+	}
+	if routed := mgr.agentForSession("s-1"); routed != agent {
+		t.Fatal("未知 turn 应按发起它的 agent 路由控制请求")
+	}
+
+	sub := subscribeEvents(t, bus)
+	state.EventHandler(&messages.Event{
+		Type:    messages.EventMessageDelta,
+		Message: &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "迟到"},
+	})
+	ev := nextEvent(t, sub)
+	if ev.Type != messages.EventMessageDelta || ev.ChunkIndex != 1 {
+		t.Fatalf("未知 turn 事件应走统一发布链路: %+v", ev)
+	}
+}
+
 func TestManagerRoutesAgentByNameAndFallsBackToDefault(t *testing.T) {
 	bus := common.NewMessageBus(32)
 	defer bus.Close()

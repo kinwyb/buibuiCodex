@@ -108,6 +108,9 @@ func TestSessionExtensionBindsThreadAndRunTurnFromEventMetadata(t *testing.T) {
 	event.Metadata.SetValue("codex_thread_id", "th-1")
 	event.Metadata.SetValue("codex_root_turn_id", "turn-1")
 	event.Metadata.SetValue("codex_turn_id", "run-1")
+	event.Metadata.SetValue("codex_event_type", "notification")
+	event.Metadata.SetValue("codex_event_method", "item/started")
+	event.Metadata.SetValue("codex_raw_data", `{"threadId":"th-1","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":""}}`)
 	ext.SupplementEvent(ctx, state, agent, event)
 
 	turn := store.TurnQueryByID(ctx, "turn-1")
@@ -123,6 +126,9 @@ func TestSessionExtensionBindsThreadAndRunTurnFromEventMetadata(t *testing.T) {
 	recovered.Metadata.SetValue("codex_thread_id", "th-1")
 	recovered.Metadata.SetValue("codex_root_turn_id", "turn-1")
 	recovered.Metadata.SetValue("codex_turn_id", "run-2")
+	recovered.Metadata.SetValue("codex_event_type", "notification")
+	recovered.Metadata.SetValue("codex_event_method", "item/started")
+	recovered.Metadata.SetValue("codex_raw_data", `{"threadId":"th-1","turnId":"run-2","item":{"id":"item-2","type":"agentMessage","text":""}}`)
 	ext.SupplementEvent(ctx, state, agent, recovered)
 
 	turn = store.TurnQueryByID(ctx, "turn-1")
@@ -240,19 +246,27 @@ func TestSessionExtensionSupplementEventPersistsAndTracksUsage(t *testing.T) {
 	delta.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "你"}
 	ext.SupplementEvent(ctx, state, agent, delta)
 
-	// 生命周期事件落库，重复下发幂等
+	// codex 协议事件落库，重复下发幂等
 	start := state.BuildEvent()
 	start.Type = messages.EventMessageStart
 	start.EventID = "item-1"
+	start.Metadata.SetValue("codex_event_type", "notification")
+	start.Metadata.SetValue("codex_event_method", "item/started")
+	start.Metadata.SetValue("codex_raw_data", `{"threadId":"th-1","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":""}}`)
 	ext.SupplementEvent(ctx, state, agent, start)
 	ext.SupplementEvent(ctx, state, agent, start)
+
+	// 没有 codex method 的业务合成事件（如 finished）不写 turn_events，与旧版一致。
+	finished := state.BuildEvent()
+	finished.Type = messages.EventFinished
+	ext.SupplementEvent(ctx, state, agent, finished)
 
 	events, err := store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-1"}})
 	if err != nil || len(events) != 1 {
 		t.Fatalf("事件落库不符: %+v err=%v", events, err)
 	}
-	if events[0].Type != string(messages.EventMessageStart) || events[0].ThreadID != "th-1" ||
-		events[0].TurnID != "turn-1" || events[0].RunTurnID != "run-1" {
+	if events[0].Type != "notification" || events[0].Method != "item/started" ||
+		events[0].ThreadID != "th-1" || events[0].TurnID != "turn-1" || events[0].RunTurnID != "run-1" {
 		t.Fatalf("事件记录不符: %+v", events[0])
 	}
 
@@ -292,6 +306,72 @@ func TestSessionExtensionAfterPromptMarksInterrupted(t *testing.T) {
 	turn := store.TurnQueryByID(ctx, "turn-1")
 	if turn == nil || !turn.IsCompleted || turn.RecoveryStatus != db.RecoveryStatusInterrupted {
 		t.Fatalf("中断轮次记录不符: %+v", turn)
+	}
+}
+
+func TestSessionExtensionAfterPromptInterruptedTakesPrecedenceOverError(t *testing.T) {
+	ctx := context.Background()
+	store := newTestSessionDB(t)
+	ext := NewSessionExtension(store)
+	agent := &fakeAgent{id: "codex"}
+	state := newTestState("req-1", "s-1", "你好")
+	_ = ext.BeforePrompt(ctx, state, agent)
+	state.Input.Metadata.SetThreadID("th-1")
+	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
+	state.Input.Metadata.SetValue("codex_turn_id", "run-1")
+	state.Interrupted = true
+
+	// Stop 强制退出时 Prompt 同时置 Interrupted 并返回 errAgentStopping。
+	ext.AfterPrompt(ctx, state, agent, errors.New("agent is stopping"))
+
+	turn := store.TurnQueryByID(ctx, "turn-1")
+	if turn == nil || !turn.IsCompleted || turn.RecoveryStatus != db.RecoveryStatusInterrupted {
+		t.Fatalf("中断应优先于 err 记为 interrupted: %+v", turn)
+	}
+	if turn.RecoveryError != "agent is stopping" || turn.Answer != "错误：agent is stopping" {
+		t.Fatalf("中断轮次应保留错误信息: %+v", turn)
+	}
+}
+
+func TestSessionExtensionResolveUnknownTurnState(t *testing.T) {
+	ctx := context.Background()
+	store := newTestSessionDB(t)
+	ext := NewSessionExtension(store)
+	agent := &fakeAgent{id: "codex"}
+	state := newTestState("req-1", "s-1", "原问题")
+	_ = ext.BeforePrompt(ctx, state, agent)
+	state.Input.Metadata.SetThreadID("th-1")
+	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
+	state.Input.Metadata.SetValue("codex_turn_id", "run-2")
+	if err := store.TurnSave(ctx, &db.SessionTurn{
+		ReqID: "req-1", SessionID: "s-1", ThreadID: "th-1",
+		TurnID: "turn-1", RunTurnID: "run-2", Agent: "codex",
+	}); err != nil {
+		t.Fatalf("保存轮次失败: %v", err)
+	}
+	_ = store.SessionSave(ctx, &db.Session{SessionID: "s-1", Channel: "ws", AccountID: "acc", ChatID: "chat", UserID: "user"})
+
+	// 直接按逻辑 TurnID 解析
+	got := ext.ResolveUnknownTurnState("turn-1", "")
+	if got == nil || got.SessionID != "s-1" || got.ReqID != "req-1" || got.Input.Content != "原问题" ||
+		got.Input.ThreadID() != "th-1" || got.Input.Metadata.GetString("codex_root_turn_id") != "turn-1" ||
+		got.Input.Sender.Channel != "ws" || got.Input.Sender.ChatID != "chat" {
+		t.Fatalf("按逻辑 TurnID 重建状态不符: %+v", got)
+	}
+
+	// 只有 RunTurnID 时（重启后恢复续跑的事件），经 turn_events 反查逻辑 TurnID
+	if err := store.TurnEventUpsert(ctx, &db.TurnEvent{
+		ID: "evt-1", ThreadID: "th-1", TurnID: "turn-1", RunTurnID: "run-2",
+		Type: "notification", Method: "item/completed", RawData: "{}",
+	}); err != nil {
+		t.Fatalf("保存事件失败: %v", err)
+	}
+	got = ext.ResolveUnknownTurnState("run-2", "run-2")
+	if got == nil || got.ReqID != "req-1" || got.Input.Metadata.GetString("codex_root_turn_id") != "turn-1" {
+		t.Fatalf("RunTurnID 应能反查逻辑 TurnID: %+v", got)
+	}
+	if ext.ResolveUnknownTurnState("missing", "missing") != nil {
+		t.Fatal("找不到轮次应返回 nil")
 	}
 }
 

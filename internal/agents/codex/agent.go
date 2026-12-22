@@ -58,6 +58,10 @@ type Agent struct {
 	// rawHandler 由 agents.Manager 注册时注入，用于全量原始协议事件落库。
 	rawHandlerMu sync.RWMutex
 	rawHandler   common.RawEventHandler
+
+	// unknownResolver 由 agents.Manager 注册时注入，用于给无法路由到运行中 turn 的事件重建状态。
+	unknownResolverMu sync.RWMutex
+	unknownResolver   common.UnknownTurnStateResolver
 }
 
 // localTurn 是本地正在运行的一个 turn。
@@ -112,6 +116,14 @@ func (a *Agent) AgentID() string {
 	return a.cfg.Name
 }
 
+// WorkSpace 返回 agent 工作区根目录（宿主机路径），历史摘要读取等上层能力据此定位 codex 数据。
+func (a *Agent) WorkSpace() string {
+	if a.cfg == nil {
+		return ""
+	}
+	return a.cfg.WorkSpace
+}
+
 // SetRawEventHandler 注册原始协议事件回调（由 agents.Manager 注册时接入）。
 func (a *Agent) SetRawEventHandler(handler common.RawEventHandler) {
 	a.rawHandlerMu.Lock()
@@ -123,6 +135,19 @@ func (a *Agent) currentRawEventHandler() common.RawEventHandler {
 	a.rawHandlerMu.RLock()
 	defer a.rawHandlerMu.RUnlock()
 	return a.rawHandler
+}
+
+// SetUnknownTurnStateResolver 注册未知 turn 状态解析器（由 agents.Manager 注册时接入）。
+func (a *Agent) SetUnknownTurnStateResolver(resolver common.UnknownTurnStateResolver) {
+	a.unknownResolverMu.Lock()
+	a.unknownResolver = resolver
+	a.unknownResolverMu.Unlock()
+}
+
+func (a *Agent) currentUnknownTurnStateResolver() common.UnknownTurnStateResolver {
+	a.unknownResolverMu.RLock()
+	defer a.unknownResolverMu.RUnlock()
+	return a.unknownResolver
 }
 
 // RegisterTool 在指定命名空间下注册本地动态工具，模型通过 item/tool/call 调用。
@@ -357,8 +382,6 @@ func (a *Agent) Prompt(ctx context.Context, state *common.AgentMessage) error {
 	if err != nil {
 		return err
 	}
-	// 本地 thread 订阅只活到本轮 turn 结束
-	defer clientObj.UnSubScribeEvent(thread.ThreadID())
 
 	turn, err := thread.Turn()
 	if err != nil {
@@ -431,16 +454,45 @@ func (a *Agent) Prompt(ctx context.Context, state *common.AgentMessage) error {
 }
 
 // openThread 打开本轮使用的本地 thread：指定了 thread_id 就恢复，否则新建。
+//
+// thread 订阅会一直保留在 client 上（与旧版一致）：同一 thread 后续到达的迟到/未知 turn 事件
+// 走 SubUnknowTurnEvent，交给上层按历史轮次重建状态后再处理。
 func (a *Agent) openThread(ctx context.Context, clientObj *client, input *messages.InputMessage) (*Thread, error) {
 	thread := clientObj.Thread()
+	thread.SubUnknowTurnEvent(a.unknownTurnEventHandler)
 	threadID := strings.TrimSpace(input.ThreadID())
 	if threadID != "" {
 		if _, err := thread.ResumeWithThread(ctx, threadID); err != nil {
+			// 会话最近使用的 thread 可能已被清理（如容器/rollout 重建）：
+			// 自动选中的 thread 恢复失败时回退新建，显式指定的 thread 仍按旧语义报错。
+			if isAutoThread(input) && isNoRolloutError(err) {
+				slog.Warn("auto-selected thread has no rollout, creating a new one",
+					"threadID", threadID, "error", err)
+				if input.Metadata != nil {
+					input.Metadata.SetThreadID("")
+				}
+				return a.startThread(ctx, clientObj, input)
+			}
 			return nil, fmt.Errorf("恢复 thread %s 失败: %w", threadID, err)
 		}
 		return thread, nil
 	}
+	return a.startThread(ctx, clientObj, input)
+}
 
+// isAutoThread 判断 thread_id 是否由上层从会话最近记录中自动选出。
+func isAutoThread(input *messages.InputMessage) bool {
+	return input != nil && input.Metadata != nil && input.Metadata.GetBool(messages.MetaDataAutoThread)
+}
+
+func isNoRolloutError(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), "no rollout found for thread id")
+}
+
+// startThread 新建一个 thread，并把新 thread ID 回写给上层会话层绑定。
+func (a *Agent) startThread(ctx context.Context, clientObj *client, input *messages.InputMessage) (*Thread, error) {
+	thread := clientObj.Thread()
+	thread.SubUnknowTurnEvent(a.unknownTurnEventHandler)
 	cfg := &rpcitem.ThreadConfig{
 		Model:          a.cfg.Model,
 		OpenAIBaseURL:  a.cfg.Provider.APIBaseURL,
@@ -696,12 +748,11 @@ func (a *Agent) InspectTurn(ctx context.Context, threadID, runTurnID string) (*c
 		return nil, errors.New("codex client is not initialized")
 	}
 	thread := clientObj.Thread()
+	thread.SubUnknowTurnEvent(a.unknownTurnEventHandler)
 	resumed, err := thread.ResumeWithThread(ctx, threadID)
 	if err != nil {
 		return nil, err
 	}
-	// 恢复只用于回读快照，后续续跑会重新 resume 并重新订阅
-	defer clientObj.UnSubScribeEvent(threadID)
 
 	var last *rpcitem.Turn
 	for i := len(resumed.Turns) - 1; i >= 0; i-- {

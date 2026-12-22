@@ -139,7 +139,9 @@ func (e *SessionExtension) BeforePrompt(ctx context.Context, state *common.Agent
 		// 没有显式指定 thread 时复用最近的有效 thread；显式指定时不再覆盖。
 		if thread := e.store.LastThread(ctx, state.SessionID, agent.AgentID()); thread != nil &&
 			!thread.IsDel && e.now().Sub(thread.LastUpdate) <= e.threadTTL {
-			ensureMeta(input).SetThreadID(thread.ThreadID)
+			meta := ensureMeta(input)
+			meta.SetThreadID(thread.ThreadID)
+			meta.SetValue(messages.MetaDataAutoThread, true)
 		}
 	}
 	// 本轮 thread 已知时立即落库，保证进程在 Prompt 中途崩溃后恢复扫描仍能拿到 thread_id。
@@ -178,7 +180,7 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 
 	// 保留旧 db.TurnEvent 的列语义：
 	// Type/Method/RawData 取自 codex 原始事件；TurnID 是首次问答的逻辑 turn ID，
-	// RunTurnID 是本次实际 app-server turn ID；非 codex 事件回退为 messages.Event JSON。
+	// RunTurnID 是本次实际 app-server turn ID。
 	eventType := string(event.Type)
 	method := ""
 	rawData := string(raw)
@@ -198,37 +200,41 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 	dbCtx := context.WithoutCancel(ctx)
 	binding := e.getBinding(state.ReqID)
 	turnID, runTurnID := resolveTurnIDs(state, event, binding)
-	if threadID != "" || turnID != "" || runTurnID != "" {
-		e.bindTurn(dbCtx, state.ReqID, threadID, turnID, runTurnID)
-	}
-	turnEventRunID := runTurnID
-	if turnEventRunID == "" {
-		turnEventRunID = turnID
-	}
 
-	eventID := stableEventID(state.ReqID, event)
-	if method != "" && turnEventRunID != "" {
-		if (method == string(rpcitem.ItemStarted) || method == string(rpcitem.ItemCompleted)) && event.EventID != "" {
-			eventID = stableLifecycleEventID(turnEventRunID, event.EventID, method)
-		} else {
-			eventID = stableRawEventID(turnEventRunID, method, rawData)
+	// 旧版 turn_events 只保存 codex 协议事件（Method 非空）；
+	// finished / error 等业务合成事件没有协议 method，不写 turn_events。
+	if method != "" {
+		if threadID != "" || turnID != "" || runTurnID != "" {
+			e.bindTurn(dbCtx, state.ReqID, threadID, turnID, runTurnID)
 		}
-	}
-	if err := e.store.TurnEventUpsert(dbCtx, &db.TurnEvent{
-		ID:         eventID,
-		ThreadID:   threadID,
-		TurnID:     turnID,
-		RunTurnID:  turnEventRunID,
-		Type:       eventType,
-		Method:     method,
-		RawData:    rawData,
-		CreateTime: e.now(),
-	}); err != nil {
-		slog.Warn("save turn event failed", "reqID", state.ReqID, "type", event.Type, "error", err)
-	}
-	if method == string(rpcitem.ItemCompleted) && turnEventRunID != "" {
-		if err := e.store.TurnEventDeleteByRun(dbCtx, turnEventRunID, rawDeltaEventMethods); err != nil {
-			slog.Warn("delete delta turn events failed", "runTurnID", turnEventRunID, "error", err)
+		turnEventRunID := runTurnID
+		if turnEventRunID == "" {
+			turnEventRunID = turnID
+		}
+		eventID := stableEventID(state.ReqID, event)
+		if turnEventRunID != "" {
+			if (method == string(rpcitem.ItemStarted) || method == string(rpcitem.ItemCompleted)) && event.EventID != "" {
+				eventID = stableLifecycleEventID(turnEventRunID, event.EventID, method)
+			} else {
+				eventID = stableRawEventID(turnEventRunID, method, rawData)
+			}
+		}
+		if err := e.store.TurnEventUpsert(dbCtx, &db.TurnEvent{
+			ID:         eventID,
+			ThreadID:   threadID,
+			TurnID:     turnID,
+			RunTurnID:  turnEventRunID,
+			Type:       eventType,
+			Method:     method,
+			RawData:    rawData,
+			CreateTime: e.now(),
+		}); err != nil {
+			slog.Warn("save turn event failed", "reqID", state.ReqID, "type", event.Type, "error", err)
+		}
+		if method == string(rpcitem.ItemCompleted) && turnEventRunID != "" {
+			if err := e.store.TurnEventDeleteByRun(dbCtx, turnEventRunID, rawDeltaEventMethods); err != nil {
+				slog.Warn("delete delta turn events failed", "runTurnID", turnEventRunID, "error", err)
+			}
 		}
 	}
 
@@ -249,6 +255,58 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 			}
 		}
 	}
+}
+
+// ResolveUnknownTurnState 从会话/轮次记录重建非运行中轮次的消息状态。
+// 重启后 app-server 仍在执行的旧 turn、或 turn 结束后迟到的事件走这里：
+// 逻辑 TurnID 先查 session_turns.turn_id；查不到时再用 RunTurnID 从 turn_events 反查逻辑 ID。
+func (e *SessionExtension) ResolveUnknownTurnState(turnID, runTurnID string) *common.AgentMessage {
+	if e == nil || e.store == nil {
+		return nil
+	}
+	ctx := context.Background()
+	turn := e.store.TurnQueryByID(ctx, turnID)
+	// 事件里的“逻辑 TurnID”可能只是未建立映射的 RunTurnID，查不到时统一用 RunTurnID 反查。
+	if turn == nil && runTurnID != "" {
+		rows, err := e.store.TurnEventList(ctx, db.TurnEventQuery{
+			RunTurnIDs: []string{runTurnID},
+			Limit:      1,
+		})
+		if err == nil && len(rows) > 0 && rows[0].TurnID != "" {
+			turn = e.store.TurnQueryByID(ctx, rows[0].TurnID)
+		}
+	}
+	if turn == nil {
+		return nil
+	}
+	session := e.store.SessionQueryByID(ctx, turn.SessionID)
+	if session == nil {
+		return nil
+	}
+	input := &messages.InputMessage{
+		ID:      turn.ReqID,
+		Content: turn.Question,
+		Sender: &messages.Sender{
+			Session:   turn.SessionID,
+			Channel:   session.Channel,
+			AccountID: session.AccountID,
+			ChatID:    session.ChatID,
+			SenderID:  session.UserID,
+		},
+		Metadata:  messages.NewMetaData(),
+		Timestamp: time.Now(),
+	}
+	if turn.ThreadID != "" {
+		input.Metadata.SetThreadID(turn.ThreadID)
+	}
+	input.Metadata.SetValue("codex_root_turn_id", turn.TurnID)
+	if turn.RunTurnID != "" {
+		input.Metadata.SetValue("codex_turn_id", turn.RunTurnID)
+	}
+	if d := delegationOfRow(*turn); d != nil {
+		input.Delegation = d
+	}
+	return common.NewAgentMessage(input)
 }
 
 // RecordRawEvent 按旧版 clientEvent 语义持久化所有原始 codex 协议事件。
@@ -323,13 +381,18 @@ func (e *SessionExtension) AfterPrompt(ctx context.Context, state *common.AgentM
 	answer := state.LastMessage()
 	status := db.RecoveryStatusCompleted
 	lastErr := ""
-	if err != nil {
+	// 中断优先于 err：Stop 强制退出时 Prompt 会同时置 Interrupted 并返回 errAgentStopping，
+	// 语义上仍是 interrupted（重启后自动续跑），不能记成 failed。
+	if state.Interrupted {
+		status = db.RecoveryStatusInterrupted
+		if err != nil {
+			answer = "错误：" + err.Error()
+			lastErr = err.Error()
+		}
+	} else if err != nil {
 		answer = "错误：" + err.Error()
 		status = db.RecoveryStatusFailed
 		lastErr = err.Error()
-	} else if state.Interrupted {
-		// turn 被中断（用户取消、Stop 中断）：不是失败，但也不是正常完成
-		status = db.RecoveryStatusInterrupted
 	}
 	completedAt := now
 	turn := &db.SessionTurn{

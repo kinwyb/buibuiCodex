@@ -37,7 +37,8 @@ type fakeAgent struct {
 	initCalls int
 	initErr   error
 
-	prompted chan *common.AgentMessage
+	prompted        chan *common.AgentMessage
+	unknownResolver common.UnknownTurnStateResolver
 }
 
 func newFakeAgent(id string) *fakeAgent {
@@ -48,6 +49,22 @@ func newFakeAgent(id string) *fakeAgent {
 }
 
 func (a *fakeAgent) AgentID() string { return a.id }
+
+func (a *fakeAgent) SetUnknownTurnStateResolver(resolver common.UnknownTurnStateResolver) {
+	a.mu.Lock()
+	a.unknownResolver = resolver
+	a.mu.Unlock()
+}
+
+func (a *fakeAgent) resolveUnknownTurnState(turnID, runTurnID string) *common.AgentMessage {
+	a.mu.Lock()
+	resolver := a.unknownResolver
+	a.mu.Unlock()
+	if resolver == nil {
+		return nil
+	}
+	return resolver(turnID, runTurnID)
+}
 
 func (a *fakeAgent) Init() error {
 	a.mu.Lock()

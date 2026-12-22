@@ -28,11 +28,17 @@ func TestExtensionsIntegrateWithManager(t *testing.T) {
 		start.Type = messages.EventMessageStart
 		start.EventID = "item-1"
 		start.Message = &messages.Message{Role: messages.RoleAssistant}
+		start.Metadata.SetValue("codex_event_type", "notification")
+		start.Metadata.SetValue("codex_event_method", "item/started")
+		start.Metadata.SetValue("codex_raw_data", `{"threadId":"th-new","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":""}}`)
 		state.EventHandler(start)
 		done := state.BuildEvent()
 		done.Type = messages.EventMessageCompleted
 		done.EventID = "item-1"
 		done.Message = &messages.Message{Role: messages.RoleAssistant, Content: "新回答"}
+		done.Metadata.SetValue("codex_event_type", "notification")
+		done.Metadata.SetValue("codex_event_method", "item/completed")
+		done.Metadata.SetValue("codex_raw_data", `{"threadId":"th-new","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":"新回答"}}`)
 		state.EventHandler(done)
 		state.AddNewMessage(done.Message)
 		return nil
@@ -85,13 +91,13 @@ func TestExtensionsIntegrateWithManager(t *testing.T) {
 		t.Fatalf("会话未保存: %+v", s)
 	}
 	events, err := store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-1"}})
-	if err != nil || len(events) != 3 {
-		t.Fatalf("事件落库不符: %+v err=%v", events, err)
+	if err != nil || len(events) != 2 {
+		t.Fatalf("事件落库不符（finished 等业务合成事件不写 turn_events）: %+v err=%v", events, err)
 	}
-	wantTypes := []string{"message_start", "message_completed", "finished"}
+	wantMethods := []string{"item/started", "item/completed"}
 	for i, event := range events {
 		if event.ThreadID != "th-new" || event.TurnID != "turn-1" ||
-			event.RunTurnID != "run-1" || event.Type != wantTypes[i] {
+			event.RunTurnID != "run-1" || event.Type != "notification" || event.Method != wantMethods[i] {
 			t.Fatalf("事件记录不符: %+v", event)
 		}
 	}

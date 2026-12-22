@@ -52,6 +52,12 @@ type RawEventRecorder interface {
 	RecordRawEvent(event *common.RawEvent)
 }
 
+// UnknownTurnStateProvider 由能从历史记录重建非运行中轮次状态的扩展实现。
+// codex.Agent 收到无法路由到运行中 turn 的 thread 事件时，经 Manager 调用它拿回 state。
+type UnknownTurnStateProvider interface {
+	ResolveUnknownTurnState(turnID, runTurnID string) *common.AgentMessage
+}
+
 // Background 是扩展可选的后台生命周期窗口（如会话恢复扫描）。
 //
 // Manager.Start 时调用 Start 启动后台任务；Manager.Stop 时先调用 BeginStop

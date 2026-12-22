@@ -28,6 +28,31 @@ func (a *Agent) clientEvent(event *clientEvent) {
 	a.persistRawEvent(event)
 }
 
+// unknownTurnEventHandler 处理无法路由到运行中 turn 的 thread 事件（如重启后仍活跃的旧 turn、
+// turn 结束后迟到的事件）。上层按逻辑 TurnID 从历史记录重建 state，再走与正常 turn 相同的解析：
+// 动态工具会真正执行并回包，审批/提问会下发到用户，其余业务事件照常发布。
+func (a *Agent) unknownTurnEventHandler(event *clientEvent) {
+	if event == nil {
+		return
+	}
+	resolver := a.currentUnknownTurnStateResolver()
+	if resolver == nil {
+		return
+	}
+	logical := a.logicalTurnID(event)
+	if logical == "" {
+		logical = event.TurnID
+	}
+	state := resolver(logical, event.TurnID)
+	if state == nil {
+		slog.Warn("未知 turn 事件未匹配到会话",
+			"threadID", event.ThreadID, "runTurnID", event.TurnID, "logicalTurnID", logical,
+			"method", event.Method)
+		return
+	}
+	a.parseEvent(state, event)
+}
+
 // persistRawEvent 把所有原始 codex 协议事件交给上层落库通道。
 // 不依赖 turn/thread 订阅与业务事件映射，未知 turn、迟到事件和 error 通知也能落库。
 func (a *Agent) persistRawEvent(event *clientEvent) {

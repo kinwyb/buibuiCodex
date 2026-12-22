@@ -2,6 +2,7 @@ package internal
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -430,6 +431,103 @@ func TestManagerSetPathMapperAndAttachTools(t *testing.T) {
 			t.Fatalf("ui 工具组缺少 %s，实际 %v", want, ui)
 		}
 	}
+	cronTools := agent.toolNames["cron"]
+	if len(cronTools) != 3 {
+		t.Fatalf("cron 工具组应挂载 3 个工具，实际 %v", cronTools)
+	}
+	for _, want := range []string{"task_add", "task_list", "task_delete"} {
+		found := false
+		for _, name := range cronTools {
+			if name == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("cron 工具组缺少 %s，实际 %v", want, cronTools)
+		}
+	}
+}
+
+// 默认排队上限对齐旧版：单会话 32 条，超出直接回终态繁忙提示。
+func TestManagerDefaultWorkerLimitsRejectOverflow(t *testing.T) {
+	m, _ := newTestManager(t)
+	release := make(chan struct{})
+	agent := newFakeAgent("codex")
+	agent.promptFn = func(context.Context, *common.AgentMessage) error {
+		<-release
+		return nil
+	}
+	m.Agents().RegisterAgent(agent, true)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := m.Start(ctx); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer m.Stop()
+
+	sub, err := m.Bus().SubEvent()
+	if err != nil {
+		t.Fatalf("订阅事件失败: %v", err)
+	}
+	defer sub.Close()
+
+	push := func(reqID string) {
+		_ = m.Bus().PushInptMessage(ctx, &messages.InputMessage{
+			ID:      reqID,
+			Content: "排队测试",
+			Sender:  &messages.Sender{Session: "s-1", Channel: "ws", AccountID: "web", ChatID: "c-1", SenderID: "u-1"},
+		})
+	}
+	push("req-running")
+	select {
+	case <-agent.prompted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("首个请求未开始执行")
+	}
+	for i := 0; i < 33; i++ {
+		push(fmt.Sprintf("req-%d", i))
+	}
+
+	waitCtx, waitCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer waitCancel()
+	for {
+		event, ok := sub.Consume(waitCtx)
+		if !ok || event == nil {
+			t.Fatal("等待繁忙拒绝事件超时")
+		}
+		if event.Type == messages.EventError && event.Terminal {
+			if event.ReqID != "req-32" || event.Message.Content != "请求繁忙,请稍后再试" {
+				t.Fatalf("超限拒绝事件不符: %+v", event)
+			}
+			break
+		}
+	}
+	close(release)
+	waitForCondition(t, func() bool { return !m.Agents().IsSessionRunning("s-1") })
+}
+
+func TestManagerCronManagerStartsAndStopsWithManager(t *testing.T) {
+	m, _ := newTestManager(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := m.Start(ctx); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	task := &db.Task{Name: "日报", Enabled: true, Cron: "0 0 9 * * *", SessionID: "s-cron", Content: "生成日报"}
+	if err := m.CronManager().SaveTask(task); err != nil {
+		t.Fatalf("保存定时任务失败: %v", err)
+	}
+	if _, ok := m.CronManager().NextRun(task.ID); !ok {
+		t.Fatal("任务应已挂载调度")
+	}
+	if err := m.Stop(); err != nil {
+		t.Fatalf("Stop 失败: %v", err)
+	}
+	if _, ok := m.CronManager().NextRun(task.ID); ok {
+		t.Fatal("Manager.Stop 后不应保留定时任务调度")
+	}
 }
 
 func TestManagerAgentTmpDirs(t *testing.T) {
@@ -589,18 +687,24 @@ func TestManagerConvertsUIEventMessage(t *testing.T) {
 		got.Message.ToolCalls[0].Name != "ui_event" {
 		t.Fatalf("页面事件应转换成 ui_event 工具调用事件: %+v", got)
 	}
+	// turn_events 与旧版一致，只保存 codex 协议事件；纯业务事件不落这张表。
 	events, err := m.DB().Session().TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-ui"}})
 	if err != nil {
 		t.Fatalf("查询落库事件失败: %v", err)
 	}
-	found := false
-	for _, row := range events {
-		if strings.Contains(row.RawData, `"ui_event"`) {
-			found = true
-			break
+	if len(events) != 0 {
+		t.Fatalf("无 codex method 的业务事件不应写 turn_events: %+v", events)
+	}
+}
+
+func waitForCondition(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
 		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if !found {
-		t.Fatalf("落库事件应保存转换后的 ui_event 形态: %+v", events)
-	}
+	t.Fatal("等待条件超时")
 }

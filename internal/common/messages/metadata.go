@@ -12,6 +12,9 @@ const (
 	// MetaDataThreadID 指定要恢复的历史 thread。
 	// 仅作为内部的投递提示，agent 读取后会直接在对应 thread 下开始新 turn。
 	MetaDataThreadID = "thread_id"
+	// MetaDataAutoThread 标记 thread_id 来自会话最近一次记录（不是调用方显式指定）。
+	// codex.Agent 恢复失败且无 rollout 时，只有这类 thread 允许回退新建。
+	MetaDataAutoThread = "auto_thread"
 	// MetaDataNoHistory 为 true 时不向新 thread 注入历史摘要
 	MetaDataNoHistory = "no_history"
 	// MetaDataLocale 指定本轮回复语言（如 en-US），agent 会注入一条本轮语言指令

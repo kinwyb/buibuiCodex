@@ -146,6 +146,50 @@ func (m *Manager) RegisterAgent(agent common.IAgent, isDefault bool) {
 	}
 	m.mu.Unlock()
 	agent.SetRawEventHandler(m.RecordRawEvent)
+	if setter, ok := agent.(common.UnknownTurnStateResolverSetter); ok {
+		setter.SetUnknownTurnStateResolver(func(turnID, runTurnID string) *common.AgentMessage {
+			return m.resolveUnknownTurnState(agent, turnID, runTurnID)
+		})
+	}
+}
+
+// resolveUnknownTurnState 让扩展从历史记录重建未知 turn 的消息状态，并接上统一事件出口。
+func (m *Manager) resolveUnknownTurnState(agent common.IAgent, turnID, runTurnID string) *common.AgentMessage {
+	var state *common.AgentMessage
+	for _, ext := range m.extensions() {
+		provider, ok := ext.(UnknownTurnStateProvider)
+		if !ok {
+			continue
+		}
+		if state = provider.ResolveUnknownTurnState(turnID, runTurnID); state != nil {
+			break
+		}
+	}
+	if state == nil {
+		return nil
+	}
+	if state.Input != nil && agent != nil {
+		state.Input.AgentName = agent.AgentID()
+	}
+	// 未知 turn 不在运行态，审批/提问/取消仍要按发起它的 agent 路由。
+	if agent != nil && state.SessionID != "" {
+		m.TrackSessionAgent(state.SessionID, agent)
+	}
+	ctx := m.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var seq atomic.Int64
+	state.EventHandler = func(event *messages.Event) {
+		if event == nil {
+			return
+		}
+		if event.Type != "" {
+			event.ChunkIndex = int(seq.Add(1))
+		}
+		m.EmitEvent(ctx, state, agent, event)
+	}
+	return state
 }
 
 // RecordRawEvent 把 agent 的原始协议事件分发给实现 RawEventRecorder 的扩展。
@@ -279,17 +323,20 @@ func (m *Manager) Start(ctx context.Context) error {
 	if m.bus == nil {
 		return errors.New("message bus is required")
 	}
+	// 先建立运行上下文：agent 初始化期间就可能收到协议事件，未知 turn 处理器需要它。
+	m.ctx, m.cancel = context.WithCancel(ctx)
 	// 先初始化所有 agent，确保后续恢复扫描/对账一定能拿到 app-server 客户端。
 	for id, agent := range m.snapshotAgents() {
 		if err := agent.Init(); err != nil {
+			m.cancel()
 			return fmt.Errorf("init agent %s: %w", id, err)
 		}
 	}
 	sub, err := m.bus.SubInputMessage()
 	if err != nil {
+		m.cancel()
 		return err
 	}
-	m.ctx, m.cancel = context.WithCancel(ctx)
 	m.sub = sub
 	m.stopping.Store(false)
 	m.worker = common.NewWorker[*common.AgentMessage](m.process, common.WithWorkerLimits(m.workerLimits))

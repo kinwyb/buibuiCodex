@@ -69,6 +69,45 @@ func TestHistoryExtensionInjectsHistoryForNewThread(t *testing.T) {
 	}
 }
 
+type workspaceAgent struct {
+	*fakeAgent
+	workspace string
+}
+
+func (a *workspaceAgent) WorkSpace() string { return a.workspace }
+
+// 未显式配置 CodexRoot 时，按 agent 工作区推导 <WorkSpace>/root。
+func TestHistoryExtensionResolvesPerAgentWorkspaceRoot(t *testing.T) {
+	ctx := context.Background()
+	store := newTestSessionDB(t)
+	workspace := t.TempDir()
+	now := time.Now()
+	sessionDir := filepath.Join(workspace, "root", "sessions",
+		fmt.Sprintf("%d/%02d/%02d", now.Year(), int(now.Month()), now.Day()))
+	if err := os.MkdirAll(sessionDir, 0755); err != nil {
+		t.Fatalf("创建 session 目录失败: %v", err)
+	}
+	line := `{"type":"response_item","payload":{"type":"message","role":"user","turn_id":"turn-1","content":[{"type":"input_text","text":"旧问题"}]}}`
+	if err := os.WriteFile(filepath.Join(sessionDir, "rollout-th-1.jsonl"), []byte(line), 0644); err != nil {
+		t.Fatalf("写入会话文件失败: %v", err)
+	}
+	if err := store.ThreadSave(ctx, &db.SessionThread{
+		ThreadID: "th-1", SessionID: "s-1", Agent: "codex", CreateTime: now, LastUpdate: now,
+	}); err != nil {
+		t.Fatalf("保存 thread 失败: %v", err)
+	}
+
+	ext := NewHistoryExtension("", store, 5)
+	state := newTestState("req-1", "s-1", "继续")
+	agent := &workspaceAgent{fakeAgent: &fakeAgent{id: "codex"}, workspace: workspace}
+	if err := ext.BeforePrompt(ctx, state, agent); err != nil {
+		t.Fatalf("BeforePrompt 失败: %v", err)
+	}
+	if !strings.Contains(state.Input.Content, "User: 旧问题") {
+		t.Fatalf("应按 agent 工作区读取历史: %q", state.Input.Content)
+	}
+}
+
 func TestHistoryExtensionSkipsWhenThreadBoundOrNoHistory(t *testing.T) {
 	ctx := context.Background()
 	store, root := setupHistoryFixture(t)

@@ -87,6 +87,15 @@ func (m *MCPConfig) Merge(s *MCPConfig) {
 	}
 }
 
+// UnknownTurnStateResolver 根据事件中的逻辑 TurnID 与实际 RunTurnID 重建非运行中轮次的消息状态。
+// 返回 nil 表示找不到对应轮次，协议事件只保留原始落库，不产生业务输出。
+type UnknownTurnStateResolver func(turnID, runTurnID string) *AgentMessage
+
+// UnknownTurnStateResolverSetter 由需要处理未知 turn 事件的 agent 实现（如 codex.Agent）。
+type UnknownTurnStateResolverSetter interface {
+	SetUnknownTurnStateResolver(resolver UnknownTurnStateResolver)
+}
+
 type IAgent interface {
 	// AgentID 返回agentID
 	AgentID() string
