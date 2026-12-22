@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
-	"github.com/kinwyb/buibuiCodex/decision"
+	"github.com/kinwyb/buibuiCodex/internal/decision"
 )
 
 // 界面操作码，与 protocol.UIRequestData.Op 对应

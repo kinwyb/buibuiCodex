@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"github.com/kinwyb/buibuiCodex/decision"
+	"github.com/kinwyb/buibuiCodex/internal/decision"
 )
 
 // stubTransport 按问题类型返回固定答案，让示例离线可跑且输出确定。

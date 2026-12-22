@@ -10,7 +10,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/ws/command"
 	"github.com/kinwyb/buibuiCodex/core/ws/preflow"
-	"github.com/kinwyb/buibuiCodex/decision"
+	"github.com/kinwyb/buibuiCodex/internal/decision"
 )
 
 // newPreflow 创建前置路由器。未启用或决策模型配置不全时返回 nil，
