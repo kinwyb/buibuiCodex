@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/api"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/credentials"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/logbook"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/runtime"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/settings"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/views"
@@ -148,7 +149,7 @@ func waitFor(t *testing.T, cond func() bool) {
 func newTestApp() (*app, *fakeCredStore, *fakeSettingsStore) {
 	creds := &fakeCredStore{}
 	settingsStore := &fakeSettingsStore{}
-	return newApp(creds, settingsStore, "/tmp/buibui-local-agent-test", ""), creds, settingsStore
+	return newApp(creds, settingsStore, "/tmp/buibui-local-agent-test", "", logbook.New(500)), creds, settingsStore
 }
 
 func fillLogin(a *app, client *fakeLoginClient) {
@@ -465,6 +466,38 @@ func TestMainPageSwitchesBetweenAgentAndTwin(t *testing.T) {
 	tt.Frame()
 	if a.page != views.PageAgent || !tt.HasText("Agent Profile") {
 		t.Fatalf("切回 Agent 配置页失败 page=%q texts=%q", a.page, tt.Texts())
+	}
+}
+
+func TestLogPageShowsLogsAndClear(t *testing.T) {
+	a, _, _ := newTestApp()
+	fillLogin(a, &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001"}})
+	tt := ui.NewTester(a.view, 900, 1400)
+	loginThroughUI(t, tt, a)
+
+	_, _ = a.logs.Write([]byte("2026/12/23 14:00:00 INFO turn.start reqID=req-1 content=你好\n"))
+	_, _ = a.logs.Write([]byte("2026/12/23 14:00:01 WARN turn.completed reqID=req-1 error=boom\n"))
+
+	tt.Frame()
+	if err := tt.Click("日志"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.page != views.PageLog {
+		t.Fatalf("应切到日志页 page=%q", a.page)
+	}
+	for _, text := range []string{"turn.start", "turn.completed", "INFO", "WARN"} {
+		if !tt.HasText(text) {
+			t.Fatalf("日志页缺少 %q; texts=%q", text, tt.Texts())
+		}
+	}
+
+	if err := tt.Click("清空日志"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("暂无日志") {
+		t.Fatalf("清空后应显示空态，texts=%q", tt.Texts())
 	}
 }
 

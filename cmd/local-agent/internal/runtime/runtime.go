@@ -231,6 +231,7 @@ func (r *Runtime) Connect(parent context.Context) error {
 		cancel()
 		return errors.New("没有启用的本机 agent profile")
 	}
+	r.log.Info("连接服务端", "profiles", len(helloAgents), "runner", cfg.RunnerEnabled)
 
 	wsURL, err := r.api.AgentWSURL(r.opts.Token)
 	if err != nil {
@@ -283,6 +284,7 @@ func (r *Runtime) Connect(parent context.Context) error {
 
 // Disconnect 断开连接并停止全部 driver。
 func (r *Runtime) Disconnect() {
+	r.log.Info("断开服务端连接")
 	r.mu.Lock()
 	cancel := r.connCancel
 	conn := r.conn
@@ -357,6 +359,12 @@ func (r *Runtime) OnHelloAck(ack *agentprotocol.HelloAck) {
 	r.state = State{Connected: true, Agents: agents}
 	r.mu.Unlock()
 
+	agentIDs := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		agentIDs = append(agentIDs, agent.AgentID)
+	}
+	r.log.Info("服务端握手完成", "agents", agentIDs)
+
 	for _, binding := range ack.Agents {
 		r.registerServerTools(binding)
 	}
@@ -376,6 +384,11 @@ func (r *Runtime) registerServerTools(binding agentprotocol.AgentBinding) {
 	r.profiles[binding.Profile] = entry
 	drv := entry.drv
 	r.mu.Unlock()
+	toolNames := make([]string, 0, len(binding.Tools))
+	for _, tool := range binding.Tools {
+		toolNames = append(toolNames, tool.Name)
+	}
+	r.log.Info("注册服务端工具", "profile", binding.Profile, "agentID", binding.AgentID, "tools", toolNames)
 	drv.SetServerTools(binding.Tools, r)
 }
 
@@ -398,6 +411,7 @@ func (r *Runtime) OnTurnSteer(env *agentprotocol.Envelope, data agentprotocol.Tu
 	if entry == nil {
 		return
 	}
+	r.log.Info("turn.steer", "reqID", env.ReqID, "content", oneLine(data.Content, 200))
 	if err := entry.drv.Steer(context.Background(), env.ReqID, data.Content); err != nil {
 		r.log.Warn("steer failed", "reqID", env.ReqID, "error", err)
 	}
@@ -408,6 +422,7 @@ func (r *Runtime) OnTurnCancel(env *agentprotocol.Envelope) {
 	if entry == nil {
 		return
 	}
+	r.log.Info("turn.cancel", "reqID", env.ReqID)
 	if err := entry.drv.Cancel(context.Background(), env.ReqID); err != nil {
 		r.log.Warn("cancel failed", "reqID", env.ReqID, "error", err)
 	}
@@ -419,6 +434,7 @@ func (r *Runtime) OnApprovalRespond(env *agentprotocol.Envelope, data agentproto
 		return
 	}
 	decision := messages.ApprovalDecision(data.Decision)
+	r.log.Info("approval.respond", "reqID", env.ReqID, "requestID", data.RequestID, "decision", data.Decision)
 	if err := entry.drv.Approve(requestIDValue(data.RequestID), decision); err != nil {
 		r.log.Warn("approval respond failed", "reqID", env.ReqID, "error", err)
 	}
@@ -429,6 +445,8 @@ func (r *Runtime) OnUserInputRespond(env *agentprotocol.Envelope, data agentprot
 	if entry == nil {
 		return
 	}
+	r.log.Info("user_input.respond", "reqID", env.ReqID, "requestID", data.RequestID,
+		"answers", oneLine(compactJSON(data.Answers), 200))
 	if err := entry.drv.AnswerUserInput(requestIDValue(data.RequestID), data.Answers); err != nil {
 		r.log.Warn("user input respond failed", "reqID", env.ReqID, "error", err)
 	}
@@ -457,6 +475,7 @@ func (r *Runtime) OnExecutorOpen(_ *agentprotocol.Envelope, data agentprotocol.E
 		r.log.Warn("executor.open ignored: 数字分身未启用", "mode", data.Mode)
 		return
 	}
+	r.log.Info("executor.open", "viewerID", data.ViewerID, "mode", data.Mode)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), twinOpenTimeout)
 		defer cancel()
@@ -478,6 +497,7 @@ func (r *Runtime) OnExecutorClose(_ *agentprotocol.Envelope, data agentprotocol.
 	if twin == nil {
 		return
 	}
+	r.log.Info("executor.close", "reason", data.Reason)
 	ctx, cancel := context.WithTimeout(context.Background(), twinCloseTimeout)
 	defer cancel()
 	if err := twin.Close(ctx); err != nil {
@@ -569,6 +589,7 @@ func (r *Runtime) runTurn(entry *driverEntry, env *agentprotocol.Envelope, data 
 		defer cleanup()
 	}
 	if err != nil {
+		r.log.Warn("turn.failed", "reqID", env.ReqID, "error", fmt.Errorf("下载附件失败: %w", err))
 		if conn := r.currentConn(); conn != nil {
 			_ = conn.SendTurnCompleted(env.AgentID, env.ReqID, fmt.Errorf("下载附件失败: %w", err))
 		}
@@ -589,6 +610,7 @@ func (r *Runtime) runTurn(entry *driverEntry, env *agentprotocol.Envelope, data 
 		if ev == nil {
 			return
 		}
+		logTurnEvent(r.log, env.ReqID, ev)
 		conn := r.currentConn()
 		if conn == nil {
 			return
@@ -597,7 +619,21 @@ func (r *Runtime) runTurn(entry *driverEntry, env *agentprotocol.Envelope, data 
 			r.log.Warn("send turn event failed", "reqID", env.ReqID, "error", err)
 		}
 	}
+	r.log.Info("turn.start",
+		"reqID", env.ReqID,
+		"agentID", env.AgentID,
+		"sessionID", data.SessionID,
+		"threadID", data.ThreadID,
+		"content", oneLine(data.Content, 200),
+		"media", len(data.Media),
+		"skills", skillNames(skills),
+	)
 	err = entry.drv.StartTurn(turnCtx, req, emit)
+	if err != nil {
+		r.log.Warn("turn.completed", "reqID", env.ReqID, "error", err)
+	} else {
+		r.log.Info("turn.completed", "reqID", env.ReqID)
+	}
 	if conn := r.currentConn(); conn != nil {
 		if sendErr := conn.SendTurnCompleted(env.AgentID, env.ReqID, err); sendErr != nil {
 			r.log.Warn("send turn completed failed", "reqID", env.ReqID, "error", sendErr)
@@ -643,7 +679,16 @@ func (r *Runtime) downloadMedia(ctx context.Context, reqID string, refs []agentp
 }
 
 // CallTool 实现 driver.ToolInvoker：调用服务端动态工具并等待 tool.result。
-func (r *Runtime) CallTool(ctx context.Context, reqID, name string, args map[string]any) (string, error) {
+func (r *Runtime) CallTool(ctx context.Context, reqID, name string, args map[string]any) (result string, err error) {
+	r.log.Info("tool.call", "reqID", reqID, "name", name, "args", oneLine(compactJSON(args), 200))
+	defer func() {
+		if err != nil {
+			r.log.Warn("tool.result", "reqID", reqID, "name", name, "error", err)
+			return
+		}
+		r.log.Info("tool.result", "reqID", reqID, "name", name, "result", oneLine(result, 200))
+	}()
+
 	r.runMu.Lock()
 	turn := r.turns[reqID]
 	r.runMu.Unlock()

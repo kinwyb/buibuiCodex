@@ -2,9 +2,11 @@ package runtime
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +19,23 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
+
+type logBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
 
 type fakeDriver struct {
 	mu         sync.Mutex
@@ -187,12 +206,14 @@ func TestRuntimeHandlesTurnMediaSkillsAndToolCall(t *testing.T) {
 		return nil
 	}
 
+	logs := &logBuffer{}
 	rt := New(Options{
 		BaseURL:  server.URL,
 		Token:    "tk-1",
 		UserID:   "u1",
 		Settings: settings.Settings{DefaultProfile: "codex", Profiles: []settings.Profile{{ID: "codex", Name: "本机 Codex", Driver: "codex", Enabled: true}}},
 		FilesDir: t.TempDir(),
+		Logger:   slog.New(slog.NewTextHandler(logs, nil)),
 		NewDriver: func(settings.Profile, driver.UploadFunc) (driver.Driver, error) {
 			return fake, nil
 		},
@@ -240,6 +261,15 @@ func TestRuntimeHandlesTurnMediaSkillsAndToolCall(t *testing.T) {
 	}
 	if toolErr != nil || toolResult != "tool-result" {
 		t.Fatalf("tool call = %q err=%v", toolResult, toolErr)
+	}
+	out := logs.String()
+	for _, want := range []string{"turn.start", "tool.call", "tool.result", "turn.completed", "服务端握手完成"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("运行日志缺少 %q: %s", want, out)
+		}
+	}
+	if strings.Contains(out, "type=message_delta") {
+		t.Fatalf("增量事件不应写入运行日志: %s", out)
 	}
 }
 

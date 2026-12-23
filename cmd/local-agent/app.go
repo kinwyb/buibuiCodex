@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/api"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/credentials"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/logbook"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/runtime"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/settings"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/views"
@@ -37,6 +38,7 @@ type app struct {
 	settingsStore settings.Store
 	filesDir      string
 	skillDir      string
+	logs          *logbook.Book
 
 	// 登录输入由界面直接绑定（UI 线程），提交时取快照。
 	serverURL string
@@ -69,12 +71,13 @@ type app struct {
 	pickFile func(title, defaultPath string, directory bool, onPick func(path string))
 }
 
-func newApp(creds credentials.Store, cfgStore settings.Store, filesDir, skillDir string) *app {
+func newApp(creds credentials.Store, cfgStore settings.Store, filesDir, skillDir string, logs *logbook.Book) *app {
 	a := &app{
 		creds:         creds,
 		settingsStore: cfgStore,
 		filesDir:      filesDir,
 		skillDir:      skillDir,
+		logs:          logs,
 		serverURL:     defaultServerURL,
 		page:          views.PageAgent,
 		newClient: func(baseURL string) loginClient {
@@ -160,6 +163,16 @@ func (a *app) view(c *ui.Context) {
 	if len(a.cfg.Profiles) > 0 && a.selected >= 0 && a.selected < len(a.cfg.Profiles) {
 		profile = &a.draft
 	}
+	var logs []views.LogEntry
+	if a.page == views.PageLog && a.logs != nil {
+		for _, entry := range a.logs.Entries() {
+			logs = append(logs, views.LogEntry{
+				Time:  entry.Time.Format("15:04:05.000"),
+				Level: entry.Level,
+				Text:  entry.Text,
+			})
+		}
+	}
 	views.RenderMain(c, views.MainState{
 		Session:        sess,
 		Page:           a.page,
@@ -168,6 +181,7 @@ func (a *app) view(c *ui.Context) {
 		Profile:        profile,
 		Twin:           &a.cfg,
 		ConnState:      conn,
+		Logs:           logs,
 		Error:          errText,
 		Notice:         notice,
 		EditingEnabled: !conn.Connecting && !conn.Connected,
@@ -183,6 +197,7 @@ func (a *app) view(c *ui.Context) {
 		BrowseBrowser: a.browseBrowser,
 		Connect:       a.connect,
 		Disconnect:    a.disconnect,
+		ClearLogs:     a.clearLogs,
 	})
 }
 
@@ -300,6 +315,14 @@ func (a *app) setPage(page views.Page) {
 	}
 	a.page = page
 	a.clearNotice()
+	a.invalidate()
+}
+
+func (a *app) clearLogs() {
+	if a.logs == nil {
+		return
+	}
+	a.logs.Clear()
 	a.invalidate()
 }
 

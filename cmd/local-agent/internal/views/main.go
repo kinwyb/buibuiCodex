@@ -12,6 +12,7 @@ type Page string
 const (
 	PageAgent Page = "agent" // Agent 配置
 	PageTwin  Page = "twin"  // 数字分身配置
+	PageLog   Page = "log"   // 运行日志
 )
 
 // MainState 登录后主界面的渲染状态。
@@ -25,6 +26,7 @@ type MainState struct {
 	// Twin 数字分身 runner 配置，直接指向 app 的 settings.Settings 供表单绑定
 	Twin           *settings.Settings
 	ConnState      runtime.State
+	Logs           []LogEntry // 日志页展示的日志（时间正序，最新在末尾）
 	Error          string
 	Notice         string
 	EditingEnabled bool
@@ -43,6 +45,7 @@ type MainActions struct {
 	BrowseBrowser func()
 	Connect       func()
 	Disconnect    func()
+	ClearLogs     func()
 }
 
 // RenderMain 渲染登录后的主界面：左侧导航 + 右侧配置页。
@@ -55,11 +58,14 @@ func RenderMain(c *ui.Context, s MainState, actions MainActions) {
 			renderBanners(c, s)
 			ui.Scroll(c).FillWidth().Grow(1).Children(func() {
 				ui.Column(c).FillWidth().Padding(26, 30).Gap(20).Children(func() {
-					if s.Page == PageTwin {
+					switch s.Page {
+					case PageTwin:
 						renderTwinPage(c, s, actions)
-						return
+					case PageLog:
+						renderLogPage(c, s, actions)
+					default:
+						renderAgentPage(c, s, actions)
 					}
-					renderAgentPage(c, s, actions)
 				})
 			})
 		})
@@ -80,6 +86,9 @@ func renderSidebar(c *ui.Context, s MainState, actions MainActions) {
 				ui.SidebarItem(c, string(PageAgent), iconAgent, "Agent 配置")
 				ui.SidebarItem(c, string(PageTwin), iconTwin, "数字分身")
 			})
+			ui.SidebarSection(c, "诊断", nil, func() {
+				ui.SidebarItem(c, string(PageLog), iconLog, "日志")
+			})
 		}).Grow(1).Label("配置模块")
 		if nav.Changed() && actions.SetPage != nil {
 			actions.SetPage(Page(selected))
@@ -94,18 +103,27 @@ func renderSidebar(c *ui.Context, s MainState, actions MainActions) {
 func renderToolbar(c *ui.Context, s MainState, actions MainActions) {
 	t := c.Theme()
 	title, desc := "Agent 配置", "管理本机执行 agent 的 Profile"
-	if s.Page == PageTwin {
+	switch s.Page {
+	case PageTwin:
 		title, desc = "数字分身", "没有在线 Web 执行器时由本机拉起页面执行器"
+	case PageLog:
+		title, desc = "日志", "本机 agent 事件与运行日志，最新在上"
 	}
 	ui.Toolbar(c, func() {
 		ui.Text(c, title).Bold()
 		ui.Text(c, "·").TextColor(t.TextMuted)
 		ui.Text(c, desc).TextColor(t.TextMuted)
 		ui.Spacer(c)
+		if s.Page == PageLog {
+			if ui.Button(c, "清空日志").Disabled(len(s.Logs) == 0).Clicked() && actions.ClearLogs != nil {
+				actions.ClearLogs()
+			}
+			return
+		}
 		if ui.Button(c, "保存配置").Disabled(!s.EditingEnabled).Clicked() && actions.SaveSettings != nil {
 			actions.SaveSettings()
 		}
-	}).FillWidth().Padding(8, 18).Label("配置操作")
+	}).FillWidth().Padding(8, 18).Label("页面操作")
 }
 
 func renderBanners(c *ui.Context, s MainState) {

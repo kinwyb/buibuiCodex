@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/credentials"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/logbook"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/settings"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/skill"
 )
@@ -44,11 +45,15 @@ func main() {
 	if dataDir == "" {
 		dataDir = "."
 	}
-	// GUI（Finder/open）启动时没有终端可看 stderr，日志同时落一份到数据目录，便于排查。
+	// 日志同时写入内存缓冲（界面「日志」页查看）、终端和数据目录下的文件，便于排查。
+	book := logbook.New(500)
+	writers := []io.Writer{os.Stderr, book}
+	// GUI（Finder/open）启动时没有终端可看 stderr，日志同时落一份到数据目录。
 	if f, err := os.OpenFile(filepath.Join(dataDir, "local-agent.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 		defer f.Close()
-		log.SetOutput(io.MultiWriter(os.Stderr, f))
+		writers = append(writers, f)
 	}
+	log.SetOutput(io.MultiWriter(writers...))
 
 	skillDir, err := skill.Ensure(filepath.Join(dataDir, "skills"))
 	if err != nil {
@@ -61,7 +66,9 @@ func main() {
 		settings.NewFileStore(settingsPath),
 		filepath.Join(dataDir, "tmp"),
 		skillDir,
+		book,
 	)
+	book.SetOnAppend(a.invalidate)
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.disconnect()
 	})
