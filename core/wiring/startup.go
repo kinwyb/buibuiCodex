@@ -1,4 +1,4 @@
-package main
+package wiring
 
 import (
 	"context"
@@ -11,7 +11,8 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
-type loadedRuntimeConfig struct {
+// LoadedRuntimeConfig 是启动阶段加载完成的运行时配置及其存储、管理服务。
+type LoadedRuntimeConfig struct {
 	Data            *db.Data
 	Config          *config.RuntimeConfig
 	Source          string
@@ -21,7 +22,8 @@ type loadedRuntimeConfig struct {
 	AdminAuthKey    []byte
 }
 
-func logLoadedRuntimeConfig(loaded *loadedRuntimeConfig) {
+// LogLoadedRuntimeConfig 记录运行时配置来源与版本状态。
+func LogLoadedRuntimeConfig(loaded *LoadedRuntimeConfig) {
 	slog.Info(
 		"runtime config loaded",
 		"source", loaded.Source,
@@ -30,11 +32,12 @@ func logLoadedRuntimeConfig(loaded *loadedRuntimeConfig) {
 	)
 }
 
-func loadRuntimeConfig(
+// LoadRuntimeConfig 按启动配置的来源（file/db）加载运行时配置，并准备管理服务所需密钥。
+func LoadRuntimeConfig(
 	ctx context.Context,
 	bootstrap *config.Config,
 	getenv func(string) string,
-) (*loadedRuntimeConfig, error) {
+) (*LoadedRuntimeConfig, error) {
 	if err := bootstrap.BootstrapConfig.Validate(); err != nil {
 		return nil, err
 	}
@@ -42,7 +45,7 @@ func loadRuntimeConfig(
 	if err != nil {
 		return nil, err
 	}
-	fail := func(err error) (*loadedRuntimeConfig, error) {
+	fail := func(err error) (*LoadedRuntimeConfig, error) {
 		data.Close()
 		return nil, err
 	}
@@ -76,7 +79,7 @@ func loadRuntimeConfig(
 		if err := bootstrap.RuntimeConfig.ValidateRuntime(); err != nil {
 			return fail(fmt.Errorf("validate file runtime config: %w", err))
 		}
-		return &loadedRuntimeConfig{
+		return &LoadedRuntimeConfig{
 			Data:          data,
 			Config:        &bootstrap.RuntimeConfig,
 			Source:        source,
@@ -90,7 +93,7 @@ func loadRuntimeConfig(
 		if err != nil {
 			return fail(fmt.Errorf("load active runtime config: %w", err))
 		}
-		return &loadedRuntimeConfig{
+		return &LoadedRuntimeConfig{
 			Data:            data,
 			Config:          runtime,
 			Source:          source,
@@ -105,7 +108,8 @@ func loadRuntimeConfig(
 	}
 }
 
-func startAdminServer(ctx context.Context, cfg *config.Config, loaded *loadedRuntimeConfig) (*adminapi.Server, error) {
+// StartAdminServer 在启用 admin_api 时启动管理接口。
+func StartAdminServer(ctx context.Context, cfg *config.Config, loaded *LoadedRuntimeConfig) (*adminapi.Server, error) {
 	if cfg.AdminAPI == nil || !cfg.AdminAPI.Enabled {
 		return nil, nil
 	}

@@ -1,4 +1,4 @@
-package main
+package wiring
 
 import (
 	coreconfig "github.com/kinwyb/buibuiCodex/core/config"
@@ -8,25 +8,32 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
-// uiAwareApprover 先认领界面动作审批，未命中再交给 agents.Manager（codex 自带审批）。
-type uiAwareApprover struct {
+// UIAwareApprover 先认领界面动作审批，未命中再交给 agents.Manager（codex 自带审批）。
+type UIAwareApprover struct {
 	agents *agents.Manager
 	gate   *tools.UIActionApprovalGate
 }
 
-func (a *uiAwareApprover) Approve(sessionID string, approvalID any, decision string) error {
+// NewUIAwareApprover 构造界面动作审批适配器。
+func NewUIAwareApprover(manager *agents.Manager, gate *tools.UIActionApprovalGate) *UIAwareApprover {
+	return &UIAwareApprover{agents: manager, gate: gate}
+}
+
+// Approve 先尝试界面动作审批，未命中交给 agents.Manager。
+func (a *UIAwareApprover) Approve(sessionID string, approvalID any, decision string) error {
 	if handled, err := a.gate.Resolve(sessionID, approvalID, decision); handled {
 		return err
 	}
 	return a.agents.Approve(sessionID, approvalID, messages.ApprovalDecision(decision))
 }
 
-func (a *uiAwareApprover) AnswerUserInput(sessionID string, requestID any, answers map[string][]string) error {
+// AnswerUserInput 转发结构化提问作答。
+func (a *UIAwareApprover) AnswerUserInput(sessionID string, requestID any, answers map[string][]string) error {
 	return a.agents.AnswerUserInput(sessionID, requestID, answers)
 }
 
-// agentConfigFromCore 把 core/config 的 agent 配置转换为 internal/agents 配置。
-func agentConfigFromCore(cfg *coreconfig.ManagerConfig) *agents.ManagerConfig {
+// AgentConfigFromCore 把 core/config 的 agent 配置转换为 internal/agents 配置。
+func AgentConfigFromCore(cfg *coreconfig.ManagerConfig) *agents.ManagerConfig {
 	if cfg == nil {
 		return nil
 	}

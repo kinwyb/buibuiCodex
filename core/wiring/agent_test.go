@@ -1,4 +1,4 @@
-package main
+package wiring
 
 import (
 	"testing"
@@ -39,7 +39,7 @@ func TestAgentConfigFromCoreMapsFields(t *testing.T) {
 		}},
 	}
 
-	got := agentConfigFromCore(cfg)
+	got := AgentConfigFromCore(cfg)
 	if got == nil {
 		t.Fatal("转换结果不应为 nil")
 	}
@@ -69,7 +69,7 @@ func TestAgentConfigFromCoreMapsFields(t *testing.T) {
 	if custom := agent.MCPProvider["custom"]; custom == nil || custom.Command != "custom-cmd" {
 		t.Fatalf("agent MCPProvider 未转换: %+v", agent.MCPProvider)
 	}
-	if agentConfigFromCore(nil) != nil {
+	if AgentConfigFromCore(nil) != nil {
 		t.Fatal("nil 配置应返回 nil")
 	}
 }

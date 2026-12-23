@@ -1,14 +1,17 @@
-package main
+package wiring
 
 import (
+	"fmt"
+
 	coreconfig "github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/internal/channel"
 	channelconfig "github.com/kinwyb/buibuiCodex/internal/channel/config"
+	"github.com/kinwyb/buibuiCodex/internal/channel/wxcom"
 )
 
-// channelConfigFromCore 把 core/config 的通道配置转换为 internal/channel 配置。
+// ChannelConfigFromCore 把 core/config 的通道配置转换为 internal/channel 配置。
 // 目前只有 wxcom 与 thread_bindings 进入 internal/channel，其余历史通道配置忽略。
-func channelConfigFromCore(cfg *coreconfig.ChannelsConfig) *channel.ChannelsConfig {
+func ChannelConfigFromCore(cfg *coreconfig.ChannelsConfig) *channel.ChannelsConfig {
 	if cfg == nil {
 		return nil
 	}
@@ -38,6 +41,31 @@ func channelConfigFromCore(cfg *coreconfig.ChannelsConfig) *channel.ChannelsConf
 		}
 	}
 	return out
+}
+
+// ReloadWxComDigitalTwinSwitches 重新读取文件配置，同步已注册 wxcom 账号的数字分身开关。
+// 启动时未注册的账号不会在运行中补建。
+func ReloadWxComDigitalTwinSwitches(cfgPath string, manager *channel.Manager) error {
+	cfg, err := coreconfig.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	if cfg.Channels == nil || cfg.Channels.WxCom == nil {
+		return nil
+	}
+	for accountID, accountCfg := range cfg.Channels.WxCom.Accounts {
+		channelName := string(wxcom.WxCom)
+		if accountID != "" {
+			channelName += ":" + accountID
+		}
+		if _, ok := manager.Get(channelName); !ok {
+			continue
+		}
+		if err := manager.SetDigitalTwinEnabled(channelName, accountCfg.DigitalTwinEnabled()); err != nil {
+			return fmt.Errorf("update %s digital twin switch: %w", channelName, err)
+		}
+	}
+	return nil
 }
 
 func channelThreadBindingsFromCore(bindings []coreconfig.ThreadBindingConfig) []channelconfig.ThreadBindingConfig {

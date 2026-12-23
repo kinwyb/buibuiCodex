@@ -1,4 +1,4 @@
-package main
+package wiring
 
 import (
 	"context"
@@ -12,9 +12,9 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 
-// registerWebDelegation 注册 Web 执行器；启用 twin_runner 时包装 runner 拉起链路。
+// RegisterWebDelegation 注册 Web 执行器；启用 twin_runner 时包装 runner 拉起链路。
 // 返回执行器恢复适配层，未启用 twin_runner 时仅复用在线执行器恢复。
-func registerWebDelegation(
+func RegisterWebDelegation(
 	bus *delegation.Bus,
 	web *ws.Server,
 	cfg *config.TwinRunnerConfig,

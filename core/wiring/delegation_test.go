@@ -1,4 +1,4 @@
-package main
+package wiring
 
 import (
 	"context"
@@ -44,8 +44,8 @@ func TestRegisterWebDelegationDisabledUsesWebServer(t *testing.T) {
 		return "token-u1", nil
 	})
 
-	if _, err := registerWebDelegation(bus, web, &config.TwinRunnerConfig{Enabled: false}, nil, tokens, discardSlog()); err != nil {
-		t.Fatalf("registerWebDelegation error = %v", err)
+	if _, err := RegisterWebDelegation(bus, web, &config.TwinRunnerConfig{Enabled: false}, nil, tokens, discardSlog()); err != nil {
+		t.Fatalf("RegisterWebDelegation error = %v", err)
 	}
 	_, err := bus.Delegate(context.Background(), &messages.DelegationRequest{
 		UserID:  "u1",
@@ -94,8 +94,8 @@ func TestRegisterWebDelegationEnabledUsesRunnerWrapper(t *testing.T) {
 		RequestTimeoutSeconds: 1,
 	}
 	client := twinrunner.NewClient(runner.URL, "runner-secret", time.Second)
-	if _, err := registerWebDelegation(delegationBus, web, cfg, client, tokens, discardSlog()); err != nil {
-		t.Fatalf("registerWebDelegation error = %v", err)
+	if _, err := RegisterWebDelegation(delegationBus, web, cfg, client, tokens, discardSlog()); err != nil {
+		t.Fatalf("RegisterWebDelegation error = %v", err)
 	}
 	if openCalls.Load() != 0 {
 		t.Fatalf("registration must not call runner open, got %d", openCalls.Load())

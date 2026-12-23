@@ -13,10 +13,9 @@ import (
 	"github.com/gookit/rotatefile"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/twinrunner"
+	"github.com/kinwyb/buibuiCodex/core/wiring"
 	"github.com/kinwyb/buibuiCodex/core/ws"
 	internalapp "github.com/kinwyb/buibuiCodex/internal"
-	"github.com/kinwyb/buibuiCodex/internal/channel"
-	"github.com/kinwyb/buibuiCodex/internal/channel/wxcom"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/mcp"
@@ -41,13 +40,13 @@ func main() {
 		return
 	}
 	initLog(cfg.Log)
-	loaded, err := loadRuntimeConfig(ctx, cfg, os.Getenv)
+	loaded, err := wiring.LoadRuntimeConfig(ctx, cfg, os.Getenv)
 	if err != nil {
 		slog.Error("load runtime config failed", "error", err)
 		return
 	}
-	logLoadedRuntimeConfig(loaded)
-	adminServer, err := startAdminServer(ctx, cfg, loaded)
+	wiring.LogLoadedRuntimeConfig(loaded)
+	adminServer, err := wiring.StartAdminServer(ctx, cfg, loaded)
 	if err != nil {
 		slog.Error("start admin API failed", "error", err)
 		return
@@ -99,7 +98,7 @@ func main() {
 	}
 	manager := internalapp.New(managerOpts)
 	defer manager.Stop()
-	err = manager.InitFromConfig(agentConfigFromCore(&runtimeCfg.ManagerConfig))
+	err = manager.InitFromConfig(wiring.AgentConfigFromCore(&runtimeCfg.ManagerConfig))
 	if err != nil {
 		slog.Error("register agents failed ", "error", err)
 		return
@@ -136,7 +135,7 @@ func main() {
 			Delegation:      runtimeCfg.Delegation,
 			Bus:             manager.Bus(),
 			Canceller:       manager.Agents(),
-			Approver:        &uiAwareApprover{agents: manager.Agents(), gate: manager.UIApproval()},
+			Approver:        wiring.NewUIAwareApprover(manager.Agents(), manager.UIApproval()),
 			Agents:          manager.Agents(),
 			Turns:           dataStorage.Session(),
 			DelegationTasks: manager.DelegationTasks(),
@@ -151,7 +150,7 @@ func main() {
 	}
 
 	if wsServer != nil {
-		resumer, regErr := registerWebDelegation(
+		resumer, regErr := wiring.RegisterWebDelegation(
 			manager.Delegation(), wsServer, runtimeCfg.TwinRunner, runnerClient, twinrunner.EDPTokenProvider(), slog.Default())
 		if regErr != nil {
 			slog.Error("register web delegation executor failed", "error", regErr)
@@ -160,12 +159,12 @@ func main() {
 		manager.SetDelegationResumer(resumer)
 	}
 
-	if err = manager.InitializeChannels(ctx, channelConfigFromCore(runtimeCfg.Channels)); err != nil {
+	if err = manager.InitializeChannels(ctx, wiring.ChannelConfigFromCore(runtimeCfg.Channels)); err != nil {
 		slog.Error("init channel failed", "error", err)
 		return
 	}
 	if adminServer != nil && hotRestartDigest != nil {
-		adminServer.SetHotApplier(newRuntimeHotApplier(
+		adminServer.SetHotApplier(wiring.NewRuntimeHotApplier(
 			loaded.RunningRevision,
 			hotRestartDigest,
 			hotConfigDigest,
@@ -217,37 +216,13 @@ func main() {
 			slog.Info("SIGHUP ignored in database runtime mode")
 			continue
 		}
-		if err := reloadWxComDigitalTwinSwitches(cfgPath, manager.Channels()); err != nil {
+		if err := wiring.ReloadWxComDigitalTwinSwitches(cfgPath, manager.Channels()); err != nil {
 			slog.Error("reload wxcom digital twin switches failed", "error", err)
 			continue
 		}
 		slog.Info("wxcom digital twin switches reloaded")
 	}
 	fmt.Println("\n正在安全关闭 Go 服务与 app-server 进程...")
-}
-
-func reloadWxComDigitalTwinSwitches(cfgPath string, manager *channel.Manager) error {
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		return err
-	}
-	if cfg.Channels == nil || cfg.Channels.WxCom == nil {
-		return nil
-	}
-	for accountID, accountCfg := range cfg.Channels.WxCom.Accounts {
-		channelName := string(wxcom.WxCom)
-		if accountID != "" {
-			channelName += ":" + accountID
-		}
-		if _, ok := manager.Get(channelName); !ok {
-			// 启动时未注册的账号无法在运行中补建，只能更新已存在账号。
-			continue
-		}
-		if err := manager.SetDigitalTwinEnabled(channelName, accountCfg.DigitalTwinEnabled()); err != nil {
-			return fmt.Errorf("update %s digital twin switch: %w", channelName, err)
-		}
-	}
-	return nil
 }
 
 func getConfigPath() (string, error) {

@@ -1,4 +1,4 @@
-package main
+package wiring
 
 import (
 	"bytes"
@@ -25,12 +25,12 @@ func TestLoadRuntimeConfigFileModeDoesNotRequireConfigKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	loaded, err := loadRuntimeConfig(t.Context(), bootstrap, func(name string) string {
+	loaded, err := LoadRuntimeConfig(t.Context(), bootstrap, func(name string) string {
 		t.Fatalf("file mode unexpectedly read %s", name)
 		return ""
 	})
 	if err != nil {
-		t.Fatalf("loadRuntimeConfig() error = %v", err)
+		t.Fatalf("LoadRuntimeConfig() error = %v", err)
 	}
 	defer loaded.Data.Close()
 
@@ -55,14 +55,14 @@ func TestLoadRuntimeConfigFileModeAdminRequiresKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadRuntimeConfig(t.Context(), bootstrap, func(string) string { return "" }); !errors.Is(err, config.ErrConfigKeyMissing) {
+	if _, err := LoadRuntimeConfig(t.Context(), bootstrap, func(string) string { return "" }); !errors.Is(err, config.ErrConfigKeyMissing) {
 		t.Fatalf("missing admin key error = %v, want ErrConfigKeyMissing", err)
 	}
 
 	key := configTestKey()
-	loaded, err := loadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(key))
+	loaded, err := LoadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(key))
 	if err != nil {
-		t.Fatalf("loadRuntimeConfig() error = %v", err)
+		t.Fatalf("LoadRuntimeConfig() error = %v", err)
 	}
 	defer loaded.Data.Close()
 	if loaded.AdminService == nil {
@@ -87,9 +87,9 @@ func TestLoadRuntimeConfigDBModeUsesActiveRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	loaded, err := loadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(key))
+	loaded, err := LoadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(key))
 	if err != nil {
-		t.Fatalf("loadRuntimeConfig() error = %v", err)
+		t.Fatalf("LoadRuntimeConfig() error = %v", err)
 	}
 	defer loaded.Data.Close()
 
@@ -115,13 +115,13 @@ func TestLoadRuntimeConfigDBModeRequiresActiveRevisionAndKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := loadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(configTestKey())); !errors.Is(err, db.ErrConfigActiveNotFound) {
+	if _, err := LoadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(configTestKey())); !errors.Is(err, db.ErrConfigActiveNotFound) {
 		t.Fatalf("missing active error = %v, want ErrConfigActiveNotFound", err)
 	}
 
 	key := configTestKey()
 	importActiveRuntime(t, workspace, key, testRuntimeConfig(workspace, "db-agent"))
-	if _, err := loadRuntimeConfig(t.Context(), bootstrap, func(string) string { return "" }); !errors.Is(err, config.ErrConfigKeyMissing) {
+	if _, err := LoadRuntimeConfig(t.Context(), bootstrap, func(string) string { return "" }); !errors.Is(err, config.ErrConfigKeyMissing) {
 		t.Fatalf("missing key error = %v, want ErrConfigKeyMissing", err)
 	}
 }
@@ -147,7 +147,7 @@ func TestLoadRuntimeConfigDBModeRejectsCorruptPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(key)); !errors.Is(err, config.ErrConfigDecrypt) {
+	if _, err := LoadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(key)); !errors.Is(err, config.ErrConfigDecrypt) {
 		t.Fatalf("corrupt payload error = %v, want ErrConfigDecrypt", err)
 	}
 }
@@ -194,7 +194,7 @@ func TestLoadRuntimeConfigDBModeRejectsInvalidRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = loadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(key))
+	_, err = LoadRuntimeConfig(t.Context(), bootstrap, configKeyEnv(key))
 	var validationErr *config.ValidationError
 	if !errors.As(err, &validationErr) || validationErr.Path != "agents[0].provider" {
 		t.Fatalf("invalid runtime error = %v, want agents[0].provider", err)
@@ -209,7 +209,7 @@ func TestLogLoadedRuntimeConfigIncludesVersionState(t *testing.T) {
 		slog.SetDefault(previous)
 	})
 
-	logLoadedRuntimeConfig(&loadedRuntimeConfig{
+	LogLoadedRuntimeConfig(&LoadedRuntimeConfig{
 		Source:          config.RuntimeConfigSourceDB,
 		SchemaVersion:   1,
 		RunningRevision: 42,

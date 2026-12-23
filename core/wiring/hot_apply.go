@@ -1,4 +1,4 @@
-package main
+package wiring
 
 import (
 	"bytes"
@@ -15,7 +15,8 @@ import (
 	"github.com/kinwyb/buibuiCodex/mcp"
 )
 
-type runtimeHotApplier struct {
+// RuntimeHotApplier 把数据库运行时配置的热更新应用到已装配的 ws、渠道与 MCP 实例。
+type RuntimeHotApplier struct {
 	mu sync.Mutex
 
 	runningRevision uint64
@@ -28,7 +29,8 @@ type runtimeHotApplier struct {
 	mcpServer      *mcp.Mcp
 }
 
-func newRuntimeHotApplier(
+// NewRuntimeHotApplier 构造运行时配置热更新应用器。
+func NewRuntimeHotApplier(
 	runningRevision uint64,
 	restartDigest []byte,
 	hotDigest []byte,
@@ -36,8 +38,8 @@ func newRuntimeHotApplier(
 	wsServer *ws.Server,
 	channelManager *channel.Manager,
 	mcpServer *mcp.Mcp,
-) *runtimeHotApplier {
-	return &runtimeHotApplier{
+) *RuntimeHotApplier {
+	return &RuntimeHotApplier{
 		runningRevision: runningRevision,
 		restartDigest:   restartDigest,
 		hotDigest:       hotDigest,
@@ -49,7 +51,7 @@ func newRuntimeHotApplier(
 }
 
 // ApplyActivation 应用数字分身开关、会话绑定和用户映射；其余字段仍等待重启。
-func (h *runtimeHotApplier) ApplyActivation(
+func (h *RuntimeHotApplier) ApplyActivation(
 	ctx context.Context,
 	revisionID uint64,
 	cfg *config.RuntimeConfig,
@@ -88,7 +90,7 @@ func (h *runtimeHotApplier) ApplyActivation(
 	return result
 }
 
-func (h *runtimeHotApplier) apply(cfg *config.RuntimeConfig) error {
+func (h *RuntimeHotApplier) apply(cfg *config.RuntimeConfig) error {
 	if h.wsServer != nil {
 		h.wsServer.SetDelegationEnabled(cfg.Delegation.IsEnabled())
 	}
@@ -108,7 +110,7 @@ func (h *runtimeHotApplier) apply(cfg *config.RuntimeConfig) error {
 	return nil
 }
 
-func (h *runtimeHotApplier) applyDigitalTwin(cfg *config.RuntimeConfig) error {
+func (h *RuntimeHotApplier) applyDigitalTwin(cfg *config.RuntimeConfig) error {
 	if cfg.Channels == nil || cfg.Channels.WxCom == nil || !cfg.Channels.WxCom.Enabled {
 		return nil
 	}
@@ -151,7 +153,7 @@ func digitalTwinPolicy(account config.WxComAccountConfig) messages.DigitalTwinPo
 	return policy
 }
 
-func (h *runtimeHotApplier) advance(revisionID uint64, result *adminapi.HotApplyResult) {
+func (h *RuntimeHotApplier) advance(revisionID uint64, result *adminapi.HotApplyResult) {
 	if !result.PendingRestart {
 		h.runningRevision = revisionID
 		result.RunningRevision = revisionID

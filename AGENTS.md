@@ -4,9 +4,9 @@ Go 1.27 service running Codex-backed agents over WebSocket, WeCom, and an MCP se
 
 ## Project Structure & Module Organization
 
-- Root `main.go` plus `*_wiring.go`, `runtime_hot_apply.go`, `startup_config.go` wire config, bus, channels, agents, storage, MCP, WS server, and admin API.
+- Root `main.go` is the composition root; `core/wiring` holds the wiring it calls: config conversion (`agent.go`, `channel.go`), Web delegation executor registration (`delegation.go`), runtime hot apply (`hot_apply.go`), startup loading and admin API server (`startup.go`).
 - `internal/` holds the runtime domain: `agents/` (manager; `codex/` app-server client; `ext/` orchestration; `tools/`), `channel/` (`base`, `config`, `wxcom`), `common/messages`, `cron/`, `db/`, `decision/`, `delegation/`, `files/`.
-- `core/` holds service infrastructure: `config/` (runtime config, validation, hot reload), `adminapi/` (config admin REST API), `ws/` (frontend WebSocket channel: `protocol`, `conn`, `command`, `bridge`, `server`, `preflow`, `replay`, `filestore`), `twinrunner/` (client for `cmd/twin-runner`).
+- `core/` holds service infrastructure: `config/` (runtime config, validation, hot reload), `adminapi/` (config admin REST API), `ws/` (frontend WebSocket channel: `protocol`, `conn`, `command`, `bridge`, `server`, `preflow`, `replay`, `filestore`), `twinrunner/` (client for `cmd/twin-runner`), `wiring/` (root composition wiring: 配置转换、执行器注册、热更新、启动加载与 admin API).
 - `mcp/` is the MCP server plus business tools (`serv/*`); `skills/` holds agent skills; `docs/` holds specs and design notes.
 - `cmd/` contains `configctl`, `genmcp`, `twin-runner` and `app` (MyGo config admin desktop app); the latter two have their own `go.mod`.
 - Deeper docs: `core/ws/README.md`, `internal/decision/README.md`, `internal/channel/wxcom/README.md`, `docs/design/twin-runner.md`.
