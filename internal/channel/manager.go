@@ -20,7 +20,9 @@ type Manager struct {
 	bus      *common.MessageBus
 
 	events common.EventSubscriber
-	mu     sync.RWMutex
+	// outWorker 出站分发：按会话串行、跨会话并行，慢渠道不会拖住其他渠道。
+	outWorker *common.Worker[*messages.Event]
+	mu        sync.RWMutex
 }
 
 // NewManager 创建通道管理器
@@ -107,9 +109,13 @@ func (m *Manager) List() []string {
 // StartAll 启动所有通道
 func (m *Manager) StartAll(ctx context.Context) error {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-
+	channels := make([]base.IChannel, 0, len(m.channels))
 	for _, ch := range m.channels {
+		channels = append(channels, ch)
+	}
+	m.mu.RUnlock()
+
+	for _, ch := range channels {
 		if err := ch.Start(ctx); err != nil {
 			slog.Error("failed to start channel", "channel", ch.TypeName(), "err", err)
 			return fmt.Errorf("failed to start channel %s: %w", ch.TypeName(), err)
@@ -126,14 +132,21 @@ func (m *Manager) StartAll(ctx context.Context) error {
 
 // StopAll 停止所有通道
 func (m *Manager) StopAll() error {
+	// 先停出站队列：Worker 回调里会 Get 通道，必须解锁后再等它退出。
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	// 取消订阅（分发协程持有自己的订阅引用，这里只关闭）
 	if m.events != nil {
 		m.events.Close()
 		m.events = nil
 	}
+	worker := m.outWorker
+	m.outWorker = nil
+	m.mu.Unlock()
+	if worker != nil {
+		worker.Close(false)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
 
 	// 停止所有通道
 	for name, ch := range m.channels {
@@ -155,19 +168,30 @@ func (m *Manager) startDispatchers(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	workers := len(m.List())
+	if workers < 2 {
+		workers = 2
+	}
+	worker := common.NewWorker[*messages.Event](func(event *messages.Event) {
+		m.deliverEvent(ctx, event)
+	})
+	m.mu.Lock()
 	m.events = outSub
+	m.outWorker = worker
+	m.mu.Unlock()
+	worker.Start(workers, 0)
 
-	// 启动分发 goroutine（把订阅传给分发协程，避免 StopAll 清空 m.events 时竞争）
-	go m.dispatchOutbound(ctx, outSub)
+	// 启动分发 goroutine（订阅与 worker 都按值传入，避免 StopAll 清空字段时竞争）
+	go m.dispatchEvent(ctx, outSub, worker)
 	return nil
 }
 
-// dispatchOutbound 分发出站消息
-func (m *Manager) dispatchOutbound(ctx context.Context, sub common.EventSubscriber) {
+// dispatchEvent 把总线事件分发给按会话串行的出站队列
+func (m *Manager) dispatchEvent(ctx context.Context, sub common.EventSubscriber, worker *common.Worker[*messages.Event]) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("Recovered in dispatchOutbound", "error", r)
-			go m.dispatchOutbound(ctx, sub)
+			slog.Error("Recovered in dispatchEvent", "error", r)
+			go m.dispatchEvent(ctx, sub, worker)
 		}
 	}()
 	for {
@@ -179,30 +203,30 @@ func (m *Manager) dispatchOutbound(ctx context.Context, sub common.EventSubscrib
 		if msg.Sender == nil {
 			continue
 		}
+		worker.Push(msg)
+	}
+}
 
-		// 显式绑定优先，未绑定时使用来源通道
-		ch, ok := m.Get(m.bindings.ResolveChannel(msg))
-		if !ok {
-			// 通道不存在，跳过
-			continue
+// deliverEvent 把一条总线事件发到对应渠道；慢渠道只会占住自己会话的队列。
+func (m *Manager) deliverEvent(ctx context.Context, msg *messages.Event) {
+	// 显式绑定优先，未绑定时使用来源通道
+	ch, ok := m.Get(m.bindings.ResolveChannel(msg))
+	if !ok {
+		// 通道不存在，跳过
+		return
+	}
+	switch msg.Type {
+	case messages.EventReasoningDelta,
+		messages.EventReasoningCompleted,
+		messages.EventMessageDelta,
+		messages.EventMessageCompleted,
+		messages.EventFinished:
+		if err := ch.SendMessage(ctx, msg); err != nil {
+			slog.Error("failed to send message to channel", "channel", ch.TypeName(), "err", err)
 		}
-		switch msg.Type {
-		case messages.EventReasoningDelta,
-			messages.EventReasoningCompleted,
-			messages.EventMessageDelta,
-			messages.EventMessageCompleted,
-			messages.EventFinished:
-			if err := ch.SendMessage(ctx, msg); err != nil {
-				slog.Error("failed to send message to channel", "channel", ch.TypeName(), "err", err)
-				// 记录错误，但不中断分发
-				continue
-			}
-		default:
-			if err := ch.HandleEvent(ctx, msg); err != nil {
-				slog.Error("failed to handle event", "type", msg.Type, "err", err)
-				// 记录错误，但不中断分发
-				continue
-			}
+	default:
+		if err := ch.HandleEvent(ctx, msg); err != nil {
+			slog.Error("failed to handle event", "type", msg.Type, "err", err)
 		}
 	}
 }

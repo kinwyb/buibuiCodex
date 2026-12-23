@@ -2,6 +2,7 @@ package channel_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,13 +15,15 @@ import (
 )
 
 type fakeChannel struct {
-	name      string
-	typeName  base.TypeName
-	accountID string
-	sent      chan *messages.Event
-	pushed    chan *messages.InputMessage
-	texts     chan string
-	requests  chan messages.SyncEventType
+	name        string
+	typeName    base.TypeName
+	accountID   string
+	sent        chan *messages.Event
+	pushed      chan *messages.InputMessage
+	texts       chan string
+	requests    chan messages.SyncEventType
+	sendStarted chan struct{}
+	blockSend   chan struct{}
 }
 
 func newFakeChannel(name string, typeName base.TypeName, accountID string) *fakeChannel {
@@ -44,6 +47,12 @@ func (f *fakeChannel) IsRunning() bool                 { return true }
 func (f *fakeChannel) IsAllowed(senderID string) bool  { return true }
 
 func (f *fakeChannel) SendMessage(ctx context.Context, event *messages.Event) error {
+	if f.sendStarted != nil {
+		f.sendStarted <- struct{}{}
+	}
+	if f.blockSend != nil {
+		<-f.blockSend
+	}
 	f.sent <- event
 	return nil
 }
@@ -460,5 +469,60 @@ func TestManagerUpdatesDigitalTwinPolicy(t *testing.T) {
 	}
 	if err := m.SetDigitalTwinEnabled("wxcom:plain", true); err == nil {
 		t.Fatal("不支持开关的通道应返回错误")
+	}
+}
+
+func TestDispatchOutboundSlowChannelDoesNotBlockOthers(t *testing.T) {
+	bus := common.NewMessageBus(8)
+	defer bus.Close()
+	m := channel.NewManager(bus)
+
+	slow := newFakeChannel("wxcom:slow", "wxcom", "bot_slow")
+	slow.sendStarted = make(chan struct{}, 1)
+	slow.blockSend = make(chan struct{})
+	fast := newFakeChannel("wxcom:fast", "wxcom", "bot_fast")
+	if err := m.Register(slow); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Register(fast); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.StartAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var unblockOnce sync.Once
+	unblock := func() { unblockOnce.Do(func() { close(slow.blockSend) }) }
+	defer m.StopAll()
+	defer unblock()
+
+	slowEvent := &messages.Event{
+		Type:    messages.EventMessageDelta,
+		Sender:  &messages.Sender{Channel: "wxcom:slow", AccountID: "bot_slow", ChatID: "chat-slow"},
+		Message: &messages.Message{IsDetla: true, Content: "slow"},
+	}
+	if err := bus.PushEvent(context.Background(), slowEvent); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-slow.sendStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("慢渠道未开始发送")
+	}
+
+	fastEvent := &messages.Event{
+		Type:    messages.EventMessageDelta,
+		Sender:  &messages.Sender{Channel: "wxcom:fast", AccountID: "bot_fast", ChatID: "chat-fast"},
+		Message: &messages.Message{IsDetla: true, Content: "fast"},
+	}
+	if err := bus.PushEvent(context.Background(), fastEvent); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-fast.sent:
+		if got.Message.Content != "fast" {
+			t.Fatalf("fast 渠道收到错误事件: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("慢渠道阻塞了其他渠道的发送")
 	}
 }
