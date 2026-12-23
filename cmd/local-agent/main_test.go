@@ -393,3 +393,45 @@ func TestProfileEditingAndSaving(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileBrowseFileAndDirectory(t *testing.T) {
+	a, _, _ := newTestApp()
+	fillLogin(a, &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001"}})
+	gotDirectory := false
+	a.pickFile = func(_, _ string, directory bool) (string, error) {
+		gotDirectory = directory
+		if directory {
+			return "/Users/me/work", nil
+		}
+		return "/opt/homebrew/bin/codex", nil
+	}
+
+	tt := ui.NewTester(a.view, 900, 1400)
+	loginThroughUI(t, tt, a)
+
+	tt.Frame()
+	if err := tt.Click("选择文件"); err != nil {
+		t.Fatal(err)
+	}
+	if gotDirectory || a.draft.CodexBin != "/opt/homebrew/bin/codex" {
+		t.Fatalf("选择 Codex 文件后 draft=%+v directory=%v", a.draft, gotDirectory)
+	}
+
+	tt.Frame()
+	if err := tt.Click("选择目录"); err != nil {
+		t.Fatal(err)
+	}
+	if !gotDirectory || a.draft.WorkDir != "/Users/me/work" {
+		t.Fatalf("选择目录后 draft=%+v directory=%v", a.draft, gotDirectory)
+	}
+
+	// 取消选择不修改原值
+	a.pickFile = func(string, string, bool) (string, error) { return "", nil }
+	tt.Frame()
+	if err := tt.Click("选择文件"); err != nil {
+		t.Fatal(err)
+	}
+	if a.draft.CodexBin != "/opt/homebrew/bin/codex" {
+		t.Fatalf("取消选择后不应修改路径: %+v", a.draft)
+	}
+}

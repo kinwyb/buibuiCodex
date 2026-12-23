@@ -31,6 +31,8 @@ type AgentActions struct {
 	AddProfile    func()
 	DeleteProfile func()
 	SaveSettings  func()
+	BrowseCodex   func()
+	BrowseWorkDir func()
 	Connect       func()
 	Disconnect    func()
 }
@@ -167,10 +169,20 @@ func renderProfileEditor(c *ui.Context, page AgentPage, actions AgentActions) {
 					ui.TextInput(c, &page.Profile.Model).MinWidth(260).Placeholder("留空沿用本机 codex 配置")
 				})
 				ui.Field(c, "Codex 路径", func() {
-					ui.TextInput(c, &page.Profile.CodexBin).MinWidth(260).Placeholder("codex")
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c, &page.Profile.CodexBin).MinWidth(260).Placeholder("codex")
+						if ui.Button(c, "选择文件").Clicked() && actions.BrowseCodex != nil {
+							actions.BrowseCodex()
+						}
+					})
 				})
 				ui.Field(c, "工作目录", func() {
-					ui.TextInput(c, &page.Profile.WorkDir).MinWidth(260).Placeholder("默认用户 home 目录")
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c, &page.Profile.WorkDir).MinWidth(260).Placeholder("默认用户 home 目录")
+						if ui.Button(c, "选择目录").Clicked() && actions.BrowseWorkDir != nil {
+							actions.BrowseWorkDir()
+						}
+					})
 				})
 				ui.Field(c, "说明（baseInstructions）", func() {
 					ui.TextInput(c, &page.Profile.Description).MinWidth(260).Placeholder("可选")

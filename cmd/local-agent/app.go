@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -59,6 +60,8 @@ type app struct {
 	// 测试可替换
 	newClient  func(baseURL string) loginClient
 	newRuntime func(runtime.Options) agentRuntime
+	// pickFile 打开系统文件/目录选择器；测试可替换
+	pickFile func(title, defaultPath string, directory bool) (string, error)
 }
 
 func newApp(creds credentials.Store, cfgStore settings.Store, filesDir string) *app {
@@ -73,6 +76,22 @@ func newApp(creds credentials.Store, cfgStore settings.Store, filesDir string) *
 		newRuntime: func(opts runtime.Options) agentRuntime {
 			return runtime.New(opts)
 		},
+	}
+	a.pickFile = func(title, defaultPath string, directory bool) (string, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:            a.win,
+			Title:             title,
+			DefaultPath:       defaultPath,
+			Directory:         directory,
+			CreateDirectories: directory,
+		})
+		if err != nil {
+			return "", err
+		}
+		if len(paths) == 0 {
+			return "", nil // 用户取消
+		}
+		return paths[0], nil
 	}
 	if cfgStore != nil {
 		cfg, err := cfgStore.Load()
@@ -138,6 +157,8 @@ func (a *app) view(c *ui.Context) {
 		AddProfile:    a.addProfile,
 		DeleteProfile: a.deleteProfile,
 		SaveSettings:  func() { a.saveSettings() },
+		BrowseCodex:   a.browseCodexBin,
+		BrowseWorkDir: a.browseWorkDir,
 		Connect:       a.connect,
 		Disconnect:    a.disconnect,
 	})
@@ -301,6 +322,40 @@ func (a *app) deleteProfile() {
 		a.selected = len(a.cfg.Profiles) - 1
 	}
 	a.draft = a.cfg.Profiles[a.selected]
+	a.clearNotice()
+	a.invalidate()
+}
+
+// browseCodexBin 打开系统文件选择器选择 codex 可执行文件。
+func (a *app) browseCodexBin() {
+	defaultPath := strings.TrimSpace(a.draft.CodexBin)
+	if !filepath.IsAbs(defaultPath) {
+		defaultPath = a.draft.WorkDir
+	}
+	path, err := a.pickFile("选择 Codex 可执行文件", defaultPath, false)
+	if err != nil {
+		a.setError(fmt.Errorf("选择文件失败: %w", err))
+		return
+	}
+	if path == "" {
+		return
+	}
+	a.draft.CodexBin = path
+	a.clearNotice()
+	a.invalidate()
+}
+
+// browseWorkDir 打开系统目录选择器选择 agent 工作目录。
+func (a *app) browseWorkDir() {
+	path, err := a.pickFile("选择 Agent 工作目录", a.draft.WorkDir, true)
+	if err != nil {
+		a.setError(fmt.Errorf("选择目录失败: %w", err))
+		return
+	}
+	if path == "" {
+		return
+	}
+	a.draft.WorkDir = path
 	a.clearNotice()
 	a.invalidate()
 }
