@@ -23,6 +23,10 @@ const (
 	appTitle         = "Buibui 本机 Agent"
 	defaultServerURL = "http://127.0.0.1:8765"
 	loginTimeout     = 15 * time.Second
+	appWidth         = 900
+	appHeight        = 700
+	appMinWidth      = 760
+	appMinHeight     = 560
 )
 
 func main() {
@@ -64,13 +68,17 @@ func main() {
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     appTitle,
-			Width:     720,
-			Height:    760,
-			MinWidth:  560,
-			MinHeight: 560,
+			Width:     appWidth,
+			Height:    appHeight,
+			MinWidth:  appMinWidth,
+			MinHeight: appMinHeight,
 			StateKey:  "main",
 			Content:   ui.View(a.view),
 		})
+		// 旧版本保存的窗口偏小，布局改为侧栏 + 主页面后保证最小可用尺寸
+		if w, h := a.win.Size(); w < appMinWidth || h < appMinHeight {
+			a.win.SetSize(max(w, appMinWidth), max(h, appMinHeight))
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

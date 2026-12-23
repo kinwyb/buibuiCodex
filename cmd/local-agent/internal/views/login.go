@@ -28,62 +28,50 @@ type LoginActions struct {
 	Submit func()
 }
 
-// RenderLoginPage 渲染账号密码登录页。
+// RenderLoginPage 渲染账号密码登录页：居中固定宽度的登录卡片。
 func RenderLoginPage(c *ui.Context, page LoginPage, actions LoginActions) {
 	t := c.Theme()
-	ui.Column(c).FillWidth().Padding(28).Gap(14).Children(func() {
-		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, "Buibui 本机 Agent").FontSize(24).Bold()
-			ui.Text(c, "登录后连接服务端，由本机执行 agent 处理任务").
-				FontSize(12).TextColor(t.TextMuted)
+	ui.Column(c).Fill().Center().Padding(24).Children(func() {
+		ui.Column(c).Width(400).Gap(16).Padding(26).Radius(12).
+			Background(t.Surface).Border(1, t.Border).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, "Buibui 本机 Agent").FontSize(22).Bold()
+				ui.Text(c, "登录后连接服务端，由本机执行 agent 处理任务").
+					FontSize(12).TextColor(t.TextMuted)
+			})
+			ui.Form(c, func() {
+				ui.Field(c, "服务端地址", func() {
+					ui.TextInput(c, page.ServerURL).Placeholder("http://127.0.0.1:8765")
+				})
+				ui.Field(c, "账号", func() {
+					ui.TextInput(c, page.Username).Placeholder("工号 / 用户名")
+				})
+				ui.Field(c, "密码", func() {
+					ui.TextInput(c, page.Password).Password().Placeholder("密码")
+				})
+			})
+			if page.Error != "" {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(10, 12).Radius(8).
+					Background(t.Danger.Alpha(0.1)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
+					ui.Text(c, page.Error).FontSize(12).TextColor(t.Danger)
+				})
+			}
+			if page.Notice != "" {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(10, 12).Radius(8).
+					Background(t.Success.Alpha(0.1)).Border(1, t.Success.Alpha(0.25)).Children(func() {
+					ui.Text(c, page.Notice).FontSize(12).TextColor(t.Success)
+				})
+			}
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				if page.Busy {
+					ui.Spinner(c).Size(16, 16)
+					ui.Text(c, "正在登录…").FontSize(12).TextColor(t.TextMuted)
+				}
+				ui.Spacer(c)
+				if ui.PrimaryButton(c, "登录").Disabled(page.Busy).Clicked() && actions.Submit != nil {
+					actions.Submit()
+				}
+			})
 		})
-
-		renderLoginForm(c, page, actions)
-	})
-}
-
-func renderLoginForm(c *ui.Context, page LoginPage, actions LoginActions) {
-	t := c.Theme()
-	ui.Form(c, func() {
-		ui.Field(c, "服务端地址", func() {
-			ui.TextInput(c, page.ServerURL).
-				Placeholder("http://127.0.0.1:8765").
-				MinWidth(320)
-		})
-		ui.Field(c, "账号", func() {
-			ui.TextInput(c, page.Username).
-				Placeholder("工号 / 用户名").
-				MinWidth(320)
-		})
-		ui.Field(c, "密码", func() {
-			ui.TextInput(c, page.Password).
-				Password().
-				Placeholder("密码").
-				MinWidth(320)
-		})
-	})
-
-	if page.Error != "" {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(10, 12).Radius(8).
-			Background(t.Danger.Alpha(0.1)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
-			ui.Text(c, page.Error).FontSize(12).TextColor(t.Danger)
-		})
-	}
-	if page.Notice != "" {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(10, 12).Radius(8).
-			Background(t.Success.Alpha(0.1)).Border(1, t.Success.Alpha(0.25)).Children(func() {
-			ui.Text(c, page.Notice).FontSize(12).TextColor(t.Success)
-		})
-	}
-
-	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		if page.Busy {
-			ui.Spinner(c).Size(16, 16)
-			ui.Text(c, "正在登录…").FontSize(12).TextColor(t.TextMuted)
-		}
-		ui.Spacer(c)
-		if ui.PrimaryButton(c, "登录").Disabled(page.Busy).Clicked() && actions.Submit != nil {
-			actions.Submit()
-		}
 	})
 }

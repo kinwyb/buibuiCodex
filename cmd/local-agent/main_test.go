@@ -13,6 +13,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/credentials"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/runtime"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/settings"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/views"
 )
 
 type fakeCredStore struct {
@@ -438,12 +439,44 @@ func TestProfileBrowseFileAndDirectory(t *testing.T) {
 	}
 }
 
+func TestMainPageSwitchesBetweenAgentAndTwin(t *testing.T) {
+	a, _, _ := newTestApp()
+	fillLogin(a, &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001"}})
+	tt := ui.NewTester(a.view, 900, 1400)
+	loginThroughUI(t, tt, a)
+
+	tt.Frame()
+	if !tt.HasText("Agent Profile") || tt.HasText("启用数字分身（本机 runner 拉起页面执行器）") {
+		t.Fatalf("登录后应默认显示 Agent 配置页，texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("数字分身"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.page != views.PageTwin || !tt.HasText("启用数字分身（本机 runner 拉起页面执行器）") || tt.HasText("Agent Profile") {
+		t.Fatalf("切到数字分身页失败 page=%q texts=%q", a.page, tt.Texts())
+	}
+
+	if err := tt.Click("Agent 配置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.page != views.PageAgent || !tt.HasText("Agent Profile") {
+		t.Fatalf("切回 Agent 配置页失败 page=%q texts=%q", a.page, tt.Texts())
+	}
+}
+
 func TestTwinRunnerSettingsValidateSaveAndBrowse(t *testing.T) {
 	a, _, settingsStore := newTestApp()
 	fillLogin(a, &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001"}})
 	tt := ui.NewTester(a.view, 900, 2000)
 	loginThroughUI(t, tt, a)
 
+	tt.Frame()
+	if err := tt.Click("数字分身"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if err := tt.Click("启用数字分身（本机 runner 拉起页面执行器）"); err != nil {
 		t.Fatal(err)

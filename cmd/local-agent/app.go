@@ -55,6 +55,8 @@ type app struct {
 	cfg      settings.Settings
 	selected int
 	draft    settings.Profile
+	// 当前主界面页面（Agent 配置 / 数字分身），只在 UI 线程访问
+	page views.Page
 
 	rt       agentRuntime
 	rtCancel context.CancelFunc
@@ -73,6 +75,7 @@ func newApp(creds credentials.Store, cfgStore settings.Store, filesDir, skillDir
 		filesDir:      filesDir,
 		skillDir:      skillDir,
 		serverURL:     defaultServerURL,
+		page:          views.PageAgent,
 		newClient: func(baseURL string) loginClient {
 			return api.New(baseURL, loginTimeout)
 		},
@@ -149,8 +152,9 @@ func (a *app) view(c *ui.Context) {
 	if len(a.cfg.Profiles) > 0 && a.selected >= 0 && a.selected < len(a.cfg.Profiles) {
 		profile = &a.draft
 	}
-	views.RenderAgentPage(c, views.AgentPage{
+	views.RenderMain(c, views.MainState{
 		Session:        sess,
+		Page:           a.page,
 		Profiles:       items,
 		Selected:       a.selected,
 		Profile:        profile,
@@ -159,7 +163,8 @@ func (a *app) view(c *ui.Context) {
 		Error:          errText,
 		Notice:         notice,
 		EditingEnabled: !conn.Connecting && !conn.Connected,
-	}, views.AgentActions{
+	}, views.MainActions{
+		SetPage:       a.setPage,
 		Logout:        a.logout,
 		SelectProfile: a.selectProfile,
 		AddProfile:    a.addProfile,
@@ -270,6 +275,7 @@ func (a *app) logout() {
 			log.Printf("clear credentials failed: %v", err)
 		}
 	}
+	a.page = views.PageAgent
 	a.mu.Lock()
 	a.session = nil
 	a.token = ""
@@ -277,6 +283,15 @@ func (a *app) logout() {
 	a.errText = ""
 	a.notice = ""
 	a.mu.Unlock()
+	a.invalidate()
+}
+
+func (a *app) setPage(page views.Page) {
+	if a.page == page {
+		return
+	}
+	a.page = page
+	a.clearNotice()
 	a.invalidate()
 }
 
