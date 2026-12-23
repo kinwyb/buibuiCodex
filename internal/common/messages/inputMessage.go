@@ -19,6 +19,14 @@ type InputMessage struct {
 	Timestamp        time.Time          `json:"timestamp"`
 }
 
+// Key 返回调度键：同一会话的消息必须串行，跨会话可以并行。
+func (input *InputMessage) Key() string {
+	if input == nil || input.Sender == nil {
+		return ""
+	}
+	return input.Sender.SessionID()
+}
+
 // ThreadID 返回消息指定的历史 thread。
 //
 // 同时兼容下划线与协议字段命名，避免调用方写错元数据键时静默开新线程。

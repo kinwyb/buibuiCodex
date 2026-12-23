@@ -16,52 +16,134 @@ type ISubscriber[T any] interface {
 	Close()
 }
 
-// subscription 消息订阅结构体
+// subscription 消息订阅结构体。
+//
+// 队列用切片而不是 channel：fanout 投递必须是非阻塞的，队列满时按丢弃策略腾位置，
+// 绝不能因为某个订阅者消费慢把整个 Topic 卡住（channel 满时发送会堵住分发协程）。
 type subscription[T any] struct {
 	subID     string
-	Channel   chan *T
-	closed    atomic.Bool
-	mu        sync.Mutex
+	limit     int
+	droppable func(*T) bool
 	closeCall func(string)
+	closeOnce sync.Once
+
+	mu      sync.Mutex
+	pending []*T
+	closed  bool
+	dropped int64
+
+	signal chan struct{}
 }
 
+// push 非阻塞投递一条消息：队列满时优先丢弃可丢的（如流式增量帧），
+// 没有可丢的就丢最旧的一条——宁可丢历史，也不让总线停摆。
 func (o *subscription[T]) push(msg *T) {
-	o.Channel <- msg
+	o.mu.Lock()
+	if o.closed {
+		o.mu.Unlock()
+		return
+	}
+	if len(o.pending) >= o.limit && !o.dropOneLocked(msg) {
+		o.mu.Unlock()
+		return
+	}
+	o.pending = append(o.pending, msg)
+	o.mu.Unlock()
+	select {
+	case o.signal <- struct{}{}:
+	default:
+	}
+}
+
+// dropOneLocked 队列满时腾一个位置；返回 false 表示连新消息一起丢掉（新消息本身可丢）。
+func (o *subscription[T]) dropOneLocked(incoming *T) bool {
+	if o.droppable != nil && o.droppable(incoming) {
+		atomic.AddInt64(&o.dropped, 1)
+		return false
+	}
+	idx := -1
+	if o.droppable != nil {
+		for i, item := range o.pending {
+			if o.droppable(item) {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		idx = 0
+	}
+	o.pending = append(o.pending[:idx], o.pending[idx+1:]...)
+	atomic.AddInt64(&o.dropped, 1)
+	return true
 }
 
 // Consume 消费一条信息,bool标记是否还有后续消息
 func (o *subscription[T]) Consume(ctx context.Context) (*T, bool) {
-	if o.closed.Load() {
-		return nil, false
-	}
-	select {
-	case <-ctx.Done():
-		return nil, false
-	case msg, ok := <-o.Channel:
-		return msg, ok && msg != nil
+	for {
+		o.mu.Lock()
+		if len(o.pending) > 0 {
+			msg := o.pending[0]
+			o.pending[0] = nil
+			o.pending = o.pending[1:]
+			o.mu.Unlock()
+			return msg, true
+		}
+		if o.closed {
+			o.mu.Unlock()
+			return nil, false
+		}
+		o.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-o.signal:
+		}
 	}
 }
 
 func (o *subscription[T]) Close() {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.closed.Load() {
-		return
-	}
-	o.closed.Store(true)
-	// 先从 topic 移除再关闭 channel，避免 distribute 仍向已关闭的 channel 发送
-	if o.closeCall != nil {
-		o.closeCall(o.subID)
-	}
-	close(o.Channel)
+	o.closeOnce.Do(func() {
+		o.mu.Lock()
+		o.closed = true
+		o.pending = nil
+		o.mu.Unlock()
+		// 先从 topic 移除再唤醒等待方，避免 distribute 继续向已关闭订阅投递
+		if o.closeCall != nil {
+			o.closeCall(o.subID)
+		}
+		select {
+		case o.signal <- struct{}{}:
+		default:
+		}
+	})
 }
 
-func newSubscription[T any](bufferSize int, closeCall func(string)) *subscription[T] {
-	s := &subscription[T]{
-		Channel:   make(chan *T, bufferSize),
-		closeCall: closeCall,
+func newSubscription[T any](bufferSize int, droppable func(*T) bool, closeCall func(string)) *subscription[T] {
+	if bufferSize <= 0 {
+		bufferSize = 1
 	}
-	return s
+	return &subscription[T]{
+		limit:     bufferSize,
+		droppable: droppable,
+		closeCall: closeCall,
+		signal:    make(chan struct{}, 1),
+	}
+}
+
+// TopicOption 定制 Topic 行为。
+type TopicOption[T any] func(*topicOptions[T])
+
+type topicOptions[T any] struct {
+	droppable func(*T) bool
+}
+
+// WithDropPolicy 指定队列满时可以优先丢弃的消息类型（例如流式增量帧）。
+// 未指定时队列满会丢最旧的一条，保证订阅者再慢也不会阻塞总线。
+func WithDropPolicy[T any](droppable func(*T) bool) TopicOption[T] {
+	return func(o *topicOptions[T]) {
+		o.droppable = droppable
+	}
 }
 
 // Topic 订阅消费队列
@@ -69,6 +151,7 @@ type Topic[T any] struct {
 	ctx        context.Context
 	msg        chan *T
 	bufferSize int
+	droppable  func(*T) bool
 	subsriber  map[string]*subscription[T]
 	subMu      sync.RWMutex
 	mu         sync.Mutex
@@ -76,10 +159,17 @@ type Topic[T any] struct {
 }
 
 // NewTopic 订阅消费通道，一发送多消费
-func NewTopic[T any](ctx context.Context, bufferSize int) *Topic[T] {
+func NewTopic[T any](ctx context.Context, bufferSize int, opts ...TopicOption[T]) *Topic[T] {
+	var options topicOptions[T]
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
 	t := &Topic[T]{
 		ctx:        ctx,
 		bufferSize: bufferSize,
+		droppable:  options.droppable,
 		msg:        make(chan *T, bufferSize),
 		subsriber:  make(map[string]*subscription[T]),
 		subMu:      sync.RWMutex{},
@@ -114,7 +204,7 @@ func (t *Topic[T]) Subscriber() ISubscriber[T] {
 	t.subMu.Lock()
 	defer t.subMu.Unlock()
 	subID := uuid.New().String()
-	sub := newSubscription[T](t.bufferSize, t.removeSubscriber)
+	sub := newSubscription[T](t.bufferSize, t.droppable, t.removeSubscriber)
 	sub.subID = subID
 	t.subsriber[subID] = sub
 	return sub
@@ -161,14 +251,7 @@ func (t *Topic[T]) distribute() {
 			if !ok {
 				return
 			}
-			t.subMu.RLock()
-			subCount := len(t.subsriber)
-			t.subMu.RUnlock()
-
-			if subCount == 0 {
-				continue
-			}
-			// 转发到匹配的订阅者
+			// 转发到匹配的订阅者；push 不阻塞，慢订阅者只会丢自己的消息
 			t.subMu.RLock()
 			for _, sub := range t.subsriber {
 				subMsg := *msg //拷贝一份避免消费通道内修改原始数据
@@ -194,9 +277,15 @@ func NewInputMessageTopic(ctx context.Context, bufferSize int) *InputMessageTopi
 type EventTopic = Topic[messages.Event]
 type EventSubscriber = ISubscriber[messages.Event]
 
-// NewEventTopic 输出事件订阅
+// NewEventTopic 输出事件订阅。
+// 队列满时优先丢弃流式增量帧：终态帧（completed/finished/error）丢了前端会一直转圈，
+// 增量帧丢了只是少一段字符，后续 completed 帧会带来完整内容。
 func NewEventTopic(ctx context.Context, bufferSize int) *EventTopic {
-	return NewTopic[messages.Event](ctx, bufferSize)
+	return NewTopic[messages.Event](ctx, bufferSize, WithDropPolicy(
+		func(event *messages.Event) bool {
+			return event != nil && event.Message != nil && event.Message.IsDetla
+		},
+	))
 }
 
 // LogMessageTopic 日志消息订阅

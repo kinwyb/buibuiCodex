@@ -48,6 +48,11 @@ type Event struct {
 	Timestamp time.Time `json:"timestamp"`
 }
 
+// Key 返回调度键：同一会话的出站事件保序，跨会话可以并行。
+func (e *Event) Key() string {
+	return e.SessionID()
+}
+
 // SessionID 返回事件所属会话；Sender 为空时返回空串。
 func (e *Event) SessionID() string {
 	if e == nil || e.Sender == nil {
