@@ -7,8 +7,13 @@ import (
 )
 
 // StartThreadParams 创建 Thread 请求参数
+//
+// Workspace 是旧版 app-server 的字段名，codex 0.175 起 thread/start 使用 cwd；
+// 两个字段并存：服务端 Docker 模式沿用 Workspace（容器 WORKDIR 决定实际目录），
+// 本机 agent 通过 Cwd 指定用户配置的工作目录。
 type StartThreadParams struct {
 	Workspace     string        `json:"workspace"`
+	Cwd           string        `json:"cwd,omitempty"`
 	Config        *ThreadConfig `json:"config,omitempty"`
 	Sandbox       SandboxMode   `json:"sandbox,omitempty"`
 	DynamicTools  []DynamicTool `json:"dynamicTools,omitempty"`

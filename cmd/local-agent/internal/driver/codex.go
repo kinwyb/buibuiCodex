@@ -139,6 +139,7 @@ func (d *Codex) SetServerTools(defs []protocol.ToolDefinition, invoker ToolInvok
 		return
 	}
 	grouped := make(map[string][]tools.Tool)
+	groupDesc := make(map[string]string)
 	order := make([]string, 0, len(defs))
 	for _, def := range defs {
 		def := def
@@ -148,6 +149,7 @@ func (d *Codex) SetServerTools(defs []protocol.ToolDefinition, invoker ToolInvok
 		}
 		if _, ok := grouped[ns]; !ok {
 			order = append(order, ns)
+			groupDesc[ns] = strings.TrimSpace(def.NamespaceDesc)
 		}
 		grouped[ns] = append(grouped[ns], tools.NewBaseToolWithState(def.Name, def.Description, def.Input,
 			func(ctx context.Context, state *common.AgentMessage, args map[string]any) (string, error) {
@@ -160,7 +162,7 @@ func (d *Codex) SetServerTools(defs []protocol.ToolDefinition, invoker ToolInvok
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, ns := range order {
-		agent.RegisterTool(ns, "", grouped[ns]...)
+		agent.RegisterTool(ns, groupDesc[ns], grouped[ns]...)
 	}
 }
 

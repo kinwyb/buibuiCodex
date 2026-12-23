@@ -41,6 +41,9 @@ func TestLocalAgentThreadStartParams(t *testing.T) {
 	if params.Workspace != "/Users/me/project" {
 		t.Fatalf("workspace = %q", params.Workspace)
 	}
+	if params.Cwd != "/Users/me/project" {
+		t.Fatalf("cwd = %q，codex 0.175 以 cwd 作为线程工作目录", params.Cwd)
+	}
 	if params.Config == nil || params.Config.Model != "gpt-local" {
 		t.Fatalf("config = %+v", params.Config)
 	}

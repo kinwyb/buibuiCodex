@@ -301,11 +301,12 @@ func TestAgentToolCallExecutesRegisteredTool(t *testing.T) {
 	agent := newTestRemoteAgent(conn)
 	agent.RegisterToolGroup(&tools.ToolGroup{
 		Namespace: "ui",
+		Desc:      "操作 Web 界面",
 		Tools: []tools.Tool{tools.NewBaseTool("ui_observe", "取快照", tools.ToolInput{}, func(context.Context, map[string]any) (string, error) {
 			return "snapshot-ok", nil
 		})},
 	})
-	if defs := agent.ToolDefinitions(); len(defs) != 1 || defs[0].Name != "ui_observe" {
+	if defs := agent.ToolDefinitions(); len(defs) != 1 || defs[0].Name != "ui_observe" || defs[0].NamespaceDesc != "操作 Web 界面" {
 		t.Fatalf("tool definitions = %+v", defs)
 	}
 

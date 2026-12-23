@@ -23,6 +23,7 @@ type fakeDriver struct {
 	closed     bool
 	skills     []messages.Skill
 	boundTools []agentprotocol.ToolDefinition
+	toolCalls  int
 	invoker    driver.ToolInvoker
 	startTurn  func(ctx context.Context, req driver.TurnRequest, emit driver.Emit) error
 }
@@ -44,6 +45,7 @@ func (d *fakeDriver) Skills(context.Context) ([]messages.Skill, error) {
 func (d *fakeDriver) SetServerTools(defs []agentprotocol.ToolDefinition, invoker driver.ToolInvoker) {
 	d.mu.Lock()
 	d.boundTools = defs
+	d.toolCalls++
 	d.invoker = invoker
 	d.mu.Unlock()
 }
@@ -237,5 +239,83 @@ func TestRuntimeHandlesTurnMediaSkillsAndToolCall(t *testing.T) {
 	}
 	if toolErr != nil || toolResult != "tool-result" {
 		t.Fatalf("tool call = %q err=%v", toolResult, toolErr)
+	}
+}
+
+func TestRuntimeRegistersServerToolsOnceAcrossReconnect(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws/agent" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		up := websocket.Upgrader{}
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
+		ack := agentprotocol.NewEnvelope(agentprotocol.TypeHelloAck)
+		ack.WithData(&agentprotocol.HelloAck{
+			UserID: "u1",
+			Agents: []agentprotocol.AgentBinding{{
+				Profile: "codex",
+				AgentID: "local:u1:codex",
+				Tools: []agentprotocol.ToolDefinition{{
+					Namespace: "ui", Name: "ui_observe", Input: common.ToolInput{Type: "object"},
+				}},
+			}},
+		})
+		_ = conn.WriteJSON(ack)
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+
+	fake := &fakeDriver{}
+	rt := New(Options{
+		BaseURL:  server.URL,
+		Token:    "tk-1",
+		UserID:   "u1",
+		Settings: settings.Settings{DefaultProfile: "codex", Profiles: []settings.Profile{{ID: "codex", Name: "本机 Codex", Driver: "codex", Enabled: true}}},
+		FilesDir: t.TempDir(),
+		NewDriver: func(settings.Profile, driver.UploadFunc) (driver.Driver, error) {
+			return fake, nil
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := rt.Connect(ctx); err != nil {
+		t.Fatalf("Connect error = %v", err)
+	}
+	defer rt.Disconnect()
+
+	waitRuntime(t, func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return fake.toolCalls == 1
+	})
+
+	// 自动重连后服务端会重新下发 hello.ack，同名动态工具不应重复注册
+	rt.OnHelloAck(&agentprotocol.HelloAck{
+		UserID: "u1",
+		Agents: []agentprotocol.AgentBinding{{
+			Profile: "codex",
+			AgentID: "local:u1:codex",
+			Tools: []agentprotocol.ToolDefinition{{
+				Namespace: "ui", Name: "ui_observe", Input: common.ToolInput{Type: "object"},
+			}},
+		}},
+	})
+	fake.mu.Lock()
+	calls := fake.toolCalls
+	fake.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("SetServerTools 调用次数 = %d, want 1", calls)
 	}
 }

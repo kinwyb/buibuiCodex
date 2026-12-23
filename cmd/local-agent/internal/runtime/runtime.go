@@ -309,13 +309,16 @@ func (r *Runtime) OnHelloAck(ack *agentprotocol.HelloAck) {
 }
 
 func (r *Runtime) registerServerTools(binding agentprotocol.AgentBinding) {
+	// 标记放在 r.profiles 的原条目上：byAgent 里的条目每次 hello.ack 都会重建，
+	// 自动重连后会重复把同一批服务端工具注册进 driver（动态工具按名追加，不覆盖）。
 	r.mu.Lock()
-	entry := r.byAgent[binding.AgentID]
-	if entry == nil || entry.serverToolsSet {
+	entry, ok := r.profiles[binding.Profile]
+	if !ok || entry.serverToolsSet {
 		r.mu.Unlock()
 		return
 	}
 	entry.serverToolsSet = true
+	r.profiles[binding.Profile] = entry
 	drv := entry.drv
 	r.mu.Unlock()
 	drv.SetServerTools(binding.Tools, r)

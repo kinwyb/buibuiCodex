@@ -21,6 +21,7 @@ type fakeCodexRunner struct {
 	closed     bool
 	skills     []messages.Skill
 	registered map[string][]tools.Tool
+	descs      map[string]string
 	promptFn   func(ctx context.Context, state *common.AgentMessage) error
 	steered    []string
 	cancelled  []string
@@ -29,7 +30,7 @@ type fakeCodexRunner struct {
 }
 
 func newFakeCodexRunner() *fakeCodexRunner {
-	return &fakeCodexRunner{registered: make(map[string][]tools.Tool)}
+	return &fakeCodexRunner{registered: make(map[string][]tools.Tool), descs: make(map[string]string)}
 }
 
 func (f *fakeCodexRunner) Init() error {
@@ -83,9 +84,12 @@ func (f *fakeCodexRunner) Close() error {
 	return nil
 }
 
-func (f *fakeCodexRunner) RegisterTool(namespace, _ string, ts ...tools.Tool) {
+func (f *fakeCodexRunner) RegisterTool(namespace, desc string, ts ...tools.Tool) {
 	f.mu.Lock()
 	f.registered[namespace] = append(f.registered[namespace], ts...)
+	if desc != "" {
+		f.descs[namespace] = desc
+	}
 	f.mu.Unlock()
 }
 
@@ -132,15 +136,19 @@ func TestCodexDriverRegistersServerTools(t *testing.T) {
 
 	invoker := &fakeInvoker{}
 	d.SetServerTools([]protocol.ToolDefinition{{
-		Namespace:   "ui",
-		Name:        "ui_observe",
-		Description: "取快照",
-		Input:       common.ToolInput{Type: "object"},
+		Namespace:     "ui",
+		NamespaceDesc: "操作 Web 界面",
+		Name:          "ui_observe",
+		Description:   "取快照",
+		Input:         common.ToolInput{Type: "object"},
 	}}, invoker)
 
 	uiTools := runner.toolsOf("ui")
 	if len(uiTools) != 1 || uiTools[0].Name() != "ui_observe" {
 		t.Fatalf("注册的工具 = %+v", uiTools)
+	}
+	if runner.descs["ui"] != "操作 Web 界面" {
+		t.Fatalf("命名空间描述 = %q，应带服务端下发的工具组说明", runner.descs["ui"])
 	}
 	state := common.NewAgentMessage(&messages.InputMessage{ID: "req-1", Sender: &messages.Sender{Session: "s-1"}})
 	result, err := uiTools[0].Execute(context.Background(), state, nil)

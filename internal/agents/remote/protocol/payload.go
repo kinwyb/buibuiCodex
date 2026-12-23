@@ -64,10 +64,12 @@ type AgentBinding struct {
 
 // ToolDefinition 服务端暴露给本机 agent 的动态工具（如 ui_observe / ui_act / ui_navigate）。
 type ToolDefinition struct {
-	Namespace   string           `json:"namespace,omitempty"`
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
-	Input       common.ToolInput `json:"input"`
+	Namespace string `json:"namespace,omitempty"`
+	// NamespaceDesc 工具组说明，本机注册为动态工具命名空间描述
+	NamespaceDesc string           `json:"namespaceDesc,omitempty"`
+	Name          string           `json:"name"`
+	Description   string           `json:"description"`
+	Input         common.ToolInput `json:"input"`
 }
 
 // TurnStart 服务端 → 本机：开始一轮对话。

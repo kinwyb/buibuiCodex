@@ -276,7 +276,11 @@ func (a *LocalAgent) threadStartParams() *rpcitem.StartThreadParams {
 	if a.cfg.Description != "" {
 		opts = append(opts, ThreadStartWithInstructions(a.cfg.Description))
 	}
-	return NewThreadStartParam(a.cfg.WorkDir, opts...)
+	params := NewThreadStartParam(a.cfg.WorkDir, opts...)
+	// codex 0.175 的 thread/start 以 cwd 为准，旧的 workspace 字段不再生效；
+	// 不填 cwd 时本机线程 cwd 会落到进程启动目录（GUI 启动即 /）。
+	params.Cwd = a.cfg.WorkDir
+	return params
 }
 
 // Approve 提交审批结果（复用 Agent 的 client 应答）。

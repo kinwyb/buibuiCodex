@@ -761,6 +761,9 @@ func TestManagerRegisterRemoteAgentAttachesUITools(t *testing.T) {
 	names := make(map[string]bool)
 	for _, def := range agent.ToolDefinitions() {
 		names[def.Name] = true
+		if def.NamespaceDesc == "" {
+			t.Fatalf("工具定义应带命名空间说明: %+v", def)
+		}
 	}
 	for _, want := range []string{"ui_observe", "ui_act", "ui_navigate"} {
 		if !names[want] {

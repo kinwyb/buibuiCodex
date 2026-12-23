@@ -141,10 +141,11 @@ func (a *Agent) ToolDefinitions() []protocol.ToolDefinition {
 	for _, group := range registry.Groups() {
 		for _, t := range group.Tools {
 			out = append(out, protocol.ToolDefinition{
-				Namespace:   group.Namespace,
-				Name:        t.Name(),
-				Description: t.Description(),
-				Input:       t.Parameters(),
+				Namespace:     group.Namespace,
+				NamespaceDesc: group.Desc,
+				Name:          t.Name(),
+				Description:   t.Description(),
+				Input:         t.Parameters(),
 			})
 		}
 	}
