@@ -1,0 +1,6 @@
+{
+  "name": "Buibui Local Agent",
+  "identifier": "com.kinwyb.buibui.local-agent",
+  "version": "0.1.0",
+  "out": "build"
+}

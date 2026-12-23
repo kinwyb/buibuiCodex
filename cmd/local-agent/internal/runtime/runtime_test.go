@@ -1,0 +1,241 @@
+package runtime
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/driver"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/settings"
+	agentprotocol "github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+)
+
+type fakeDriver struct {
+	mu         sync.Mutex
+	started    bool
+	closed     bool
+	skills     []messages.Skill
+	boundTools []agentprotocol.ToolDefinition
+	invoker    driver.ToolInvoker
+	startTurn  func(ctx context.Context, req driver.TurnRequest, emit driver.Emit) error
+}
+
+func (d *fakeDriver) Capabilities() []string {
+	return []string{agentprotocol.CapTurn, agentprotocol.CapTool}
+}
+func (d *fakeDriver) Start(context.Context) error {
+	d.mu.Lock()
+	d.started = true
+	d.mu.Unlock()
+	return nil
+}
+func (d *fakeDriver) Skills(context.Context) ([]messages.Skill, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.skills, nil
+}
+func (d *fakeDriver) SetServerTools(defs []agentprotocol.ToolDefinition, invoker driver.ToolInvoker) {
+	d.mu.Lock()
+	d.boundTools = defs
+	d.invoker = invoker
+	d.mu.Unlock()
+}
+func (d *fakeDriver) StartTurn(ctx context.Context, req driver.TurnRequest, emit driver.Emit) error {
+	return d.startTurn(ctx, req, emit)
+}
+func (d *fakeDriver) Steer(context.Context, string, string) error    { return nil }
+func (d *fakeDriver) Cancel(context.Context, string) error           { return nil }
+func (d *fakeDriver) Approve(any, messages.ApprovalDecision) error   { return nil }
+func (d *fakeDriver) AnswerUserInput(any, map[string][]string) error { return nil }
+func (d *fakeDriver) Close() error                                   { d.mu.Lock(); d.closed = true; d.mu.Unlock(); return nil }
+
+func waitRuntime(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("等待条件超时")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRuntimeHandlesTurnMediaSkillsAndToolCall(t *testing.T) {
+	frames := make(chan *agentprotocol.Envelope, 16)
+	helloCh := make(chan *agentprotocol.Hello, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ws/agent/files/file-1":
+			if r.Header.Get("Authorization") != "Bearer tk-1" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte("hello-file"))
+		case "/ws/agent":
+			up := websocket.Upgrader{}
+			conn, err := up.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			env, err := agentprotocol.Decode(raw)
+			if err != nil || env.Type != agentprotocol.TypeHello {
+				return
+			}
+			var hello agentprotocol.Hello
+			_ = env.DecodeData(&hello)
+			helloCh <- &hello
+
+			ack := agentprotocol.NewEnvelope(agentprotocol.TypeHelloAck)
+			ack.WithData(&agentprotocol.HelloAck{
+				UserID:   "u1",
+				ViewerID: "twin-u1",
+				Agents: []agentprotocol.AgentBinding{{
+					Profile: "codex",
+					AgentID: "local:u1:codex",
+					Tools: []agentprotocol.ToolDefinition{{
+						Namespace:   "ui",
+						Name:        "ui_observe",
+						Description: "取快照",
+						Input:       common.ToolInput{Type: "object"},
+					}},
+				}},
+			})
+			_ = conn.WriteJSON(ack)
+
+			// 服务端主动发起一轮：带文件与技能
+			start := agentprotocol.NewEnvelope(agentprotocol.TypeTurnStart)
+			start.AgentID = "local:u1:codex"
+			start.ReqID = "req-1"
+			start.WithData(&agentprotocol.TurnStart{
+				SessionID: "s-1",
+				ThreadID:  "th-1",
+				Content:   "你好",
+				Media: []agentprotocol.MediaRef{{
+					FileID: "file-1", Name: "a.txt", Size: 10, Mime: "text/plain", Type: messages.MediaTypeFile,
+				}},
+				Skills:   []string{"digital-twin-response"},
+				Metadata: messages.NewMetaData(),
+			})
+			_ = conn.WriteJSON(start)
+			for {
+				_, raw, err := conn.ReadMessage()
+				if err != nil {
+					return
+				}
+				env, err := agentprotocol.Decode(raw)
+				if err != nil {
+					continue
+				}
+				frames <- env
+				if env.Type == agentprotocol.TypeToolCall {
+					var call agentprotocol.ToolCall
+					_ = env.DecodeData(&call)
+					result := agentprotocol.NewEnvelope(agentprotocol.TypeToolResult)
+					result.AgentID = env.AgentID
+					result.ReqID = env.ReqID
+					result.WithData(&agentprotocol.ToolResult{CallID: call.CallID, Result: "tool-result"})
+					_ = conn.WriteJSON(result)
+				}
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	var mu sync.Mutex
+	var gotReq driver.TurnRequest
+	var mediaContent string
+	var toolResult string
+	var toolErr error
+	fake := &fakeDriver{skills: []messages.Skill{{Name: "digital-twin-response", Path: "/skills/digital-twin-response", Enabled: true}}}
+	fake.startTurn = func(ctx context.Context, req driver.TurnRequest, emit driver.Emit) error {
+		mu.Lock()
+		gotReq = req
+		if len(req.Media) > 0 {
+			data, _ := os.ReadFile(req.Media[0].URL)
+			mediaContent = string(data)
+		}
+		mu.Unlock()
+
+		ev := messages.NewEvent(messages.EventMessageDelta)
+		ev.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "在"}
+		emit(ev)
+
+		fake.mu.Lock()
+		invoker := fake.invoker
+		fake.mu.Unlock()
+		res, err := invoker.CallTool(ctx, req.ReqID, "ui_observe", map[string]any{"k": "v"})
+		mu.Lock()
+		toolResult, toolErr = res, err
+		mu.Unlock()
+		return nil
+	}
+
+	rt := New(Options{
+		BaseURL:  server.URL,
+		Token:    "tk-1",
+		UserID:   "u1",
+		Settings: settings.Settings{DefaultProfile: "codex", Profiles: []settings.Profile{{ID: "codex", Name: "本机 Codex", Driver: "codex", Enabled: true}}},
+		FilesDir: t.TempDir(),
+		NewDriver: func(settings.Profile, driver.UploadFunc) (driver.Driver, error) {
+			return fake, nil
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := rt.Connect(ctx); err != nil {
+		t.Fatalf("Connect error = %v", err)
+	}
+	defer rt.Disconnect()
+
+	waitRuntime(t, func() bool { return rt.State().Connected })
+	hello := <-helloCh
+	if len(hello.Agents) != 1 || hello.Agents[0].Profile != "codex" ||
+		len(hello.Agents[0].Skills) != 1 || hello.Agents[0].Default != true {
+		t.Fatalf("hello agents = %+v", hello.Agents)
+	}
+
+	var gotEvent, gotCompleted, gotToolCall bool
+	deadline := time.After(3 * time.Second)
+	for !(gotEvent && gotToolCall && gotCompleted) {
+		select {
+		case env := <-frames:
+			switch env.Type {
+			case agentprotocol.TypeTurnEvent:
+				gotEvent = true
+			case agentprotocol.TypeToolCall:
+				gotToolCall = true
+			case agentprotocol.TypeTurnCompleted:
+				gotCompleted = true
+			}
+		case <-deadline:
+			t.Fatalf("等待帧超时: event=%v tool=%v completed=%v", gotEvent, gotToolCall, gotCompleted)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if gotReq.Content != "你好" || gotReq.ThreadID != "th-1" || gotReq.SessionID != "s-1" ||
+		len(gotReq.Skills) != 1 || gotReq.Skills[0].Name != "digital-twin-response" {
+		t.Fatalf("driver request = %+v", gotReq)
+	}
+	if mediaContent != "hello-file" {
+		t.Fatalf("媒体文件内容 = %q", mediaContent)
+	}
+	if toolErr != nil || toolResult != "tool-result" {
+		t.Fatalf("tool call = %q err=%v", toolResult, toolErr)
+	}
+}

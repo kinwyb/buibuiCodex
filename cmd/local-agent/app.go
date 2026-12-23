@@ -1,0 +1,491 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/api"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/credentials"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/runtime"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/settings"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/views"
+)
+
+// loginClient 抽象登录请求，便于测试注入假实现。
+type loginClient interface {
+	Login(ctx context.Context, username, password string) (*api.LoginResult, error)
+}
+
+// agentRuntime 抽象本机执行运行时，便于测试注入假实现。
+type agentRuntime interface {
+	Connect(ctx context.Context) error
+	Disconnect()
+	State() runtime.State
+}
+
+type app struct {
+	win           *mygo.Window
+	creds         credentials.Store
+	settingsStore settings.Store
+	filesDir      string
+
+	// 登录输入由界面直接绑定（UI 线程），提交时取快照。
+	serverURL string
+	username  string
+	password  string
+
+	mu       sync.Mutex
+	busy     bool
+	errText  string
+	notice   string
+	session  *views.Session
+	token    string
+	connStat runtime.State
+
+	// Agent Profile 配置：只在 UI 线程访问（视图渲染 + 按钮回调）
+	cfg      settings.Settings
+	selected int
+	draft    settings.Profile
+
+	rt       agentRuntime
+	rtCancel context.CancelFunc
+
+	// 测试可替换
+	newClient  func(baseURL string) loginClient
+	newRuntime func(runtime.Options) agentRuntime
+}
+
+func newApp(creds credentials.Store, cfgStore settings.Store, filesDir string) *app {
+	a := &app{
+		creds:         creds,
+		settingsStore: cfgStore,
+		filesDir:      filesDir,
+		serverURL:     defaultServerURL,
+		newClient: func(baseURL string) loginClient {
+			return api.New(baseURL, loginTimeout)
+		},
+		newRuntime: func(opts runtime.Options) agentRuntime {
+			return runtime.New(opts)
+		},
+	}
+	if cfgStore != nil {
+		cfg, err := cfgStore.Load()
+		if err != nil {
+			log.Printf("load agent settings failed, use defaults: %v", err)
+			cfg = settings.Defaults()
+		}
+		a.cfg = cfg.Normalize()
+		a.selected = 0
+		if len(a.cfg.Profiles) > 0 {
+			a.draft = a.cfg.Profiles[0]
+		}
+	}
+	// 记住上次登录的服务端与账号，仅作预填；仍要求输入密码重新登录。
+	if creds != nil {
+		if cred, err := creds.Load(); err == nil {
+			if cred.BaseURL != "" {
+				a.serverURL = cred.BaseURL
+			}
+			a.username = cred.UserID
+		}
+	}
+	return a
+}
+
+func (a *app) view(c *ui.Context) {
+	a.mu.Lock()
+	sess, busy, errText, notice, conn := a.session, a.busy, a.errText, a.notice, a.connStat
+	a.mu.Unlock()
+
+	if sess == nil {
+		views.RenderLoginPage(c, views.LoginPage{
+			ServerURL: &a.serverURL,
+			Username:  &a.username,
+			Password:  &a.password,
+			Busy:      busy,
+			Error:     errText,
+			Notice:    notice,
+		}, views.LoginActions{Submit: a.submit})
+		return
+	}
+
+	items := make([]views.AgentProfileItem, 0, len(a.cfg.Profiles))
+	for _, p := range a.cfg.Profiles {
+		items = append(items, views.AgentProfileItem{ID: p.ID, Name: p.Name})
+	}
+	var profile *settings.Profile
+	if len(a.cfg.Profiles) > 0 && a.selected >= 0 && a.selected < len(a.cfg.Profiles) {
+		profile = &a.draft
+	}
+	views.RenderAgentPage(c, views.AgentPage{
+		Session:        sess,
+		Profiles:       items,
+		Selected:       a.selected,
+		Profile:        profile,
+		ConnState:      conn,
+		Error:          errText,
+		Notice:         notice,
+		EditingEnabled: !conn.Connecting && !conn.Connected,
+	}, views.AgentActions{
+		Logout:        a.logout,
+		SelectProfile: a.selectProfile,
+		AddProfile:    a.addProfile,
+		DeleteProfile: a.deleteProfile,
+		SaveSettings:  func() { a.saveSettings() },
+		Connect:       a.connect,
+		Disconnect:    a.disconnect,
+	})
+}
+
+// ---- 登录 / 退出 ----
+
+func (a *app) submit() {
+	a.mu.Lock()
+	if a.busy {
+		a.mu.Unlock()
+		return
+	}
+	serverURL := strings.TrimSpace(a.serverURL)
+	username := strings.TrimSpace(a.username)
+	password := a.password
+	a.mu.Unlock()
+
+	if serverURL == "" || username == "" || password == "" {
+		a.setError(errors.New("请填写服务端地址、账号和密码"))
+		return
+	}
+	baseURL, err := api.NormalizeBaseURL(serverURL)
+	if err != nil {
+		a.setError(err)
+		return
+	}
+
+	a.mu.Lock()
+	a.busy = true
+	a.errText = ""
+	a.notice = ""
+	a.mu.Unlock()
+	a.invalidate()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), loginTimeout)
+		defer cancel()
+		result, err := a.newClient(baseURL).Login(ctx, username, password)
+		if err != nil {
+			a.finishError(err)
+			return
+		}
+		cred := credentials.Credential{
+			BaseURL:   baseURL,
+			UserID:    result.UserID,
+			Token:     result.Token,
+			ExpiresAt: result.ExpiresAt,
+		}
+		var saveErr error
+		if a.creds == nil {
+			saveErr = errors.New("未配置本地凭证存储")
+		} else {
+			saveErr = a.creds.Save(cred)
+		}
+		notice := ""
+		if saveErr != nil {
+			notice = "登录成功，但保存凭证失败：" + saveErr.Error()
+		}
+		a.finishLogin(&views.Session{
+			UserID:    result.UserID,
+			ServerURL: baseURL,
+			ExpiresAt: result.ExpiresAt,
+			Saved:     saveErr == nil,
+		}, result.Token, notice)
+	}()
+}
+
+func (a *app) finishLogin(session *views.Session, token, notice string) {
+	if a.settingsStore != nil {
+		cfg, err := a.settingsStore.Load()
+		if err != nil {
+			log.Printf("load agent settings failed, use defaults: %v", err)
+			cfg = settings.Defaults()
+		}
+		a.cfg = cfg.Normalize()
+	} else {
+		a.cfg = settings.Defaults().Normalize()
+	}
+	a.selected = 0
+	if len(a.cfg.Profiles) > 0 {
+		a.draft = a.cfg.Profiles[0]
+	}
+
+	a.mu.Lock()
+	a.busy = false
+	a.errText = ""
+	a.notice = notice
+	a.session = session
+	a.token = token
+	a.password = ""
+	a.mu.Unlock()
+	a.invalidate()
+}
+
+func (a *app) logout() {
+	a.disconnect()
+	if a.creds != nil {
+		if err := a.creds.Clear(); err != nil {
+			log.Printf("clear credentials failed: %v", err)
+		}
+	}
+	a.mu.Lock()
+	a.session = nil
+	a.token = ""
+	a.password = ""
+	a.errText = ""
+	a.notice = ""
+	a.mu.Unlock()
+	a.invalidate()
+}
+
+// ---- Agent Profile 配置 ----
+
+func (a *app) applyDraft() {
+	if a.selected >= 0 && a.selected < len(a.cfg.Profiles) {
+		a.cfg.Profiles[a.selected] = a.draft
+	}
+}
+
+func (a *app) selectProfile(index int) {
+	if index < 0 || index >= len(a.cfg.Profiles) || index == a.selected {
+		return
+	}
+	a.applyDraft()
+	a.selected = index
+	a.draft = a.cfg.Profiles[index]
+	a.clearNotice()
+	a.invalidate()
+}
+
+func (a *app) addProfile() {
+	a.applyDraft()
+	id := nextProfileID(a.cfg.Profiles)
+	workDir := ""
+	if len(a.cfg.Profiles) > 0 {
+		workDir = a.cfg.Profiles[0].WorkDir
+	}
+	a.cfg.Profiles = append(a.cfg.Profiles, settings.Profile{
+		ID:       id,
+		Name:     "本机 Codex",
+		Driver:   settings.DriverCodex,
+		Enabled:  true,
+		CodexBin: "codex",
+		WorkDir:  workDir,
+	})
+	a.selected = len(a.cfg.Profiles) - 1
+	a.draft = a.cfg.Profiles[a.selected]
+	a.clearNotice()
+	a.invalidate()
+}
+
+func (a *app) deleteProfile() {
+	if len(a.cfg.Profiles) <= 1 {
+		a.setError(errors.New("至少保留一个 Agent Profile"))
+		return
+	}
+	a.applyDraft()
+	a.cfg.Profiles = append(a.cfg.Profiles[:a.selected], a.cfg.Profiles[a.selected+1:]...)
+	if a.selected >= len(a.cfg.Profiles) {
+		a.selected = len(a.cfg.Profiles) - 1
+	}
+	a.draft = a.cfg.Profiles[a.selected]
+	a.clearNotice()
+	a.invalidate()
+}
+
+func (a *app) saveSettings() bool {
+	draft := a.draft
+	draft.ID = strings.TrimSpace(draft.ID)
+	if !validProfileID(draft.ID) {
+		a.setError(errors.New("Profile ID 只能包含字母、数字、下划线和短横线"))
+		return false
+	}
+	for i, p := range a.cfg.Profiles {
+		if i != a.selected && p.ID == draft.ID {
+			a.setError(fmt.Errorf("Profile ID [%s] 已存在", draft.ID))
+			return false
+		}
+	}
+	a.draft = draft
+	a.applyDraft()
+	a.cfg = a.cfg.Normalize()
+	// 定位规范化后的当前 profile（ID 可能相同，取第一个匹配）
+	found := false
+	for i, p := range a.cfg.Profiles {
+		if p.ID == draft.ID {
+			a.selected = i
+			a.draft = p
+			found = true
+			break
+		}
+	}
+	if !found {
+		a.selected = 0
+		if len(a.cfg.Profiles) > 0 {
+			a.draft = a.cfg.Profiles[0]
+		}
+	}
+	if a.settingsStore != nil {
+		if err := a.settingsStore.Save(a.cfg); err != nil {
+			a.setError(fmt.Errorf("保存配置失败: %w", err))
+			return false
+		}
+	}
+	a.setNotice("配置已保存")
+	return true
+}
+
+// ---- 连接 / 断开 ----
+
+func (a *app) connect() {
+	a.mu.Lock()
+	if a.rt != nil {
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+
+	if !a.saveSettings() {
+		return
+	}
+	a.mu.Lock()
+	sess := a.session
+	token := a.token
+	a.mu.Unlock()
+	if sess == nil || token == "" {
+		a.setError(errors.New("请先登录"))
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	rt := a.newRuntime(runtime.Options{
+		BaseURL:  sess.ServerURL,
+		Token:    token,
+		UserID:   sess.UserID,
+		Settings: a.cfg,
+		FilesDir: a.filesDir,
+		OnState:  a.onRuntimeState,
+	})
+
+	a.mu.Lock()
+	a.rt = rt
+	a.rtCancel = cancel
+	a.connStat = runtime.State{Connecting: true}
+	a.errText = ""
+	a.notice = ""
+	a.mu.Unlock()
+	a.invalidate()
+
+	if err := rt.Connect(ctx); err != nil {
+		cancel()
+		a.mu.Lock()
+		a.rt = nil
+		a.rtCancel = nil
+		a.connStat = runtime.State{Error: err.Error()}
+		a.mu.Unlock()
+		a.invalidate()
+	}
+}
+
+func (a *app) disconnect() {
+	a.mu.Lock()
+	rt := a.rt
+	cancel := a.rtCancel
+	a.rt = nil
+	a.rtCancel = nil
+	a.connStat = runtime.State{}
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if rt != nil {
+		rt.Disconnect()
+	}
+	a.invalidate()
+}
+
+func (a *app) onRuntimeState(state runtime.State) {
+	a.mu.Lock()
+	a.connStat = state
+	a.mu.Unlock()
+	a.invalidate()
+}
+
+// ---- 小工具 ----
+
+func (a *app) setError(err error) {
+	a.mu.Lock()
+	a.busy = false
+	a.errText = err.Error()
+	a.notice = ""
+	a.mu.Unlock()
+	a.invalidate()
+}
+
+func (a *app) finishError(err error) {
+	a.mu.Lock()
+	a.busy = false
+	a.errText = err.Error()
+	a.mu.Unlock()
+	a.invalidate()
+}
+
+func (a *app) setNotice(text string) {
+	a.mu.Lock()
+	a.errText = ""
+	a.notice = text
+	a.mu.Unlock()
+	a.invalidate()
+}
+
+func (a *app) clearNotice() {
+	a.mu.Lock()
+	a.errText = ""
+	a.notice = ""
+	a.mu.Unlock()
+}
+
+func (a *app) invalidate() {
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+}
+
+func nextProfileID(profiles []settings.Profile) string {
+	used := make(map[string]struct{}, len(profiles))
+	for _, p := range profiles {
+		used[p.ID] = struct{}{}
+	}
+	for i := 2; ; i++ {
+		id := fmt.Sprintf("profile-%d", i)
+		if _, ok := used[id]; !ok {
+			return id
+		}
+	}
+}
+
+func validProfileID(id string) bool {
+	if id == "" || len(id) > 32 {
+		return false
+	}
+	for _, ch := range id {
+		switch {
+		case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9', ch == '_', ch == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}

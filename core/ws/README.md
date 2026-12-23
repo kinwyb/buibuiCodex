@@ -676,6 +676,27 @@ WebSocket 可作为 `internal/delegation.Bus` 的 `web` 执行器；总开关在
 - 数字分身无在线 Web 执行器时，服务端经该连接下发 `executor.open / executor.close / executor.sessions`，
   由本机 runner 启动页面执行器。
 
+### 3.12 本机 app 登录（`POST /ws/login`）
+
+本机 app 用账号密码换取 token 凭证，后续 `/ws/agent`、`/ws/agent/files` 与页面注入都用这个 token。
+
+```http
+POST /ws/login
+Content-Type: application/json
+
+{"username": "E001", "password": "******"}
+```
+
+成功响应：
+
+```json
+{"token": "<EDP 签发的 token>", "userID": "E001"}
+```
+
+- 账号密码校验与凭证签发抽象为 `server.Options.LoginVerifier`。
+- 当前默认 `MockLoginVerifier` 是开发期占位：**不校验密码**，直接调用 `mcp/edp.GetToken(username)` 按用户名签发 token；后续接入真实账号密码校验时替换 `Options.LoginVerifier` 即可。
+- 签发的 token 与页面 token 走同一套 `Authenticator`（默认 EDP `/login/userInfo`）校验，`/ws`、`/ws/agent`、`/ws/files`、`/ws/agent/files` 通用；有效期由 EDP token 自身决定。
+
 ---
 
 ## 4. 一次完整交互

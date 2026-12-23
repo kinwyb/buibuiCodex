@@ -88,6 +88,8 @@ type Options struct {
 	// AgentHub 本机 agent 反向连接中心（/ws/agent），由 internal/agents/remote.Hub 实现。
 	// 为空时不启用本机 agent 端点与 /ws/agent/files。
 	AgentHub AgentHub
+	// LoginVerifier 本机 app 的账号密码校验与凭证签发；为空时使用 MockLoginVerifier（EDP 按用户名签发）。
+	LoginVerifier LoginVerifier
 }
 
 // DelegationTasks 由 internal/delegation.Manager 实现，供 ws 查询活动任务与兜底取消。
@@ -217,6 +219,9 @@ func New(opts Options) *Server {
 	if opts.Authenticator == nil {
 		opts.Authenticator = DefaultAuthenticator
 	}
+	if opts.LoginVerifier == nil {
+		opts.LoginVerifier = MockLoginVerifier{}
+	}
 
 	pingPeriod := time.Duration(opts.Config.HeartbeatInterval) * time.Second
 	if pingPeriod <= 0 {
@@ -286,6 +291,8 @@ func (s *Server) Start(ctx context.Context) error {
 	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
 	mux := http.NewServeMux()
 	mux.HandleFunc(s.cfg.Path, s.handleWebSocket)
+	// 本机 app 账号密码登录，签发后续访问用的 token（见 login.go）
+	mux.HandleFunc("POST "+s.loginPath(), s.handleLogin)
 	// 文件端点挂在同一个端口上：字节走 HTTP，ws 只传 fileID（见 files.go）
 	s.registerFileRoutes(mux)
 	// 本机 agent 反向连接与文件端点（见 agent.go）
@@ -298,7 +305,7 @@ func (s *Server) Start(ctx context.Context) error {
 		if s.opts.AgentFiles == nil {
 			s.log.Warn("websocket agent_files 已开启，但没有注入 AgentFileSource，端点不生效")
 		} else {
-			s.registerAgentTransferRoutes(mux)
+			s.registerAgentFileRoutes(mux)
 		}
 	}
 
@@ -533,7 +540,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 // maxChatIDLength 对话标识最大长度，防止异常值进入会话键
 const maxChatIDLength = 128
 
-// authenticate 解析连接身份，失败时返回 401
+// authenticate 解析连接身份，失败时返回 401。
+// 登录接口签发的 EDP token 与页面 token 走同一套 Authenticator 校验。
 func (s *Server) authenticate(r *http.Request) (userID string, chatID string, ok bool) {
 	return s.auth(s.requestToken(r))
 }

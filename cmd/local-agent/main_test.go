@@ -1,0 +1,395 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/api"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/credentials"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/runtime"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/settings"
+)
+
+type fakeCredStore struct {
+	mu    sync.Mutex
+	cred  credentials.Credential
+	found bool
+}
+
+func (s *fakeCredStore) Load() (credentials.Credential, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.found {
+		return credentials.Credential{}, credentials.ErrNotFound
+	}
+	return s.cred, nil
+}
+
+func (s *fakeCredStore) Save(cred credentials.Credential) error {
+	s.mu.Lock()
+	s.cred = cred
+	s.found = true
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *fakeCredStore) Clear() error {
+	s.mu.Lock()
+	s.cred = credentials.Credential{}
+	s.found = false
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *fakeCredStore) saved() (credentials.Credential, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cred, s.found
+}
+
+type fakeSettingsStore struct {
+	mu    sync.Mutex
+	cfg   settings.Settings
+	saved bool
+}
+
+func (s *fakeSettingsStore) Load() (settings.Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.saved {
+		return settings.Defaults(), nil
+	}
+	return s.cfg, nil
+}
+
+func (s *fakeSettingsStore) Save(cfg settings.Settings) error {
+	s.mu.Lock()
+	s.cfg = cfg
+	s.saved = true
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *fakeSettingsStore) snapshot() (settings.Settings, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg, s.saved
+}
+
+type fakeLoginClient struct {
+	mu       sync.Mutex
+	username string
+	password string
+	result   *api.LoginResult
+	err      error
+}
+
+func (c *fakeLoginClient) Login(_ context.Context, username, password string) (*api.LoginResult, error) {
+	c.mu.Lock()
+	c.username = username
+	c.password = password
+	c.mu.Unlock()
+	if c.err != nil {
+		return nil, c.err
+	}
+	return c.result, nil
+}
+
+type fakeAgentRuntime struct {
+	mu              sync.Mutex
+	opts            runtime.Options
+	connectErr      error
+	disconnectCalls int
+}
+
+func (f *fakeAgentRuntime) Connect(context.Context) error {
+	f.mu.Lock()
+	opts := f.opts
+	err := f.connectErr
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if opts.OnState != nil {
+		opts.OnState(runtime.State{Connecting: true})
+		opts.OnState(runtime.State{
+			Connected: true,
+			Agents:    []runtime.AgentState{{AgentID: "local:E001:codex", Profile: "codex", Name: "本机 Codex"}},
+		})
+	}
+	return nil
+}
+
+func (f *fakeAgentRuntime) Disconnect() {
+	f.mu.Lock()
+	f.disconnectCalls++
+	f.mu.Unlock()
+}
+
+func (f *fakeAgentRuntime) State() runtime.State { return runtime.State{} }
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("等待条件超时")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func newTestApp() (*app, *fakeCredStore, *fakeSettingsStore) {
+	creds := &fakeCredStore{}
+	settingsStore := &fakeSettingsStore{}
+	return newApp(creds, settingsStore, "/tmp/buibui-local-agent-test"), creds, settingsStore
+}
+
+func fillLogin(a *app, client *fakeLoginClient) {
+	a.serverURL = "http://127.0.0.1:8765/"
+	a.username = "E001"
+	a.password = "secret"
+	a.newClient = func(string) loginClient { return client }
+}
+
+func loginThroughUI(t *testing.T, tt *ui.Tester, a *app) {
+	t.Helper()
+	tt.Frame()
+	if err := tt.Click("登录"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.session != nil && !a.busy
+	})
+}
+
+func TestLoginViewShowsFieldsAndRequiresInput(t *testing.T) {
+	a, _, _ := newTestApp()
+	tt := ui.NewTester(a.view, 560, 420)
+	for _, text := range []string{"Buibui 本机 Agent", "服务端地址", "账号", "密码", "登录"} {
+		if !tt.HasText(text) {
+			t.Fatalf("登录页缺少 %q; texts=%q", text, tt.Texts())
+		}
+	}
+
+	tt.Frame()
+	if err := tt.Click("登录"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("请填写服务端地址、账号和密码") {
+		t.Fatalf("应提示必填项，texts=%q", tt.Texts())
+	}
+}
+
+func TestLoginSuccessShowsAgentPageAndLogoutClears(t *testing.T) {
+	a, creds, _ := newTestApp()
+	client := &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001", ExpiresAt: 123456}}
+	fillLogin(a, client)
+
+	tt := ui.NewTester(a.view, 900, 1400)
+	loginThroughUI(t, tt, a)
+	client.mu.Lock()
+	gotUser, gotPass := client.username, client.password
+	client.mu.Unlock()
+	if gotUser != "E001" || gotPass != "secret" {
+		t.Fatalf("登录请求 = %q/%q", gotUser, gotPass)
+	}
+	cred, ok := creds.saved()
+	if !ok || cred.BaseURL != "http://127.0.0.1:8765" || cred.UserID != "E001" || cred.Token != "tk-1" {
+		t.Fatalf("保存的凭证 = %+v ok=%v", cred, ok)
+	}
+
+	tt.Frame()
+	for _, text := range []string{"已登录：E001", "连接服务端", "Agent Profile", "Profile ID", "退出登录"} {
+		if !tt.HasText(text) {
+			t.Fatalf("主页面缺少 %q; texts=%q", text, tt.Texts())
+		}
+	}
+
+	if err := tt.Click("退出登录"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.session == nil
+	})
+	if _, ok := creds.saved(); ok {
+		t.Fatal("退出登录后应清空本地凭证")
+	}
+	tt.Frame()
+	if !tt.HasText("服务端地址") {
+		t.Fatalf("退出登录后应回到登录页，texts=%q", tt.Texts())
+	}
+}
+
+func TestLoginFailureShowsServerMessage(t *testing.T) {
+	a, _, _ := newTestApp()
+	a.username = "E001"
+	a.password = "wrong"
+	a.newClient = func(string) loginClient {
+		return &fakeLoginClient{err: errors.New("账号或密码错误")}
+	}
+
+	tt := ui.NewTester(a.view, 560, 420)
+	tt.Frame()
+	if err := tt.Click("登录"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return !a.busy && a.errText != ""
+	})
+	tt.Frame()
+	if !tt.HasText("账号或密码错误") {
+		t.Fatalf("应显示服务端错误，texts=%q", tt.Texts())
+	}
+}
+
+func TestLoginRejectsMalformedServerURL(t *testing.T) {
+	a, _, _ := newTestApp()
+	a.serverURL = "127.0.0.1:8765"
+	a.username = "E001"
+	a.password = "secret"
+
+	tt := ui.NewTester(a.view, 560, 420)
+	tt.Frame()
+	if err := tt.Click("登录"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), "|"), "服务端地址需形如") {
+		t.Fatalf("应提示服务端地址格式，texts=%q", tt.Texts())
+	}
+}
+
+func TestConnectAndDisconnectAgentRuntime(t *testing.T) {
+	a, _, _ := newTestApp()
+	client := &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001"}}
+	fillLogin(a, client)
+	fakeRT := &fakeAgentRuntime{}
+	a.newRuntime = func(opts runtime.Options) agentRuntime {
+		fakeRT.mu.Lock()
+		fakeRT.opts = opts
+		fakeRT.mu.Unlock()
+		return fakeRT
+	}
+
+	tt := ui.NewTester(a.view, 900, 1400)
+	loginThroughUI(t, tt, a)
+
+	tt.Frame()
+	if err := tt.Click("连接服务端"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.connStat.Connected
+	})
+	fakeRT.mu.Lock()
+	opts := fakeRT.opts
+	fakeRT.mu.Unlock()
+	if opts.BaseURL != "http://127.0.0.1:8765" || opts.Token != "tk-1" || opts.UserID != "E001" ||
+		len(opts.Settings.Profiles) == 0 || opts.Settings.Profiles[0].ID != "codex" {
+		t.Fatalf("运行时参数 = %+v", opts)
+	}
+	tt.Frame()
+	for _, text := range []string{"已连接服务端", "local:E001:codex", "断开连接"} {
+		if !tt.HasText(text) {
+			t.Fatalf("已连接页面缺少 %q; texts=%q", text, tt.Texts())
+		}
+	}
+
+	if err := tt.Click("断开连接"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		fakeRT.mu.Lock()
+		defer fakeRT.mu.Unlock()
+		return fakeRT.disconnectCalls == 1
+	})
+	tt.Frame()
+	if !tt.HasText("未连接服务端") || !tt.HasText("连接服务端") {
+		t.Fatalf("断开后应回到未连接状态，texts=%q", tt.Texts())
+	}
+}
+
+func TestConnectFailureShowsError(t *testing.T) {
+	a, _, _ := newTestApp()
+	fillLogin(a, &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001"}})
+	a.newRuntime = func(runtime.Options) agentRuntime {
+		return &fakeAgentRuntime{connectErr: errors.New("codex 启动失败")}
+	}
+
+	tt := ui.NewTester(a.view, 900, 1400)
+	loginThroughUI(t, tt, a)
+	tt.Frame()
+	if err := tt.Click("连接服务端"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("codex 启动失败") {
+		t.Fatalf("应显示连接失败原因，texts=%q", tt.Texts())
+	}
+}
+
+func TestProfileEditingAndSaving(t *testing.T) {
+	a, _, settingsStore := newTestApp()
+	fillLogin(a, &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001"}})
+	tt := ui.NewTester(a.view, 900, 1400)
+	loginThroughUI(t, tt, a)
+
+	tt.Frame()
+	if err := tt.Click("新增 Profile"); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.cfg.Profiles) != 2 || a.draft.ID != "profile-2" {
+		t.Fatalf("新增 profile 后配置 = %+v draft=%+v", a.cfg.Profiles, a.draft)
+	}
+	a.draft.Name = "工作 Codex"
+	tt.Frame()
+	if err := tt.Click("保存配置"); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := settingsStore.snapshot()
+	if !ok || len(saved.Profiles) != 2 || saved.Profiles[1].ID != "profile-2" || saved.Profiles[1].Name != "工作 Codex" {
+		t.Fatalf("保存的配置 = %+v ok=%v", saved, ok)
+	}
+
+	// 非法 / 重复 ID 拒绝保存
+	a.draft.ID = "bad id"
+	tt.Frame()
+	if a.saveSettings() {
+		t.Fatal("非法 ID 不应保存成功")
+	}
+	a.draft.ID = "codex"
+	tt.Frame()
+	if a.saveSettings() {
+		t.Fatal("重复 ID 不应保存成功")
+	}
+	a.draft.ID = "profile-2"
+	a.draft.Name = "工作 Codex"
+	tt.Frame()
+	if err := tt.Click("删除当前"); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.cfg.Profiles) != 1 || a.draft.ID != "codex" {
+		t.Fatalf("删除后配置 = %+v draft=%+v", a.cfg.Profiles, a.draft)
+	}
+	if len(a.cfg.Profiles) == 1 {
+		a.deleteProfile()
+		if a.errText == "" {
+			t.Fatal("只剩一个 profile 时删除应报错")
+		}
+	}
+}

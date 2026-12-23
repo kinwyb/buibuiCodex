@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -29,11 +30,16 @@ type localProcessManager struct {
 }
 
 func (l *localProcessManager) Start(ctx context.Context) (*ProcessResult, error) {
+	// 连接断开后 Agent 会重建进程：先停掉上一次的本地进程，避免重复拉起。
+	if l.cmd != nil && l.cmd.Process != nil {
+		_ = l.Stop()
+	}
 	procCtx, cancel := context.WithCancel(context.Background())
 	l.cancel = cancel
 
-	// 1. 构造启动命令行参数
-	args := []string{"app-server", "--listen", l.cfg.ListenAddr, "-c", `sandbox_mode="danger-full-access"`}
+	// 1. 构造启动命令行参数：codex 期望 ws:// 地址，TCP 就绪探测用裸 host:port
+	listenURL := "ws://" + l.cfg.ListenAddr
+	args := []string{"app-server", "--listen", listenURL, "-c", `sandbox_mode="danger-full-access"`}
 	if l.cfg.ConfigPath != "" {
 		args = append(args, "--config", l.cfg.ConfigPath)
 	}
@@ -80,19 +86,26 @@ func (l *localProcessManager) Start(ctx context.Context) (*ProcessResult, error)
 		return nil, fmt.Errorf("app-server start failed (port not ready): %w", err)
 	}
 
-	log.Printf("[AppServerManager] app-server 启动成功并就绪于: %s", l.cfg.ListenAddr)
+	log.Printf("[AppServerManager] app-server 启动成功并就绪于: %s", listenURL)
 	return &ProcessResult{
-		WsUrl: l.cfg.ListenAddr,
+		WsUrl: listenURL,
 	}, nil
 }
 
-// NewLocalProcessManager 初始化进程管理器
+// NewLocalProcessManager 初始化进程管理器。
+//
+// ListenAddr 为空时自动挑选一个空闲本地端口，支持同一台机器跑多个 profile。
 func NewLocalProcessManager(cfg LocalProcessConfig) (Process, error) {
 	if cfg.BinPath == "" {
 		cfg.BinPath = "codex"
 	}
+	cfg.ListenAddr = strings.TrimPrefix(strings.TrimSpace(cfg.ListenAddr), "ws://")
 	if cfg.ListenAddr == "" {
-		cfg.ListenAddr = "127.0.0.1:4500"
+		addr, err := freeListenAddr()
+		if err != nil {
+			return nil, fmt.Errorf("选择本地监听端口失败: %w", err)
+		}
+		cfg.ListenAddr = addr
 	}
 	if cfg.Stdout == nil {
 		cfg.Stdout = os.Stdout
@@ -100,10 +113,22 @@ func NewLocalProcessManager(cfg LocalProcessConfig) (Process, error) {
 	if cfg.Stderr == nil {
 		cfg.Stderr = os.Stderr
 	}
-	cfg.ListenAddr = fmt.Sprintf("ws://%s", cfg.ListenAddr)
 	return &localProcessManager{
 		cfg: cfg,
 	}, nil
+}
+
+// freeListenAddr 选一个当前空闲的 127.0.0.1 端口（监听后立即关闭，交给 codex 绑定）。
+func freeListenAddr() (string, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		return "", err
+	}
+	return addr, nil
 }
 
 // Stop 优雅关闭 app-server 子进程
