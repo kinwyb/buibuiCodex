@@ -877,7 +877,7 @@ Content-Type: application/json
 - `frames` 按时间升序，与实时流的时序一致；每帧的 `reqID` 指向所属轮次，前端据此把过程挂到对应问答下方。
 - 每帧的 `eventID` 与实时流用的是同一套 ID（同一条消息、同一个工具，历史与实时取值相同）。所以先拉历史、再接实时，同一个实体不会重复建气泡；这也是"历史与实时共用一条渲染管线"能成立的前提。
 - 帧一律 `delta=false`，是**全量快照**。开始帧（`tool_start`）与完成帧（`tool_completed`）共享同一个工具 ID，按 ID 覆盖即可得到最终状态；只有开始帧没有完成帧，说明该步被打断。
-- 只回放关键帧（`item` 生命周期、审批、错误），**不重放逐 token 的 delta**。delta 在 `turn_events` 里仍然完整保留，需要时按 `method` 单独取。
+- 只回放关键帧（`item` 生命周期、审批、错误），**不重放逐 token 的 delta**；delta 帧本身不落库（只服务实时流），完整内容随 `item/completed` 落库。
 - 出于体积考虑，历史里的 `frames` 是**有上限的**：每轮最多 200 帧，单个文本（思考、命令输出、工具结果）截断到 4KB，被截断的帧带 `truncated: true`，整体被截时 `framesTruncated: true`。想要完整内容用下面单轮接口。
 - `framesTruncated` 为 true 只代表「不是 100% 完整」，不影响已返回帧的正确性。
 

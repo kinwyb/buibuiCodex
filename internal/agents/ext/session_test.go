@@ -459,7 +459,7 @@ func TestSessionExtensionPersistsRawCodexEvent(t *testing.T) {
 	}
 }
 
-func TestSessionExtensionRecordRawEventPersistsAllAndCleansDeltas(t *testing.T) {
+func TestSessionExtensionRecordRawEventSkipsDeltas(t *testing.T) {
 	ctx := context.Background()
 	store := newTestSessionDB(t)
 	ext := NewSessionExtension(store)
@@ -478,6 +478,10 @@ func TestSessionExtensionRecordRawEventPersistsAllAndCleansDeltas(t *testing.T) 
 		ThreadID: "th-1", TurnID: "turn-1", RunTurnID: "tu-1",
 		Type: "notification", Method: string(rpcitem.ItemAgentMessageDelta), RawData: deltaRaw,
 	})
+	// 增量帧不落库：不需要先写后删
+	if rows, err := store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-1"}}); err != nil || len(rows) != 1 {
+		t.Fatalf("delta 不应落库: %+v err=%v", rows, err)
+	}
 	ext.RecordRawEvent(&common.RawEvent{
 		ThreadID: "th-1", TurnID: "turn-1", RunTurnID: "tu-1",
 		Type: "notification", Method: string(rpcitem.ItemCompleted), RawData: completeRaw, ItemID: "item-1",
@@ -492,7 +496,7 @@ func TestSessionExtensionRecordRawEventPersistsAllAndCleansDeltas(t *testing.T) 
 
 	rows, err := store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-1"}})
 	if err != nil || len(rows) != 3 {
-		t.Fatalf("原始事件落库不符（delta 应在 item/completed 后清理）: %+v err=%v", rows, err)
+		t.Fatalf("原始事件落库不符: %+v err=%v", rows, err)
 	}
 	if rows[0].Method != string(rpcitem.ItemStarted) || rows[1].Method != string(rpcitem.ItemCompleted) ||
 		rows[2].Method != string(rpcitem.TurnCompleted) {

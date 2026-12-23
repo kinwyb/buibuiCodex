@@ -91,8 +91,6 @@ type ISession interface {
 	TurnEventOpenTurns(ctx context.Context, since time.Time, limit int) ([]TurnEventOpenTurn, error)
 	// TurnEventDeleteByMethods 删除某轮下指定 method 的事件（逐 token 增量帧清理）。
 	TurnEventDeleteByMethods(ctx context.Context, turnID string, methods []string) error
-	// TurnEventDeleteByRun 删除某一次实际运行下指定 method 的事件。
-	TurnEventDeleteByRun(ctx context.Context, runTurnID string, methods []string) error
 }
 
 // sessionStorage ISession 的 GORM 实现，跨文件按领域拆分：

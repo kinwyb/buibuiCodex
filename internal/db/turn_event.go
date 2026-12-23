@@ -32,7 +32,7 @@ const (
 	// DefaultTurnEventLimit 未指定 limit 时返回的事件条数。
 	DefaultTurnEventLimit = 500
 	// MaxTurnEventLimit 单次查询的最大事件条数。
-	// turn_events 里逐 token 的 delta 也只是一行，一次拉全量容易把响应撑爆，
+	// turn_events 单行可能是很大的原始载荷，一次拉全量容易把响应撑爆，
 	// 因此上限比轮次查询高但仍有硬顶，超出后由调用方用 AfterSeq 续拉。
 	MaxTurnEventLimit = 20000
 )
@@ -46,9 +46,7 @@ type TurnEventQuery struct {
 	RunTurnIDs []string
 	// ThreadID 线程标识，与 TurnIDs 二选一。
 	ThreadID string
-	// Methods 只取这些 method 的事件。
-	// 生成过程中逐 token 的 delta 也会落库（item 完成即被清理），
-	// 回放时传关键帧白名单可把行数压到千分之一。
+	// Methods 只取这些 method 的事件；回放传关键帧白名单即可挡住其余记录。
 	Methods []string
 	// AfterSeq 只取 seq 大于该值的事件，用于向后翻页。
 	AfterSeq uint

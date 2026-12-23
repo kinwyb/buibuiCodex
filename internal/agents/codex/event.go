@@ -53,11 +53,15 @@ func (a *Agent) unknownTurnEventHandler(event *clientEvent) {
 	a.parseEvent(state, event)
 }
 
-// persistRawEvent 把所有原始 codex 协议事件交给上层落库通道。
-// 不依赖 turn/thread 订阅与业务事件映射，未知 turn、迟到事件和 error 通知也能落库。
+// persistRawEvent 把没有映射成业务帧的原始 codex 协议事件交给上层落库通道。
+// 已映射的事件由业务扩展统一落库，这里跳过以避免同一行写两遍；
+// 未订阅、映射不出业务帧、迟到事件和 error 通知仍走这里。
 func (a *Agent) persistRawEvent(event *clientEvent) {
+	if event == nil || event.mapped {
+		return
+	}
 	handler := a.currentRawEventHandler()
-	if handler == nil || event == nil {
+	if handler == nil {
 		return
 	}
 	itemID := ""
@@ -205,6 +209,7 @@ func (a *Agent) parseEvent(state *common.AgentMessage, notification *clientEvent
 		parseTokenUsage(event, notification)
 	}
 	if event.Type != "" {
+		notification.mapped = true
 		state.EventHandler(event)
 	}
 }

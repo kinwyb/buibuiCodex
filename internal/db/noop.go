@@ -68,9 +68,6 @@ func (noopSessionStorage) TurnEventOpenTurns(context.Context, time.Time, int) ([
 func (noopSessionStorage) TurnEventDeleteByMethods(context.Context, string, []string) error {
 	return nil
 }
-func (noopSessionStorage) TurnEventDeleteByRun(context.Context, string, []string) error {
-	return nil
-}
 
 type noopTaskStorage struct{}
 

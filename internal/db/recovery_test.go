@@ -101,31 +101,6 @@ func TestTurnEventOpenTurnsSeparatesRunsUnderSameLogicalTurn(t *testing.T) {
 	}
 }
 
-func TestTurnEventDeleteByRunOnlyDeletesCurrentRun(t *testing.T) {
-	s := newRecoveryTestStorage(t)
-	ctx := context.Background()
-	base := time.Now()
-	for _, event := range []TurnEvent{
-		{ID: "d1", ThreadID: "t1", TurnID: "logical-1", RunTurnID: "run-1", Method: "item/agentMessage/delta", RawData: `{"itemId":"i1","delta":"旧"}`, CreateTime: base},
-		{ID: "d2", ThreadID: "t1", TurnID: "logical-1", RunTurnID: "run-2", Method: "item/agentMessage/delta", RawData: `{"itemId":"i2","delta":"新"}`, CreateTime: base},
-	} {
-		event := event
-		if err := s.TurnEventSave(ctx, &event); err != nil {
-			t.Fatalf("保存事件失败: %v", err)
-		}
-	}
-	if err := s.TurnEventDeleteByRun(ctx, "run-1", []string{"item/agentMessage/delta"}); err != nil {
-		t.Fatalf("按 run 清理失败: %v", err)
-	}
-	events, err := s.TurnEventList(ctx, TurnEventQuery{TurnIDs: []string{"logical-1"}})
-	if err != nil {
-		t.Fatalf("查询事件失败: %v", err)
-	}
-	if len(events) != 1 || events[0].RunTurnID != "run-2" {
-		t.Fatalf("只应删除 run-1 的 delta，实际 %+v", events)
-	}
-}
-
 func TestInitBackfillsLegacyRunTurnID(t *testing.T) {
 	storage, err := NewSQLiteStorage(filepath.Join(t.TempDir(), "backfill.db"))
 	if err != nil {

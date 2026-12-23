@@ -76,6 +76,38 @@ func TestParseItemEventCommandExecution(t *testing.T) {
 	}
 }
 
+func TestMappedBusinessEventSkipsRawPersist(t *testing.T) {
+	agent := &Agent{}
+	var raw []*common.RawEvent
+	agent.SetRawEventHandler(func(ev *common.RawEvent) {
+		raw = append(raw, ev)
+	})
+	state, events := newEventState()
+
+	// 已映射成业务帧：落库交给业务扩展，原始通道不再重复写
+	mapped := lifecycleNotification(rpcitem.ItemStarted,
+		`{"threadId":"th","turnId":"tu","item":{"id":"item-1","type":"agentMessage","text":""}}`)
+	agent.parseEvent(state, mapped)
+	agent.clientEvent(mapped)
+
+	// 未识别的 item 类型映射不出业务帧：仍由原始通道落库
+	unmapped := lifecycleNotification(rpcitem.ItemStarted,
+		`{"threadId":"th","turnId":"tu","item":{"id":"item-2","type":"futureItem","text":""}}`)
+	agent.parseEvent(state, unmapped)
+	agent.clientEvent(unmapped)
+
+	// turn/started 不产业务帧：走原始通道
+	agent.clientEvent(lifecycleNotification(rpcitem.TurnStarted,
+		`{"threadId":"th","turn":{"id":"tu","rootTurnId":"logical-1"}}`))
+
+	if len(*events) != 1 || (*events)[0].Type != messages.EventMessageStart {
+		t.Fatalf("业务帧不符: %+v", *events)
+	}
+	if len(raw) != 2 || raw[0].ItemID != "item-2" || raw[1].Method != string(rpcitem.TurnStarted) {
+		t.Fatalf("原始事件落库范围不符: %+v", raw)
+	}
+}
+
 func TestParseItemEventFunctionAndMCPToolCall(t *testing.T) {
 	agent := &Agent{}
 	state, events := newEventState()

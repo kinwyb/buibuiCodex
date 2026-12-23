@@ -31,6 +31,8 @@ type clientEvent struct {
 	Method   string          `json:"method"` //方法
 	RawData  json.RawMessage `json:"raw_data"`
 	Raw      any             `json:"-"` //原始数据解析出来的对象
+	// mapped 标记该事件已映射为业务帧：落库由业务扩展负责，原始通道不再重复写一遍。
+	mapped bool
 }
 
 func (e *clientEvent) To[T any]() (T, error) {
@@ -244,10 +246,8 @@ func (c *client) requestLoop() {
 				default:
 					slog.Debug(fmt.Sprintf("codex app-server unsupported request type: %s => %s", req.Method, req.Params.String()))
 				}
-				if c.eHandler != nil {
-					callEventHandler(c.eHandler, event)
-				}
 				// 如果存在线程ID,并且是有效的事件，进行事件回调
+				// 先走线程处理器：它会把事件映射为业务帧并标记 mapped，默认处理器据此跳过重复落库。
 				if event.ThreadID != "" && event.Type != "" {
 					c.threadMu.Lock()
 					sub, has := c.threadSub[event.ThreadID]
@@ -255,6 +255,9 @@ func (c *client) requestLoop() {
 					if has {
 						callEventHandler(sub, event)
 					}
+				}
+				if c.eHandler != nil {
+					callEventHandler(c.eHandler, event)
 				}
 			}
 		}

@@ -29,16 +29,16 @@ var _ agents.Background = (*SessionExtension)(nil)
 // persistWorkers 落库并发度：同一会话按 key 串行，不同会话可并行写库。
 const persistWorkers = 4
 
-// rawDeltaEventMethods 与旧版 clientEvent 一致：item/completed 后删除逐 token / 输出流增量事件。
-var rawDeltaEventMethods = []string{
-	string(rpcitem.ItemAgentMessageDelta),
-	string(rpcitem.ItemReasoningTextDelta),
-	string(rpcitem.ItemReasoningSummaryTextDelta),
-	string(rpcitem.ItemPlanDelta),
-	string(rpcitem.ItemCommandExecutionOutputDelta),
-	string(rpcitem.ItemFileChangeOutputDelta),
-	string(rpcitem.CommandExecOutputDelta),
-	string(rpcitem.ProcessOutputDelta),
+// rawDeltaMethods 增量帧只服务实时流，不落库：完整内容随 item/completed 落库，回放也不读取 delta。
+var rawDeltaMethods = map[string]bool{
+	string(rpcitem.ItemAgentMessageDelta):           true,
+	string(rpcitem.ItemReasoningTextDelta):          true,
+	string(rpcitem.ItemReasoningSummaryTextDelta):   true,
+	string(rpcitem.ItemPlanDelta):                   true,
+	string(rpcitem.ItemCommandExecutionOutputDelta): true,
+	string(rpcitem.ItemFileChangeOutputDelta):       true,
+	string(rpcitem.CommandExecOutputDelta):          true,
+	string(rpcitem.ProcessOutputDelta):              true,
 }
 
 // SessionExtension 会话生命周期扩展：把会话 / 请求 / thread / turn / 事件记录落到 sessionDB。
@@ -244,7 +244,7 @@ func (e *SessionExtension) BeforePrompt(ctx context.Context, state *common.Agent
 
 // SupplementEvent 落库事件与 token 用量。
 //
-// 落库放到后台队列：一次事件要写 turn_events（item/completed 还要删增量行）和 token 用量，
+// 落库放到后台队列：一次事件要写 turn_events 和 token 用量，
 // 直接做会把数据库往返压在 codex 读循环上。队列按会话串行，保证同一会话的落库顺序；
 // 收尾帧（finished / Terminal error）会等本会话队列排空再返回，保证历史查询能读到完整结果。
 func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.AgentMessage, agent common.IAgent, event *messages.Event) {
@@ -344,11 +344,6 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 				if err := e.store.TurnEventUpsert(dbCtx, turnEvent); err != nil {
 					slog.Warn("save turn event failed", "reqID", reqID, "method", method, "error", err)
 				}
-				if method == string(rpcitem.ItemCompleted) && turnEventRunID != "" {
-					if err := e.store.TurnEventDeleteByRun(dbCtx, turnEventRunID, rawDeltaEventMethods); err != nil {
-						slog.Warn("delete delta turn events failed", "runTurnID", turnEventRunID, "error", err)
-					}
-				}
 			}
 			if hasUsage {
 				if usageTurnID != "" {
@@ -422,10 +417,10 @@ func (e *SessionExtension) ResolveUnknownTurnState(turnID, runTurnID string) *co
 	return common.NewAgentMessage(input)
 }
 
-// RecordRawEvent 按旧版 clientEvent 语义持久化所有原始 codex 协议事件。
-// 原始事件不经过业务事件映射，也不发布到总线；未知 turn、迟到事件和 error 通知都会落库。
+// RecordRawEvent 持久化没有映射成业务帧的原始 codex 协议事件。
+// 原始事件不发布到总线；未知 turn、迟到事件和 error 通知都会落库，增量帧直接跳过。
 func (e *SessionExtension) RecordRawEvent(ev *common.RawEvent) {
-	if e == nil || e.store == nil || ev == nil {
+	if e == nil || e.store == nil || ev == nil || rawDeltaMethods[ev.Method] {
 		return
 	}
 	eventID := ""
@@ -462,11 +457,6 @@ func (e *SessionExtension) RecordRawEvent(ev *common.RawEvent) {
 		if err := e.store.TurnEventUpsert(context.Background(), row); err != nil {
 			slog.Warn("save raw turn event failed", "threadID", threadID, "turnID", turnID,
 				"runTurnID", runTurnID, "method", method, "error", err)
-		}
-		if method == string(rpcitem.ItemCompleted) && runTurnID != "" {
-			if err := e.store.TurnEventDeleteByRun(context.Background(), runTurnID, rawDeltaEventMethods); err != nil {
-				slog.Warn("delete raw delta events failed", "runTurnID", runTurnID, "error", err)
-			}
 		}
 	})
 }
