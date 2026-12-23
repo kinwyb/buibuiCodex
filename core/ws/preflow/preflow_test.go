@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
-	"github.com/kinwyb/buibuiCodex/decision"
+	"github.com/kinwyb/buibuiCodex/internal/decision"
 )
 
 // fakeTransport 按 op 依次吐出预设回执，并记录服务端下发的请求

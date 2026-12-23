@@ -14,9 +14,9 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/kinwyb/buibuiCodex/core/config"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
-	"github.com/kinwyb/buibuiCodex/decision"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/decision"
 )
 
 // scriptedDecider 按问题 id 给答案：page 选页面，entry 选入口。
