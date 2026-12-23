@@ -14,10 +14,12 @@ type AgentProfileItem struct {
 
 // AgentPage 登录后的主页面状态。
 type AgentPage struct {
-	Session        *Session
-	Profiles       []AgentProfileItem
-	Selected       int
-	Profile        *settings.Profile
+	Session  *Session
+	Profiles []AgentProfileItem
+	Selected int
+	Profile  *settings.Profile
+	// Twin 数字分身 runner 配置，直接指向 app 的 settings.Settings 供表单绑定
+	Twin           *settings.Settings
 	ConnState      runtime.State
 	Error          string
 	Notice         string
@@ -33,6 +35,7 @@ type AgentActions struct {
 	SaveSettings  func()
 	BrowseCodex   func()
 	BrowseWorkDir func()
+	BrowseBrowser func()
 	Connect       func()
 	Disconnect    func()
 }
@@ -40,24 +43,25 @@ type AgentActions struct {
 // RenderAgentPage 渲染登录后的主页面：连接状态 + Agent Profile 配置。
 func RenderAgentPage(c *ui.Context, page AgentPage, actions AgentActions) {
 	t := c.Theme()
-	ui.Column(c).FillWidth().Padding(24).Gap(14).Children(func() {
-		renderAgentHeader(c, page, actions)
-		renderConnState(c, page, actions)
-		renderProfileEditor(c, page, actions)
-		if page.Error != "" {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(10, 12).Radius(8).
-				Background(t.Danger.Alpha(0.1)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
-				ui.Text(c, page.Error).FontSize(12).TextColor(t.Danger)
-			})
-		}
-		if page.Notice != "" {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(10, 12).Radius(8).
-				Background(t.Success.Alpha(0.1)).Border(1, t.Success.Alpha(0.25)).Children(func() {
-				ui.Text(c, page.Notice).FontSize(12).TextColor(t.Success)
-			})
-		}
-		ui.Text(c, "数字分身 runner 将在后续版本接入；当前支持本机 Codex 执行普通对话。").
-			FontSize(12).TextColor(t.TextMuted)
+	ui.Scroll(c).FillHeight().Children(func() {
+		ui.Column(c).FillWidth().Padding(24).Gap(14).Children(func() {
+			renderAgentHeader(c, page, actions)
+			renderConnState(c, page, actions)
+			renderProfileEditor(c, page, actions)
+			renderTwinRunner(c, page, actions)
+			if page.Error != "" {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(10, 12).Radius(8).
+					Background(t.Danger.Alpha(0.1)).Border(1, t.Danger.Alpha(0.3)).Children(func() {
+					ui.Text(c, page.Error).FontSize(12).TextColor(t.Danger)
+				})
+			}
+			if page.Notice != "" {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Padding(10, 12).Radius(8).
+					Background(t.Success.Alpha(0.1)).Border(1, t.Success.Alpha(0.25)).Children(func() {
+					ui.Text(c, page.Notice).FontSize(12).TextColor(t.Success)
+				})
+			}
+		})
 	})
 }
 
@@ -199,4 +203,65 @@ func renderProfileEditor(c *ui.Context, page AgentPage, actions AgentActions) {
 			ui.Text(c, "已连接时不可修改配置，请断开后编辑。").FontSize(12).TextColor(t.TextMuted)
 		}
 	})
+}
+
+func renderTwinRunner(c *ui.Context, page AgentPage, actions AgentActions) {
+	t := c.Theme()
+	cfg := page.Twin
+	if cfg == nil {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Text(c, "数字分身").FontSize(14).Bold()
+		ui.Text(c, "未启用时普通对话仍由本机 agent 执行；启用后没有 Web 页面执行器时由本机拉起页面。").
+			FontSize(12).TextColor(t.TextMuted)
+		ui.Column(c).FillWidth().Gap(8).Disabled(!page.EditingEnabled).Children(func() {
+			ui.Checkbox(c, &cfg.RunnerEnabled, "启用数字分身（本机 runner 拉起页面执行器）")
+			ui.Form(c, func() {
+				ui.Field(c, "数字分身 Profile", func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						if ui.Button(c, twinProfileLabel("", cfg.TwinProfile)).Clicked() {
+							cfg.TwinProfile = ""
+						}
+						for _, item := range page.Profiles {
+							item := item
+							label := item.Name
+							if label == "" {
+								label = item.ID
+							}
+							if item.ID == cfg.TwinProfile {
+								label = "● " + label
+							}
+							if ui.Button(c, label).Clicked() {
+								cfg.TwinProfile = item.ID
+							}
+						}
+					})
+				})
+				ui.Field(c, "前端地址", func() {
+					ui.TextInput(c, &cfg.FrontendURL).MinWidth(320).
+						Placeholder("bodaWay 页面地址，如 http://127.0.0.1:5173")
+				})
+				ui.Field(c, "浏览器路径", func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c, &cfg.BrowserPath).MinWidth(260).Placeholder("留空自动查找 Chrome/Chromium")
+						if ui.Button(c, "选择浏览器").Clicked() && actions.BrowseBrowser != nil {
+							actions.BrowseBrowser()
+						}
+					})
+				})
+				ui.Field(c, "页面窗口", func() {
+					ui.Checkbox(c, &cfg.ShowWindow, "显示浏览器窗口（默认无头运行）")
+				})
+			})
+		})
+	})
+}
+
+func twinProfileLabel(id, selected string) string {
+	label := "跟随默认 Profile"
+	if selected == "" {
+		return "● " + label
+	}
+	return label
 }

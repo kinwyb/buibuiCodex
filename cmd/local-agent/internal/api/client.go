@@ -23,6 +23,7 @@ import (
 const (
 	defaultTimeout = 15 * time.Second
 	loginPath      = "/ws/login"
+	pageWSPath     = "/ws"
 	agentWSPath    = "/ws/agent"
 	agentFilesPath = "/ws/agent/files"
 	maxErrorBytes  = 64 << 10
@@ -108,6 +109,16 @@ func (c *Client) endpoint(path string) string {
 // AgentWSURL 返回本机 agent 反向连接的 WebSocket 地址（/ws/agent?token=...）。
 // http -> ws，https -> wss；服务端路径前缀（如有）会一并保留。
 func (c *Client) AgentWSURL(token string) (string, error) {
+	return c.wsURL(agentWSPath, token)
+}
+
+// PageWSURL 返回数字分身页面连接的 Agent WebSocket 地址（/ws，不带 token）。
+// 页面用注入到 localStorage 的登录 token 自行鉴权，这里只提供地址。
+func (c *Client) PageWSURL() (string, error) {
+	return c.wsURL(pageWSPath, "")
+}
+
+func (c *Client) wsURL(path, token string) (string, error) {
 	parsed, err := url.Parse(c.baseURL)
 	if err != nil || parsed.Host == "" {
 		return "", errors.New("服务端地址无效")
@@ -120,10 +131,12 @@ func (c *Client) AgentWSURL(token string) (string, error) {
 	default:
 		return "", errors.New("服务端地址需为 http(s)")
 	}
-	parsed.Path = strings.TrimRight(parsed.Path, "/") + agentWSPath
-	query := parsed.Query()
-	query.Set("token", token)
-	parsed.RawQuery = query.Encode()
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + path
+	if token != "" {
+		query := parsed.Query()
+		query.Set("token", token)
+		parsed.RawQuery = query.Encode()
+	}
 	return parsed.String(), nil
 }
 

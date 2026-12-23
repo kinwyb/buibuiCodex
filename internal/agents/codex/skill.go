@@ -58,6 +58,15 @@ func (s *Skill) List(ctx context.Context, cwd string) ([]SkillInfo, error) {
 	return result.Data[0].Skills, nil
 }
 
+// SetExtraRoots 追加技能扫描根目录（根目录下每个子目录是一个技能）。
+// 用于把本机 app 随包携带的技能（如 digital-twin-response）注入 codex，不改用户 ~/.codex。
+func (s *Skill) SetExtraRoots(ctx context.Context, roots []string) error {
+	if len(roots) == 0 {
+		return nil
+	}
+	return s.client.Call(ctx, rpcitem.SkillsExtraRootsSet, map[string]any{"extraRoots": roots}, nil)
+}
+
 // Enable 启用skill,skillpath是指skill.md的完整路径
 func (s *Skill) Enable(ctx context.Context, skillpath string) error {
 	params := map[string]any{

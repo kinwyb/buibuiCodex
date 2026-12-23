@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type app struct {
 	creds         credentials.Store
 	settingsStore settings.Store
 	filesDir      string
+	skillDir      string
 
 	// 登录输入由界面直接绑定（UI 线程），提交时取快照。
 	serverURL string
@@ -64,11 +66,12 @@ type app struct {
 	pickFile func(title, defaultPath string, directory bool) (string, error)
 }
 
-func newApp(creds credentials.Store, cfgStore settings.Store, filesDir string) *app {
+func newApp(creds credentials.Store, cfgStore settings.Store, filesDir, skillDir string) *app {
 	a := &app{
 		creds:         creds,
 		settingsStore: cfgStore,
 		filesDir:      filesDir,
+		skillDir:      skillDir,
 		serverURL:     defaultServerURL,
 		newClient: func(baseURL string) loginClient {
 			return api.New(baseURL, loginTimeout)
@@ -78,6 +81,7 @@ func newApp(creds credentials.Store, cfgStore settings.Store, filesDir string) *
 		},
 	}
 	a.pickFile = func(title, defaultPath string, directory bool) (string, error) {
+		log.Printf("打开文件选择: title=%q directory=%v defaultPath=%q", title, directory, defaultPath)
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:            a.win,
 			Title:             title,
@@ -86,11 +90,14 @@ func newApp(creds credentials.Store, cfgStore settings.Store, filesDir string) *
 			CreateDirectories: directory,
 		})
 		if err != nil {
+			log.Printf("文件选择失败: %v", err)
 			return "", err
 		}
 		if len(paths) == 0 {
+			log.Printf("文件选择已取消: title=%q", title)
 			return "", nil // 用户取消
 		}
+		log.Printf("文件选择结果: title=%q path=%q", title, paths[0])
 		return paths[0], nil
 	}
 	if cfgStore != nil {
@@ -147,6 +154,7 @@ func (a *app) view(c *ui.Context) {
 		Profiles:       items,
 		Selected:       a.selected,
 		Profile:        profile,
+		Twin:           &a.cfg,
 		ConnState:      conn,
 		Error:          errText,
 		Notice:         notice,
@@ -159,6 +167,7 @@ func (a *app) view(c *ui.Context) {
 		SaveSettings:  func() { a.saveSettings() },
 		BrowseCodex:   a.browseCodexBin,
 		BrowseWorkDir: a.browseWorkDir,
+		BrowseBrowser: a.browseBrowser,
 		Connect:       a.connect,
 		Disconnect:    a.disconnect,
 	})
@@ -360,6 +369,37 @@ func (a *app) browseWorkDir() {
 	a.invalidate()
 }
 
+// browseBrowser 打开系统文件选择器选择数字分身 runner 使用的浏览器。
+func (a *app) browseBrowser() {
+	path, err := a.pickFile("选择浏览器可执行文件", a.cfg.BrowserPath, false)
+	if err != nil {
+		a.setError(fmt.Errorf("选择文件失败: %w", err))
+		return
+	}
+	if path == "" {
+		return
+	}
+	a.cfg.BrowserPath = path
+	a.clearNotice()
+	a.invalidate()
+}
+
+// validateTwinSettings 校验数字分身配置：启用时必须填写合法的前端地址。
+func validateTwinSettings(cfg settings.Settings) error {
+	if !cfg.RunnerEnabled {
+		return nil
+	}
+	frontend := strings.TrimSpace(cfg.FrontendURL)
+	if frontend == "" {
+		return errors.New("启用数字分身需要填写数字分身前端地址")
+	}
+	parsed, err := url.Parse(frontend)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return errors.New("数字分身前端地址需形如 http://127.0.0.1:5173")
+	}
+	return nil
+}
+
 func (a *app) saveSettings() bool {
 	draft := a.draft
 	draft.ID = strings.TrimSpace(draft.ID)
@@ -376,6 +416,10 @@ func (a *app) saveSettings() bool {
 	a.draft = draft
 	a.applyDraft()
 	a.cfg = a.cfg.Normalize()
+	if err := validateTwinSettings(a.cfg); err != nil {
+		a.setError(err)
+		return false
+	}
 	// 定位规范化后的当前 profile（ID 可能相同，取第一个匹配）
 	found := false
 	for i, p := range a.cfg.Profiles {
@@ -431,6 +475,7 @@ func (a *app) connect() {
 		UserID:   sess.UserID,
 		Settings: a.cfg,
 		FilesDir: a.filesDir,
+		SkillDir: a.skillDir,
 		OnState:  a.onRuntimeState,
 	})
 

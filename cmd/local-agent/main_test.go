@@ -147,7 +147,7 @@ func waitFor(t *testing.T, cond func() bool) {
 func newTestApp() (*app, *fakeCredStore, *fakeSettingsStore) {
 	creds := &fakeCredStore{}
 	settingsStore := &fakeSettingsStore{}
-	return newApp(creds, settingsStore, "/tmp/buibui-local-agent-test"), creds, settingsStore
+	return newApp(creds, settingsStore, "/tmp/buibui-local-agent-test", ""), creds, settingsStore
 }
 
 func fillLogin(a *app, client *fakeLoginClient) {
@@ -276,6 +276,7 @@ func TestConnectAndDisconnectAgentRuntime(t *testing.T) {
 	a, _, _ := newTestApp()
 	client := &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001"}}
 	fillLogin(a, client)
+	a.skillDir = "/tmp/buibui-local-agent-skills"
 	fakeRT := &fakeAgentRuntime{}
 	a.newRuntime = func(opts runtime.Options) agentRuntime {
 		fakeRT.mu.Lock()
@@ -300,7 +301,8 @@ func TestConnectAndDisconnectAgentRuntime(t *testing.T) {
 	opts := fakeRT.opts
 	fakeRT.mu.Unlock()
 	if opts.BaseURL != "http://127.0.0.1:8765" || opts.Token != "tk-1" || opts.UserID != "E001" ||
-		len(opts.Settings.Profiles) == 0 || opts.Settings.Profiles[0].ID != "codex" {
+		len(opts.Settings.Profiles) == 0 || opts.Settings.Profiles[0].ID != "codex" ||
+		opts.SkillDir != "/tmp/buibui-local-agent-skills" {
 		t.Fatalf("运行时参数 = %+v", opts)
 	}
 	tt.Frame()
@@ -433,5 +435,60 @@ func TestProfileBrowseFileAndDirectory(t *testing.T) {
 	}
 	if a.draft.CodexBin != "/opt/homebrew/bin/codex" {
 		t.Fatalf("取消选择后不应修改路径: %+v", a.draft)
+	}
+}
+
+func TestTwinRunnerSettingsValidateSaveAndBrowse(t *testing.T) {
+	a, _, settingsStore := newTestApp()
+	fillLogin(a, &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001"}})
+	tt := ui.NewTester(a.view, 900, 2000)
+	loginThroughUI(t, tt, a)
+
+	tt.Frame()
+	if err := tt.Click("启用数字分身（本机 runner 拉起页面执行器）"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.cfg.RunnerEnabled {
+		t.Fatal("勾选后应启用数字分身")
+	}
+	if a.saveSettings() {
+		t.Fatal("未填前端地址不应保存成功")
+	}
+	if !strings.Contains(a.errText, "前端地址") {
+		t.Fatalf("错误提示 = %q", a.errText)
+	}
+
+	a.cfg.FrontendURL = "not-a-url"
+	tt.Frame()
+	if a.saveSettings() {
+		t.Fatal("非法前端地址不应保存成功")
+	}
+
+	a.cfg.FrontendURL = "http://127.0.0.1:5173"
+	a.cfg.TwinProfile = "codex"
+	gotDirectory := true
+	a.pickFile = func(_, _ string, directory bool) (string, error) {
+		gotDirectory = directory
+		return "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", nil
+	}
+	tt.Frame()
+	if err := tt.Click("选择浏览器"); err != nil {
+		t.Fatal(err)
+	}
+	if gotDirectory {
+		t.Fatal("选择浏览器应使用文件选择器")
+	}
+	if a.cfg.BrowserPath != "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" {
+		t.Fatalf("浏览器路径 = %q", a.cfg.BrowserPath)
+	}
+
+	tt.Frame()
+	if err := tt.Click("保存配置"); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := settingsStore.snapshot()
+	if !ok || !saved.RunnerEnabled || saved.FrontendURL != "http://127.0.0.1:5173" ||
+		saved.TwinProfile != "codex" || saved.BrowserPath == "" {
+		t.Fatalf("保存的数字分身配置 = %+v ok=%v", saved, ok)
 	}
 }

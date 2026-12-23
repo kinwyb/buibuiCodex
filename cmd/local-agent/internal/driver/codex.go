@@ -30,6 +30,8 @@ type CodexConfig struct {
 	ProviderName string
 	APIBaseURL   string
 	APIKey       string
+	// ExtraSkillRoots 额外技能根目录（随本机 app 分发的内置技能）
+	ExtraSkillRoots []string
 	// UploadFile 可选：注册本地 send_file 工具，把本机文件上传给用户
 	UploadFile UploadFunc
 }
@@ -78,17 +80,18 @@ func NewCodex(cfg CodexConfig) *Codex {
 		turns: make(map[string]*codexTurn),
 		newAgent: func(cfg CodexConfig) codexRunner {
 			return codex.NewLocalAgent(codex.LocalConfig{
-				Name:         cfg.ProfileID,
-				BinPath:      cfg.CodexBin,
-				ListenAddr:   cfg.ListenAddr,
-				ConfigPath:   cfg.ConfigPath,
-				Env:          cfg.Env,
-				WorkDir:      cfg.WorkDir,
-				Model:        cfg.Model,
-				Description:  cfg.Description,
-				ProviderName: cfg.ProviderName,
-				APIBaseURL:   cfg.APIBaseURL,
-				APIKey:       cfg.APIKey,
+				Name:            cfg.ProfileID,
+				BinPath:         cfg.CodexBin,
+				ListenAddr:      cfg.ListenAddr,
+				ConfigPath:      cfg.ConfigPath,
+				Env:             cfg.Env,
+				WorkDir:         cfg.WorkDir,
+				Model:           cfg.Model,
+				Description:     cfg.Description,
+				ProviderName:    cfg.ProviderName,
+				APIBaseURL:      cfg.APIBaseURL,
+				APIKey:          cfg.APIKey,
+				ExtraSkillRoots: cfg.ExtraSkillRoots,
 			})
 		},
 	}

@@ -34,10 +34,17 @@ type Profile struct {
 
 // Settings 本机 app 的 Agent 配置。
 type Settings struct {
-	DefaultProfile string    `json:"defaultProfile"`
-	TwinProfile    string    `json:"twinProfile,omitempty"`
-	RunnerEnabled  bool      `json:"runnerEnabled"`
-	Profiles       []Profile `json:"profiles"`
+	DefaultProfile string `json:"defaultProfile"`
+	TwinProfile    string `json:"twinProfile,omitempty"`
+	// RunnerEnabled 连接级数字分身开关：开启后本机 runner 可在无 Web 执行器时拉起页面
+	RunnerEnabled bool `json:"runnerEnabled"`
+	// FrontendURL 数字分身前端（bodaWay）地址；启用数字分身时必填
+	FrontendURL string `json:"frontendUrl,omitempty"`
+	// ShowWindow runner 打开的页面是否显示浏览器窗口；默认无头
+	ShowWindow bool `json:"showWindow,omitempty"`
+	// BrowserPath 可选：Chrome/Chromium 可执行文件路径；为空自动查找
+	BrowserPath string    `json:"browserPath,omitempty"`
+	Profiles    []Profile `json:"profiles"`
 }
 
 // Store 配置读写接口。
@@ -67,6 +74,9 @@ func (s Settings) Normalize() Settings {
 		DefaultProfile: strings.TrimSpace(s.DefaultProfile),
 		TwinProfile:    strings.TrimSpace(s.TwinProfile),
 		RunnerEnabled:  s.RunnerEnabled,
+		FrontendURL:    strings.TrimSpace(s.FrontendURL),
+		ShowWindow:     s.ShowWindow,
+		BrowserPath:    strings.TrimSpace(s.BrowserPath),
 	}
 	seen := make(map[string]struct{}, len(s.Profiles))
 	for _, p := range s.Profiles {

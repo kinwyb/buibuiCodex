@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/driver"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/runner"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/settings"
 	agentprotocol "github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common"
@@ -317,5 +318,162 @@ func TestRuntimeRegistersServerToolsOnceAcrossReconnect(t *testing.T) {
 	fake.mu.Unlock()
 	if calls != 1 {
 		t.Fatalf("SetServerTools 调用次数 = %d, want 1", calls)
+	}
+}
+
+type fakeTwinRunner struct {
+	mu       sync.Mutex
+	opened   []runner.OpenOptions
+	closes   int
+	sessions []runner.Session
+}
+
+func (f *fakeTwinRunner) Open(_ context.Context, opts runner.OpenOptions) error {
+	f.mu.Lock()
+	f.opened = append(f.opened, opts)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeTwinRunner) Close(context.Context) error {
+	f.mu.Lock()
+	f.closes++
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeTwinRunner) Sessions() []runner.Session {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]runner.Session(nil), f.sessions...)
+}
+
+func TestRuntimeRunsTwinExecutorFrames(t *testing.T) {
+	sessionResult := make(chan *agentprotocol.Envelope, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws/agent" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		up := websocket.Upgrader{}
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
+		ack := agentprotocol.NewEnvelope(agentprotocol.TypeHelloAck)
+		ack.WithData(&agentprotocol.HelloAck{
+			UserID:   "u1",
+			ViewerID: "twin-u1",
+			Agents:   []agentprotocol.AgentBinding{{Profile: "codex", AgentID: "local:u1:codex"}},
+		})
+		_ = conn.WriteJSON(ack)
+
+		open := agentprotocol.NewEnvelope(agentprotocol.TypeExecutorOpen)
+		open.WithData(&agentprotocol.ExecutorOpen{Mode: "action", ViewerID: "twin-u1"})
+		_ = conn.WriteJSON(open)
+
+		sessions := agentprotocol.NewEnvelope(agentprotocol.TypeExecutorSessions)
+		_ = conn.WriteJSON(sessions)
+
+		for {
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			env, err := agentprotocol.Decode(raw)
+			if err != nil {
+				continue
+			}
+			if env.Type == agentprotocol.TypeExecutorSessionsResult {
+				sessionResult <- env
+				closeEnv := agentprotocol.NewEnvelope(agentprotocol.TypeExecutorClose)
+				closeEnv.WithData(&agentprotocol.ExecutorClose{Reason: "idle"})
+				_ = conn.WriteJSON(closeEnv)
+			}
+		}
+	}))
+	defer server.Close()
+
+	fake := &fakeTwinRunner{sessions: []runner.Session{{
+		ViewerID: "twin-u1", Mode: "action", State: "open",
+		OpenedAt: 1000, LastActiveAt: 2000,
+	}}}
+	rt := New(Options{
+		BaseURL: server.URL, Token: "tk-1", UserID: "u1",
+		Settings: settings.Settings{
+			DefaultProfile: "codex",
+			RunnerEnabled:  true,
+			FrontendURL:    "http://frontend.test",
+			Profiles:       []settings.Profile{{ID: "codex", Name: "本机 Codex", Driver: "codex", Enabled: true}},
+		},
+		FilesDir: t.TempDir(),
+		NewDriver: func(settings.Profile, driver.UploadFunc) (driver.Driver, error) {
+			return &fakeDriver{}, nil
+		},
+		NewTwinRunner: func(runner.Config) TwinRunner { return fake },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := rt.Connect(ctx); err != nil {
+		t.Fatalf("Connect error = %v", err)
+	}
+	defer rt.Disconnect()
+
+	waitRuntime(t, func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return len(fake.opened) == 1
+	})
+	fake.mu.Lock()
+	opened := fake.opened[0]
+	fake.mu.Unlock()
+	if opened.Token != "tk-1" || opened.ViewerID != "twin-u1" || opened.Mode != "action" {
+		t.Fatalf("打开页面参数 = %+v", opened)
+	}
+
+	var env *agentprotocol.Envelope
+	select {
+	case env = <-sessionResult:
+	case <-time.After(3 * time.Second):
+		t.Fatal("未收到 executor.sessions.result")
+	}
+	var data agentprotocol.ExecutorSessionsResult
+	if err := env.DecodeData(&data); err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Sessions) != 1 || data.Sessions[0].ViewerID != "twin-u1" ||
+		data.Sessions[0].OpenedAt != 1000 || data.Sessions[0].State != "open" {
+		t.Fatalf("sessions = %+v", data.Sessions)
+	}
+
+	waitRuntime(t, func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return fake.closes >= 1
+	})
+}
+
+func TestConnectRequiresFrontendURLWhenRunnerEnabled(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer server.Close()
+	rt := New(Options{
+		BaseURL: server.URL, Token: "tk-1", UserID: "u1",
+		Settings: settings.Settings{
+			DefaultProfile: "codex",
+			RunnerEnabled:  true,
+			Profiles:       []settings.Profile{{ID: "codex", Driver: "codex", Enabled: true}},
+		},
+		FilesDir: t.TempDir(),
+		NewDriver: func(settings.Profile, driver.UploadFunc) (driver.Driver, error) {
+			return &fakeDriver{}, nil
+		},
+	})
+	if err := rt.Connect(context.Background()); err == nil {
+		rt.Disconnect()
+		t.Fatal("启用数字分身但未填前端地址时应报错")
 	}
 }

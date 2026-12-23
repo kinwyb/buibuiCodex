@@ -23,15 +23,18 @@ import (
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/agentconn"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/api"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/driver"
+	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/runner"
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/settings"
 	agentprotocol "github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
 const (
-	httpTimeout     = 15 * time.Second
-	fileTimeout     = 5 * time.Minute
-	toolCallTimeout = 10 * time.Minute
+	httpTimeout      = 15 * time.Second
+	fileTimeout      = 5 * time.Minute
+	toolCallTimeout  = 10 * time.Minute
+	twinOpenTimeout  = 30 * time.Second
+	twinCloseTimeout = 10 * time.Second
 )
 
 // AgentState 已连接的本机 agent 摘要（展示用）。
@@ -49,6 +52,13 @@ type State struct {
 	Agents     []AgentState
 }
 
+// TwinRunner 本机数字分身页面执行器（runner.Runner 实现）。
+type TwinRunner interface {
+	Open(ctx context.Context, opts runner.OpenOptions) error
+	Close(ctx context.Context) error
+	Sessions() []runner.Session
+}
+
 // Options 构造运行时依赖。
 type Options struct {
 	BaseURL  string
@@ -57,10 +67,14 @@ type Options struct {
 	Settings settings.Settings
 	// FilesDir 入站文件本机暂存根目录
 	FilesDir string
+	// SkillDir 随 app 分发的内置技能根目录（含 digital-twin-response）
+	SkillDir string
 	OnState  func(State)
 	Logger   *slog.Logger
 	// NewDriver 测试可注入；为空时按 profile.Driver 创建真实 driver
 	NewDriver func(profile settings.Profile, upload driver.UploadFunc) (driver.Driver, error)
+	// NewTwinRunner 测试可注入；为空时用本机浏览器 runner
+	NewTwinRunner func(runner.Config) TwinRunner
 }
 
 type driverEntry struct {
@@ -91,6 +105,7 @@ type Runtime struct {
 	missing  map[string]settings.Profile // profileID -> 尚未绑定 agentID 的 profile
 	hello    []agentprotocol.AgentProfile
 	conn     *agentconn.Client
+	twin     TwinRunner
 
 	runMu sync.Mutex
 	turns map[string]*activeTurn                    // reqID -> turn
@@ -107,7 +122,10 @@ func New(opts Options) *Runtime {
 		opts.Logger = slog.Default()
 	}
 	if opts.NewDriver == nil {
-		opts.NewDriver = defaultNewDriver
+		opts.NewDriver = defaultNewDriver(opts.SkillDir)
+	}
+	if opts.NewTwinRunner == nil {
+		opts.NewTwinRunner = func(cfg runner.Config) TwinRunner { return runner.New(cfg) }
 	}
 	return &Runtime{
 		opts:     opts,
@@ -121,20 +139,27 @@ func New(opts Options) *Runtime {
 	}
 }
 
-func defaultNewDriver(p settings.Profile, upload driver.UploadFunc) (driver.Driver, error) {
-	switch p.Driver {
-	case settings.DriverCodex, "":
-		return driver.NewCodex(driver.CodexConfig{
-			ProfileID:   p.ID,
-			Model:       p.Model,
-			CodexBin:    p.CodexBin,
-			WorkDir:     p.WorkDir,
-			Description: p.Description,
-			Env:         p.Env,
-			UploadFile:  upload,
-		}), nil
-	default:
-		return nil, fmt.Errorf("暂不支持的 driver: %s", p.Driver)
+func defaultNewDriver(skillDir string) func(settings.Profile, driver.UploadFunc) (driver.Driver, error) {
+	var extraSkillRoots []string
+	if strings.TrimSpace(skillDir) != "" {
+		extraSkillRoots = []string{skillDir}
+	}
+	return func(p settings.Profile, upload driver.UploadFunc) (driver.Driver, error) {
+		switch p.Driver {
+		case settings.DriverCodex, "":
+			return driver.NewCodex(driver.CodexConfig{
+				ProfileID:       p.ID,
+				Model:           p.Model,
+				CodexBin:        p.CodexBin,
+				WorkDir:         p.WorkDir,
+				Description:     p.Description,
+				Env:             p.Env,
+				ExtraSkillRoots: extraSkillRoots,
+				UploadFile:      upload,
+			}), nil
+		default:
+			return nil, fmt.Errorf("暂不支持的 driver: %s", p.Driver)
+		}
 	}
 }
 
@@ -214,9 +239,32 @@ func (r *Runtime) Connect(parent context.Context) error {
 		return err
 	}
 
+	var twin TwinRunner
+	if cfg.RunnerEnabled {
+		if strings.TrimSpace(cfg.FrontendURL) == "" {
+			cancel()
+			closeDrivers(profiles)
+			return errors.New("已启用数字分身，但未填写数字分身前端地址")
+		}
+		pageWS, err := r.api.PageWSURL()
+		if err != nil {
+			cancel()
+			closeDrivers(profiles)
+			return err
+		}
+		twin = r.opts.NewTwinRunner(runner.Config{
+			FrontendURL: cfg.FrontendURL,
+			AgentWSURL:  pageWS,
+			BrowserPath: cfg.BrowserPath,
+			ShowWindow:  cfg.ShowWindow,
+			Logger:      r.log,
+		})
+	}
+
 	r.mu.Lock()
 	r.profiles = profiles
 	r.hello = helloAgents
+	r.twin = twin
 	r.connCtx = ctx
 	r.connCancel = cancel
 	r.conn = agentconn.New(wsURL, r, r.log)
@@ -239,6 +287,7 @@ func (r *Runtime) Disconnect() {
 	cancel := r.connCancel
 	conn := r.conn
 	profiles := r.profiles
+	twin := r.twin
 	r.conn = nil
 	r.connCtx = nil
 	r.connCancel = nil
@@ -246,6 +295,7 @@ func (r *Runtime) Disconnect() {
 	r.byAgent = make(map[string]*driverEntry)
 	r.missing = make(map[string]settings.Profile)
 	r.hello = nil
+	r.twin = nil
 	r.state = State{}
 	r.mu.Unlock()
 
@@ -256,6 +306,11 @@ func (r *Runtime) Disconnect() {
 		conn.Close()
 	}
 	closeDrivers(profiles)
+	if twin != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), twinCloseTimeout)
+		_ = twin.Close(ctx)
+		cancel()
+	}
 	r.notify()
 }
 
@@ -393,17 +448,64 @@ func (r *Runtime) OnToolResult(_ *agentprotocol.Envelope, data agentprotocol.Too
 	}
 }
 
-// OnExecutorOpen / OnExecutorClose / OnExecutorSessions：本机 runner 在 P3 接入，P2 先留空。
-func (r *Runtime) OnExecutorOpen(env *agentprotocol.Envelope, data agentprotocol.ExecutorOpen) {
-	r.log.Info("executor.open ignored (runner not implemented yet)", "mode", data.Mode)
+// OnExecutorOpen 拉起本机数字分身页面（异步，避免阻塞读循环）。
+func (r *Runtime) OnExecutorOpen(_ *agentprotocol.Envelope, data agentprotocol.ExecutorOpen) {
+	r.mu.Lock()
+	twin := r.twin
+	r.mu.Unlock()
+	if twin == nil {
+		r.log.Warn("executor.open ignored: 数字分身未启用", "mode", data.Mode)
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), twinOpenTimeout)
+		defer cancel()
+		if err := twin.Open(ctx, runner.OpenOptions{
+			Token:    r.opts.Token,
+			ViewerID: data.ViewerID,
+			Mode:     data.Mode,
+		}); err != nil {
+			r.log.Warn("打开数字分身页面失败", "mode", data.Mode, "viewerID", data.ViewerID, "error", err)
+		}
+	}()
 }
 
-func (r *Runtime) OnExecutorClose(env *agentprotocol.Envelope, data agentprotocol.ExecutorClose) {
-	r.log.Info("executor.close ignored (runner not implemented yet)", "reason", data.Reason)
+// OnExecutorClose 关闭本机数字分身页面。
+func (r *Runtime) OnExecutorClose(_ *agentprotocol.Envelope, data agentprotocol.ExecutorClose) {
+	r.mu.Lock()
+	twin := r.twin
+	r.mu.Unlock()
+	if twin == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), twinCloseTimeout)
+	defer cancel()
+	if err := twin.Close(ctx); err != nil {
+		r.log.Warn("关闭数字分身页面失败", "reason", data.Reason, "error", err)
+	}
 }
 
+// OnExecutorSessions 返回本机当前打开的数字分身页面。
 func (r *Runtime) OnExecutorSessions() []agentprotocol.ExecutorSession {
-	return nil
+	r.mu.Lock()
+	twin := r.twin
+	r.mu.Unlock()
+	if twin == nil {
+		return nil
+	}
+	sessions := twin.Sessions()
+	out := make([]agentprotocol.ExecutorSession, 0, len(sessions))
+	for _, s := range sessions {
+		out = append(out, agentprotocol.ExecutorSession{
+			ViewerID:     s.ViewerID,
+			Mode:         s.Mode,
+			State:        s.State,
+			Busy:         s.Busy,
+			OpenedAt:     s.OpenedAt,
+			LastActiveAt: s.LastActiveAt,
+		})
+	}
+	return out
 }
 
 // OnDisconnected 断线：结束在途 turn 与等待中的工具调用，等待自动重连。

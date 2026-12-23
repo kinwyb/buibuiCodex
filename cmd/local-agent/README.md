@@ -10,7 +10,11 @@
    - 点击「连接服务端」：按 profile 启动本机 codex app-server，连接 `/ws/agent`，上报 `hello` 并接收 `turn.start`。
    - 普通对话由本机 codex 执行：事件回传 `turn.event`、结束回传 `turn.completed`；支持 steer / cancel / approval / user_input。
    - 入站附件通过 `/ws/agent/files` 下载到本机暂存后交给 codex；反向 `tool.call` 复用服务端 `ui_*` 工具；本地 `send_file` 上传文件后回传附件卡片。
-3. 数字分身 runner（`executor.open/close`）在后续版本接入，当前回执空列表。
+3. 数字分身 runner（连接级开关）：主页面可配置数字分身 Profile、前端地址（bodaWay 页面）、浏览器路径与是否显示窗口。
+   - 收到服务端 `executor.open` 时，用独立浏览器上下文（rod `Incognito()`）打开前端，注入登录 token、`buibui.agent.executor-enabled` 与 `buibui.agent.viewer-id`（`twin-<userID>`），页面经 `/ws` 以 `executor.ready` 注册为数字分身执行器；
+   - 收到 `executor.close` 关闭页面与浏览器；`executor.sessions` 返回当前页面摘要；
+   - 本机无 Web 执行器时，服务端委派给本机 twin profile（默认保存的登录 token 与 `/ws` 地址），界面操作走反向 `tool.call`；
+   - `digital-twin-response` 技能随 app 打包，写到 `<数据目录>/skills` 并通过 codex `skills/extraRoots/set` 注入，固定只回复业务结果。
 
 ## 目录
 
@@ -22,7 +26,9 @@ internal/credentials     登录凭证本地存储（0600 文件，后续可换�
 internal/settings        Agent Profile 配置存储
 internal/agentconn       /ws/agent 反向连接客户端（hello / turn / tool / 重连）
 internal/driver          Driver 接口 + Codex 驱动（包装 internal/agents/codex.LocalAgent）
-internal/runtime         连接/执行编排：turn、媒体拉取、工具调用、状态回调
+internal/runtime         连接/执行编排：turn、媒体拉取、工具调用、数字分身帧、状态回调
+internal/runner          数字分身页面执行器（rod 拉起浏览器、注入 token/viewerID、开关页面）
+internal/skill           随 app 分发的内置技能（digital-twin-response）
 internal/views           登录页与主页面视图
 ```
 

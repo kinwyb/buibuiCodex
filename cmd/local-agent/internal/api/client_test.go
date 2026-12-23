@@ -76,6 +76,10 @@ func TestAgentWSURL(t *testing.T) {
 	if err != nil || wsURL != "ws://127.0.0.1:8765/ws/agent?token=tk" {
 		t.Fatalf("AgentWSURL = %q err=%v", wsURL, err)
 	}
+	pageURL, err := New("https://agent.example.test:8443/prefix/", 0).PageWSURL()
+	if err != nil || pageURL != "wss://agent.example.test:8443/prefix/ws" {
+		t.Fatalf("PageWSURL = %q err=%v", pageURL, err)
+	}
 }
 
 func TestClientUploadAndDownloadFile(t *testing.T) {

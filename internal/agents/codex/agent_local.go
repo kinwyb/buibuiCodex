@@ -37,6 +37,8 @@ type LocalConfig struct {
 	ProviderName string
 	APIBaseURL   string
 	APIKey       string
+	// ExtraSkillRoots 额外技能根目录（随本机 app 分发的内置技能）
+	ExtraSkillRoots []string
 }
 
 // LocalAgent 本机 app 的 codex 执行器。
@@ -114,6 +116,13 @@ func (a *LocalAgent) initLocalProcess() error {
 		return fmt.Errorf("连接 app-server 失败: %w", err)
 	}
 	clientObj.RegisterDefaultEventHandler(a.core.clientEvent)
+	if len(a.cfg.ExtraSkillRoots) > 0 {
+		skillsCtx, skillsCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := NewSkill(clientObj).SetExtraRoots(skillsCtx, a.cfg.ExtraSkillRoots); err != nil {
+			slog.Warn("设置本机额外技能目录失败", "roots", a.cfg.ExtraSkillRoots, "error", err)
+		}
+		skillsCancel()
+	}
 	a.core.client = clientObj
 	a.core.isInit = true
 	return nil
