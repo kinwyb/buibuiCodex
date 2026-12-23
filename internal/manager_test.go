@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/internal/agents"
+	"github.com/kinwyb/buibuiCodex/internal/agents/remote"
+	agentprotocol "github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/channel"
 	"github.com/kinwyb/buibuiCodex/internal/common"
@@ -192,8 +194,8 @@ func TestManagerStartRunsAgentAndPersistsSession(t *testing.T) {
 			state.Input.Metadata = messages.NewMetaData()
 		}
 		state.Input.Metadata.SetThreadID("th-1")
-		state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-		state.Input.Metadata.SetValue("codex_turn_id", "run-1")
+		state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+		state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
 		done := state.BuildEvent()
 		done.Type = messages.EventMessageCompleted
 		done.EventID = "item-1"
@@ -631,8 +633,8 @@ func TestManagerConvertsUIEventMessage(t *testing.T) {
 			state.Input.Metadata = messages.NewMetaData()
 		}
 		state.Input.Metadata.SetThreadID("th-ui")
-		state.Input.Metadata.SetValue("codex_root_turn_id", "turn-ui")
-		state.Input.Metadata.SetValue("codex_turn_id", "run-ui")
+		state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-ui")
+		state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-ui")
 		ev := state.BuildEvent()
 		ev.EventID = "item-ui"
 		ev.Type = messages.EventUserMessageCompleted
@@ -733,5 +735,44 @@ func TestManagerReusesProvidedDataAndTaskObserver(t *testing.T) {
 	m.DelegationTasks().Track(delegation.Task{ReqID: "task-1", UserID: "u1"})
 	if len(observer.started) != 1 || observer.started[0] != "u1" {
 		t.Fatalf("DelegationTaskObserver 未收到任务开始: %+v", observer.started)
+	}
+}
+
+type nopAgentConn struct{ id string }
+
+func (c nopAgentConn) ID() string                         { return c.id }
+func (c nopAgentConn) Send(*agentprotocol.Envelope) error { return nil }
+func (c nopAgentConn) Close()                             {}
+
+func TestManagerRegisterRemoteAgentAttachesUITools(t *testing.T) {
+	m, _ := newTestManager(t)
+	defer m.Stop()
+
+	agent := remote.NewAgent("local:u1:codex", "u1", agentprotocol.AgentProfile{
+		Profile: "codex",
+		Name:    "本机 Codex",
+	}, nopAgentConn{id: "conn-1"})
+	m.RegisterRemoteAgent(agent)
+
+	got, ok := m.Agents().GetAgent("local:u1:codex")
+	if !ok || got != agent {
+		t.Fatalf("远程 agent 未注册: %+v", got)
+	}
+	names := make(map[string]bool)
+	for _, def := range agent.ToolDefinitions() {
+		names[def.Name] = true
+	}
+	for _, want := range []string{"ui_observe", "ui_act", "ui_navigate"} {
+		if !names[want] {
+			t.Fatalf("远程 agent 缺少界面工具 %q: %v", want, names)
+		}
+	}
+	if names["send_file"] {
+		t.Fatal("远程 agent 不应挂服务端 send_file（本机产出文件走 /ws/agent/files 上传）")
+	}
+
+	m.UnregisterRemoteAgent("local:u1:codex")
+	if _, ok := m.Agents().GetAgent("local:u1:codex"); ok {
+		t.Fatal("远程 agent 注销后仍可查到")
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,66 +13,54 @@ import (
 
 func TestTwinRunnerConfigDefaultsAndDurations(t *testing.T) {
 	var nilConfig *TwinRunnerConfig
-	if nilConfig.IsEnabled() {
-		t.Fatal("nil twin_runner should be disabled")
-	}
 	if nilConfig.ReadyTimeout() != 10*time.Second ||
-		nilConfig.RequestTimeout() != 15*time.Second {
-		t.Fatalf("nil twin_runner durations = %s/%s",
-			nilConfig.ReadyTimeout(), nilConfig.RequestTimeout())
+		nilConfig.RequestTimeout() != 15*time.Second ||
+		nilConfig.IdleClose() != 600*time.Second {
+		t.Fatalf("nil twin_runner durations = %s/%s/%s",
+			nilConfig.ReadyTimeout(), nilConfig.RequestTimeout(), nilConfig.IdleClose())
 	}
 
 	cfg := &TwinRunnerConfig{}
 	cfg.SetDefaults()
-	if cfg.ReadyTimeoutSeconds != 10 || cfg.RequestTimeoutSeconds != 15 {
+	if cfg.ReadyTimeoutSeconds != 10 || cfg.RequestTimeoutSeconds != 15 || cfg.IdleCloseSeconds != 600 {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	if cfg.ReadyTimeout() != 10*time.Second ||
-		cfg.RequestTimeout() != 15*time.Second {
-		t.Fatalf("default durations = %s/%s",
-			cfg.ReadyTimeout(), cfg.RequestTimeout())
+		cfg.RequestTimeout() != 15*time.Second ||
+		cfg.IdleClose() != 600*time.Second {
+		t.Fatalf("default durations = %s/%s/%s",
+			cfg.ReadyTimeout(), cfg.RequestTimeout(), cfg.IdleClose())
 	}
 
 	cfg = &TwinRunnerConfig{
-		Enabled:               true,
 		ReadyTimeoutSeconds:   12,
 		RequestTimeoutSeconds: 14,
+		IdleCloseSeconds:      720,
 	}
-	if !cfg.IsEnabled() ||
-		cfg.ReadyTimeout() != 12*time.Second ||
-		cfg.RequestTimeout() != 14*time.Second {
-		t.Fatalf("configured durations = %s/%s",
-			cfg.ReadyTimeout(), cfg.RequestTimeout())
+	if cfg.ReadyTimeout() != 12*time.Second ||
+		cfg.RequestTimeout() != 14*time.Second ||
+		cfg.IdleClose() != 720*time.Second {
+		t.Fatalf("configured durations = %s/%s/%s",
+			cfg.ReadyTimeout(), cfg.RequestTimeout(), cfg.IdleClose())
 	}
 }
 
 func TestValidateRuntimeTwinRunner(t *testing.T) {
-	t.Run("nil defaults to disabled", func(t *testing.T) {
+	t.Run("nil uses defaults", func(t *testing.T) {
 		cfg := validRuntimeConfig(t.TempDir())
 		cfg.TwinRunner = nil
 		if err := cfg.ValidateRuntime(); err != nil {
 			t.Fatal(err)
 		}
-		if cfg.TwinRunner == nil || cfg.TwinRunner.Enabled ||
+		if cfg.TwinRunner == nil ||
 			cfg.TwinRunner.ReadyTimeoutSeconds != 10 ||
-			cfg.TwinRunner.RequestTimeoutSeconds != 15 {
+			cfg.TwinRunner.RequestTimeoutSeconds != 15 ||
+			cfg.TwinRunner.IdleCloseSeconds != 600 {
 			t.Fatalf("twin_runner defaults = %+v", cfg.TwinRunner)
 		}
 	})
 
-	t.Run("disabled allows empty fields", func(t *testing.T) {
-		cfg := validRuntimeConfig(t.TempDir())
-		cfg.TwinRunner = &TwinRunnerConfig{Enabled: false}
-		if err := cfg.ValidateRuntime(); err != nil {
-			t.Fatal(err)
-		}
-		if cfg.TwinRunner.ReadyTimeoutSeconds != 10 ||
-			cfg.TwinRunner.RequestTimeoutSeconds != 15 {
-			t.Fatalf("disabled defaults = %+v", cfg.TwinRunner)
-		}
-	})
-
-	t.Run("enabled valid", func(t *testing.T) {
+	t.Run("valid", func(t *testing.T) {
 		cfg := validRuntimeConfig(t.TempDir())
 		cfg.TwinRunner = validTwinRunnerConfig()
 		if err := cfg.ValidateRuntime(); err != nil {
@@ -87,29 +74,19 @@ func TestValidateRuntimeTwinRunner(t *testing.T) {
 		path string
 	}{
 		{
-			name: "missing base url",
-			edit: func(c *TwinRunnerConfig) { c.BaseURL = "" },
-			path: "twin_runner.base_url",
-		},
-		{
-			name: "invalid base url scheme",
-			edit: func(c *TwinRunnerConfig) { c.BaseURL = "ftp://runner.example" },
-			path: "twin_runner.base_url",
-		},
-		{
-			name: "missing secret",
-			edit: func(c *TwinRunnerConfig) { c.Secret = "   " },
-			path: "twin_runner.secret",
-		},
-		{
 			name: "non-positive ready timeout",
-			edit: func(c *TwinRunnerConfig) { c.ReadyTimeoutSeconds = 0 },
+			edit: func(c *TwinRunnerConfig) { c.ReadyTimeoutSeconds = -1 },
 			path: "twin_runner.ready_timeout_seconds",
 		},
 		{
 			name: "non-positive request timeout",
-			edit: func(c *TwinRunnerConfig) { c.RequestTimeoutSeconds = 0 },
+			edit: func(c *TwinRunnerConfig) { c.RequestTimeoutSeconds = -1 },
 			path: "twin_runner.request_timeout_seconds",
+		},
+		{
+			name: "non-positive idle close",
+			edit: func(c *TwinRunnerConfig) { c.IdleCloseSeconds = -1 },
+			path: "twin_runner.idle_close_seconds",
 		},
 	}
 	for _, tt := range tests {
@@ -122,16 +99,14 @@ func TestValidateRuntimeTwinRunner(t *testing.T) {
 	}
 }
 
-func TestTwinRunnerTablesRoundTripEncryptsSecret(t *testing.T) {
+func TestTwinRunnerTablesRoundTrip(t *testing.T) {
 	workspace := t.TempDir()
 	key := []byte("0123456789abcdef0123456789abcdef")
 	runtime := validRuntimeConfig(workspace)
 	runtime.TwinRunner = &TwinRunnerConfig{
-		Enabled:               true,
-		BaseURL:               "http://127.0.0.1:8770",
-		Secret:                "runner-table-secret",
 		ReadyTimeoutSeconds:   12,
 		RequestTimeoutSeconds: 14,
+		IdleCloseSeconds:      900,
 	}
 
 	tables, err := runtimeToTables(runtime, key)
@@ -139,12 +114,9 @@ func TestTwinRunnerTablesRoundTripEncryptsSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := tables.Runtime
-	if !row.TwinRunnerEnabled ||
-		row.TwinRunnerBaseURL != runtime.TwinRunner.BaseURL ||
-		row.TwinRunnerReadyTimeoutSeconds != 12 ||
+	if row.TwinRunnerReadyTimeoutSeconds != 12 ||
 		row.TwinRunnerRequestTimeoutSeconds != 14 ||
-		!strings.HasPrefix(row.TwinRunnerSecretCiphertext, encryptedConfigPrefix) ||
-		strings.Contains(row.TwinRunnerSecretCiphertext, "runner-table-secret") {
+		row.TwinRunnerIdleCloseSeconds != 900 {
 		t.Fatalf("twin runner row = %+v", row)
 	}
 
@@ -163,16 +135,14 @@ func TestTablesToRuntimeDefaultsTwinRunnerForOldData(t *testing.T) {
 		t.Fatal(err)
 	}
 	if runtime.TwinRunner == nil ||
-		runtime.TwinRunner.Enabled ||
-		runtime.TwinRunner.BaseURL != "" ||
-		runtime.TwinRunner.Secret != "" ||
 		runtime.TwinRunner.ReadyTimeoutSeconds != 10 ||
-		runtime.TwinRunner.RequestTimeoutSeconds != 15 {
+		runtime.TwinRunner.RequestTimeoutSeconds != 15 ||
+		runtime.TwinRunner.IdleCloseSeconds != 600 {
 		t.Fatalf("old data twin runner = %+v", runtime.TwinRunner)
 	}
 }
 
-func TestServiceLoadOldRevisionWithoutTwinRunnerDefaultsDisabled(t *testing.T) {
+func TestServiceLoadOldRevisionWithoutTwinRunnerUsesDefaults(t *testing.T) {
 	backend := openTestService(t)
 	runtime := validRuntimeConfig(backend.workspace)
 	data, err := json.Marshal(runtime)
@@ -214,21 +184,17 @@ func TestServiceLoadOldRevisionWithoutTwinRunnerDefaultsDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	if loaded.TwinRunner == nil ||
-		loaded.TwinRunner.Enabled ||
-		loaded.TwinRunner.BaseURL != "" ||
-		loaded.TwinRunner.Secret != "" ||
 		loaded.TwinRunner.ReadyTimeoutSeconds != 10 ||
-		loaded.TwinRunner.RequestTimeoutSeconds != 15 {
+		loaded.TwinRunner.RequestTimeoutSeconds != 15 ||
+		loaded.TwinRunner.IdleCloseSeconds != 600 {
 		t.Fatalf("old revision twin runner = %+v", loaded.TwinRunner)
 	}
 }
 
 func validTwinRunnerConfig() *TwinRunnerConfig {
 	return &TwinRunnerConfig{
-		Enabled:               true,
-		BaseURL:               "http://127.0.0.1:8770",
-		Secret:                "runner-secret",
 		ReadyTimeoutSeconds:   10,
 		RequestTimeoutSeconds: 15,
+		IdleCloseSeconds:      600,
 	}
 }

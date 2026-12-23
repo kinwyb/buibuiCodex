@@ -185,24 +185,14 @@ func runtimePage(c *ui.Context, page state.RuntimePage, actions Actions) {
 
 		runtimeSection(c, "数字分身 Runner", func() ui.Element {
 			return ui.Form(c, func() {
-				ui.Field(c, "启用", func() {
-					ui.Switch(c, &twinRunner.Enabled).OnChange(update)
-				})
-				ui.Field(c, "Base URL", func() {
-					ui.TextInput(c, &twinRunner.BaseURL).
-						Placeholder("http://127.0.0.1:8770").
-						OnChange(update)
-				})
-				ui.Field(c, "Secret", func() {
-					secretEditor(c, &twinRunner.Secret,
-						page.ConfiguredSecrets["twin_runner.secret"], draft.ClearSecrets,
-						"twin_runner.secret", "输入 Runner Secret，留空表示不修改", update)
-				})
 				ui.Field(c, "Ready 超时（秒）", func() {
 					intNumber(c, &twinRunner.ReadyTimeoutSeconds, 1, 3600, 1, update)
 				})
-				ui.Field(c, "请求超时（秒）", func() {
+				ui.Field(c, "控制超时（秒）", func() {
 					intNumber(c, &twinRunner.RequestTimeoutSeconds, 1, 3600, 1, update)
+				})
+				ui.Field(c, "空闲关闭（秒）", func() {
+					intNumber(c, &twinRunner.IdleCloseSeconds, 1, 86400, 10, update)
 				})
 			})
 		})

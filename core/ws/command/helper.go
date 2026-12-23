@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/db"
 )
@@ -73,4 +74,14 @@ func tokenDetailOf(usage db.TokenUsage) messages.TokenDetail {
 		OutputTokens:          usage.OutputTokens,
 		ReasoningOutputTokens: usage.ReasoningOutputTokens,
 	}
+}
+
+// hasAgent 判断 agent 是否在指定用户的可见列表里。
+func hasAgent(agents []common.AgentInfo, agentID string) bool {
+	for _, info := range agents {
+		if info.ID == agentID {
+			return true
+		}
+	}
+	return false
 }

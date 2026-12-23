@@ -12,8 +12,8 @@ func TestMetaDataJSONRoundTrip(t *testing.T) {
 	meta.SetNoHistory(true)
 	meta.SetLocale("en-US")
 	meta.SetTaskID("task-1")
-	meta.SetValue("codex_thread_id", "th-1")
-	meta.SetValue("codex_token_total", 100)
+	meta.SetValue(MetaDataTurnID, "turn-1")
+	meta.SetValue(MetaDataTokenTotal, 100)
 
 	raw, err := json.Marshal(meta)
 	if err != nil {
@@ -25,7 +25,7 @@ func TestMetaDataJSONRoundTrip(t *testing.T) {
 	}
 	if decoded.RequestID() != "req-1" || decoded.ThreadID() != "th-1" || !decoded.NoHistory() ||
 		decoded.Locale() != "en-US" || decoded.TaskID() != "task-1" ||
-		decoded.GetString("codex_thread_id") != "th-1" || decoded.GetInt("codex_token_total") != 100 {
+		decoded.GetString(MetaDataTurnID) != "turn-1" || decoded.GetInt(MetaDataTokenTotal) != 100 {
 		t.Fatalf("往返结果不符: %+v raw=%s", decoded, raw)
 	}
 }

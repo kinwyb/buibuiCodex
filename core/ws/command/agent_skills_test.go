@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
 
@@ -15,7 +16,21 @@ type fakeSkillAgents struct {
 	skills map[string][]messages.Skill
 }
 
-func (f fakeSkillAgents) ListAgents() []string { return f.names }
+func (f fakeSkillAgents) ListAgentsFor(string) []common.AgentInfo {
+	out := make([]common.AgentInfo, 0, len(f.names))
+	for _, id := range f.names {
+		out = append(out, common.AgentInfo{ID: id, Kind: "codex"})
+	}
+	return out
+}
+
+func (f fakeSkillAgents) DefaultAgentFor(string) string {
+	if len(f.names) == 0 {
+		return ""
+	}
+	return f.names[0]
+}
+
 func (f fakeSkillAgents) AgentSkills(_ context.Context, agent string) ([]messages.Skill, error) {
 	return f.skills[agent], nil
 }

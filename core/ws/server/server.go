@@ -85,6 +85,9 @@ type Options struct {
 	DelegationTasks DelegationTasks
 	// DelegationObserver 接收执行器接管事件，可为空；任务起止由 internal/delegation.Manager 通知。
 	DelegationObserver DelegationObserver
+	// AgentHub 本机 agent 反向连接中心（/ws/agent），由 internal/agents/remote.Hub 实现。
+	// 为空时不启用本机 agent 端点与 /ws/agent/files。
+	AgentHub AgentHub
 }
 
 // DelegationTasks 由 internal/delegation.Manager 实现，供 ws 查询活动任务与兜底取消。
@@ -285,12 +288,17 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc(s.cfg.Path, s.handleWebSocket)
 	// 文件端点挂在同一个端口上：字节走 HTTP，ws 只传 fileID（见 files.go）
 	s.registerFileRoutes(mux)
+	// 本机 agent 反向连接与文件端点（见 agent.go）
+	if s.opts.AgentHub != nil {
+		mux.HandleFunc(s.agentPath(), s.handleAgentWebSocket)
+		s.registerAgentTransferRoutes(mux)
+	}
 	// agent 工作区浏览：默认关闭，配置 agent_files 才注册（见 agentfiles.go）
 	if s.cfg.AgentFiles {
 		if s.opts.AgentFiles == nil {
 			s.log.Warn("websocket agent_files 已开启，但没有注入 AgentFileSource，端点不生效")
 		} else {
-			s.registerAgentFileRoutes(mux)
+			s.registerAgentTransferRoutes(mux)
 		}
 	}
 
@@ -402,6 +410,9 @@ func (s *Server) Stop(ctx context.Context) error {
 	// 前置路由队列最后停：已排队的消息投完再退，不再发起新的界面动作
 	s.commands.Shutdown()
 	s.hub.CloseAll("server shutting down")
+	if s.opts.AgentHub != nil {
+		s.opts.AgentHub.CloseAll()
+	}
 	s.log.Info("websocket server stopped")
 	return nil
 }
@@ -496,6 +507,12 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	if binding, ok := s.hub.ActiveExecutor(userID); ok {
 		digitalTwin.ActiveTargetID = binding.TargetID
 	}
+	defaultAgent := s.cfg.DefaultAgent
+	if s.opts.Agents != nil {
+		if id := s.opts.Agents.DefaultAgentFor(userID); id != "" {
+			defaultAgent = id
+		}
+	}
 	c.SendEnvelope(protocol.NewEnvelope(protocol.KindSystem, protocol.TypeHello).WithData(&protocol.HelloData{
 		ClientID:     c.ID(),
 		UserID:       userID,
@@ -504,8 +521,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		ChatID:       chatID,
 		Temporary:    c.Temporary(),
 		Protocol:     protocol.ProtocolVersion,
-		Agents:       command.AgentInfos(s.opts.Agents),
-		DefaultAgent: s.cfg.DefaultAgent,
+		Agents:       command.AgentInfos(s.opts.Agents, userID),
+		DefaultAgent: defaultAgent,
 		Heartbeat:    int(s.clientCfg.PingPeriod.Seconds()),
 		DigitalTwin:  digitalTwin,
 	}))

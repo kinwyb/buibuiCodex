@@ -399,11 +399,7 @@ func (e *SessionRecoveryExtension) continueTurn(row db.SessionTurn, agent common
 		return
 	}
 	err := agent.Prompt(e.ctx, state)
-	turnID, runTurnID := "", ""
-	if state.Input.Metadata != nil {
-		turnID = state.Input.Metadata.GetString("codex_root_turn_id")
-		runTurnID = state.Input.Metadata.GetString("codex_turn_id")
-	}
+	turnID, runTurnID := turnIDFromMeta(state.Input.Metadata)
 	if turnID != "" || runTurnID != "" {
 		if saveErr := e.store.TurnSave(context.Background(), &db.SessionTurn{
 			ReqID:     row.ReqID,

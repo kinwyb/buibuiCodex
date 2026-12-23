@@ -77,12 +77,15 @@ func (s *Server) registerAgentFileRoutes(mux *http.ServeMux) {
 
 // handleAgentRoots 列出可用的 agent 及其可浏览的根
 func (s *Server) handleAgentRoots(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authUser(w, r); !ok {
+	userID, ok := s.authUser(w, r)
+	if !ok {
 		return
 	}
 	names := make([]string, 0, 4)
 	if s.opts.Agents != nil {
-		names = s.opts.Agents.ListAgents()
+		for _, info := range s.opts.Agents.ListAgentsFor(userID) {
+			names = append(names, info.ID)
+		}
 	}
 	sort.Strings(names)
 

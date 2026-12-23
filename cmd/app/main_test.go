@@ -1374,11 +1374,9 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 			},
 			Delegation: &api.Delegation{Enabled: true},
 			TwinRunner: &api.TwinRunner{
-				Enabled:               true,
-				BaseURL:               "http://127.0.0.1:8770",
-				Secret:                "[REDACTED]",
 				ReadyTimeoutSeconds:   12,
 				RequestTimeoutSeconds: 14,
+				IdleCloseSeconds:      900,
 			},
 			MCPServer: &api.MCPServerConfig{
 				Name:         "buibui",
@@ -1393,7 +1391,6 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 		},
 		ConfiguredSecrets: []string{
 			"websocket.page_router.api_key",
-			"twin_runner.secret",
 			"mcp_server.clientSecret",
 		},
 	})
@@ -1401,7 +1398,7 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 	tt := ui.NewTester(a.view, 1120, 1400)
 	for _, text := range []string{
 		"运行参数", "WebSocket", "基础配置", "Docker 镜像", "数字分身", "页面路由", "MCP Server",
-		"数字分身 Runner", "Base URL", "Secret", "Ready 超时（秒）", "请求超时（秒）",
+		"数字分身 Runner", "Ready 超时（秒）", "控制超时（秒）", "空闲关闭（秒）",
 		"单文件上限（MB）", "最大连接数", "最大动作数", "客户端 ID", "SSO客户端密钥", "已配置", "待重启",
 	} {
 		if !tt.HasText(text) {
@@ -1415,11 +1412,9 @@ func TestRuntimeViewShowsGroupsNumbersAndSecrets(t *testing.T) {
 	if page.Draft.Value.DockerImage != "codex:latest" ||
 		page.Draft.Value.WebSocket.PageRouter.APIKey != "" ||
 		page.Draft.Value.TwinRunner == nil ||
-		!page.Draft.Value.TwinRunner.Enabled ||
-		page.Draft.Value.TwinRunner.BaseURL != "http://127.0.0.1:8770" ||
-		page.Draft.Value.TwinRunner.Secret != "" ||
 		page.Draft.Value.TwinRunner.ReadyTimeoutSeconds != 12 ||
 		page.Draft.Value.TwinRunner.RequestTimeoutSeconds != 14 ||
+		page.Draft.Value.TwinRunner.IdleCloseSeconds != 900 ||
 		page.Draft.Value.MCPServer.ClientSecret != "" {
 		t.Fatalf("runtime draft retained redacted secrets or lost twin runner: %+v", page.Draft.Value)
 	}
@@ -1433,29 +1428,24 @@ func TestRuntimeValueWritesSecretsAndClears(t *testing.T) {
 					PageRouter: &api.PageRouter{APIKey: "new-api-key"},
 				},
 				TwinRunner: &api.TwinRunner{
-					Enabled:               true,
-					BaseURL:               "http://127.0.0.1:8770",
-					Secret:                "new-runner-secret",
 					ReadyTimeoutSeconds:   10,
 					RequestTimeoutSeconds: 15,
+					IdleCloseSeconds:      600,
 				},
 				MCPServer: &api.MCPServerConfig{ClientSecret: "new-client-secret"},
 			},
 			ClearSecrets: map[string]bool{
 				"websocket.page_router.api_key": false,
-				"twin_runner.secret":            false,
 			},
 		},
 	}
 	value, secrets, clearSecrets := runtimeValue(page)
 	if secrets["websocket.page_router.api_key"] != "new-api-key" ||
-		secrets["twin_runner.secret"] != "new-runner-secret" ||
 		secrets["mcp_server.clientSecret"] != "new-client-secret" {
 		t.Fatalf("secrets = %+v", secrets)
 	}
 	if value.WebSocket.PageRouter.APIKey != "" ||
 		value.TwinRunner == nil ||
-		value.TwinRunner.Secret != "" ||
 		value.MCPServer.ClientSecret != "" {
 		t.Fatalf("runtime value leaked secrets: %+v", value)
 	}
@@ -1465,14 +1455,14 @@ func TestRuntimeValueWritesSecretsAndClears(t *testing.T) {
 
 	clearPage := state.RuntimePage{
 		Draft: state.RuntimeDraft{
-			Value: api.RuntimeValue{TwinRunner: &api.TwinRunner{Enabled: false}},
+			Value: api.RuntimeValue{WebSocket: &api.WebSocket{PageRouter: &api.PageRouter{}}},
 			ClearSecrets: map[string]bool{
-				"twin_runner.secret": true,
+				"websocket.page_router.api_key": true,
 			},
 		},
 	}
 	_, _, cleared := runtimeValue(clearPage)
-	if len(cleared) != 1 || cleared[0] != "twin_runner.secret" {
+	if len(cleared) != 1 || cleared[0] != "websocket.page_router.api_key" {
 		t.Fatalf("cleared secrets = %q", cleared)
 	}
 }
@@ -1509,10 +1499,10 @@ func TestSecretInputsMarkChannelAndRuntimeDirty(t *testing.T) {
 	}
 	a.store.DiscardRuntimeDraft()
 	runtimeDraft = a.store.Snapshot().Runtime.Draft
-	runtimeDraft.Value.TwinRunner.Secret = "new-runner-secret"
+	runtimeDraft.Value.WebSocket.PageRouter.APIKey = "another-api-key"
 	a.store.UpdateRuntimeDraft(runtimeDraft)
 	if !a.store.Snapshot().Runtime.Dirty {
-		t.Fatal("runtime twin runner secret input did not mark draft dirty")
+		t.Fatal("runtime secret input did not mark draft dirty")
 	}
 }
 
@@ -1624,20 +1614,20 @@ func TestRuntimeFormEditsReachStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Type("codex:test")
-	if err := tt.Click("Base URL"); err != nil {
+	if err := tt.Click("空闲关闭（秒）"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Type("http://127.0.0.1:8770")
+	tt.Type("9")
 	page := a.store.Snapshot().Runtime
 	if !strings.Contains(page.Draft.Value.WebSocket.PageRouter.Model, "-test") ||
 		page.Draft.Value.DockerImage != "codex:test" ||
-		!strings.Contains(page.Draft.Value.TwinRunner.BaseURL, "http://127.0.0.1:8770") ||
+		page.Draft.Value.TwinRunner.IdleCloseSeconds == 600 ||
 		!page.Dirty {
 		t.Fatalf("runtime edit did not reach store: %+v", page.Draft.Value)
 	}
 }
 
-func TestRuntimeViewSavesTwinRunnerSecretAndClears(t *testing.T) {
+func TestRuntimeViewSavesTwinRunnerTimeouts(t *testing.T) {
 	key := bytes.Repeat([]byte{0x67}, 32)
 	type saveBody struct {
 		Value        api.RuntimeValue  `json:"value"`
@@ -1677,29 +1667,21 @@ func TestRuntimeViewSavesTwinRunnerSecretAndClears(t *testing.T) {
 		RunningRevision: 7,
 		WorkingRevision: 7,
 		Value: api.RuntimeValue{
-			WebSocket: &api.WebSocket{PageRouter: &api.PageRouter{}},
-			TwinRunner: &api.TwinRunner{
-				Enabled:               true,
-				BaseURL:               "http://127.0.0.1:8770",
-				Secret:                "[REDACTED]",
-				ReadyTimeoutSeconds:   10,
-				RequestTimeoutSeconds: 15,
-			},
-			MCPServer: &api.MCPServerConfig{},
+			WebSocket:  &api.WebSocket{PageRouter: &api.PageRouter{}},
+			TwinRunner: &api.TwinRunner{ReadyTimeoutSeconds: 10, RequestTimeoutSeconds: 15, IdleCloseSeconds: 600},
+			MCPServer:  &api.MCPServerConfig{},
 		},
-		ConfiguredSecrets: []string{"twin_runner.secret"},
 	})
 	a.store.SetPage(state.PageRuntime)
 	tt := ui.NewTester(a.view, 1120, 1800)
-	if !tt.HasText("数字分身 Runner") || !tt.HasText("Base URL") {
+	if !tt.HasText("数字分身 Runner") || !tt.HasText("空闲关闭（秒）") {
 		t.Fatalf("runtime view lacks twin runner fields: %q", tt.Texts())
 	}
 
 	draft := a.store.Snapshot().Runtime.Draft
-	draft.Value.TwinRunner.BaseURL = "http://runner.internal:8770"
-	draft.Value.TwinRunner.Secret = "runner-secret-ui"
 	draft.Value.TwinRunner.ReadyTimeoutSeconds = 11
 	draft.Value.TwinRunner.RequestTimeoutSeconds = 13
+	draft.Value.TwinRunner.IdleCloseSeconds = 900
 	a.store.UpdateRuntimeDraft(draft)
 	tt.Frame()
 	if err := tt.Click("保存候选"); err != nil {
@@ -1713,42 +1695,12 @@ func TestRuntimeViewSavesTwinRunnerSecretAndClears(t *testing.T) {
 	}
 	first := saved[0]
 	if first.Value.TwinRunner == nil ||
-		first.Value.TwinRunner.Secret != "" ||
-		first.Value.TwinRunner.BaseURL != "http://runner.internal:8770" ||
 		first.Value.TwinRunner.ReadyTimeoutSeconds != 11 ||
 		first.Value.TwinRunner.RequestTimeoutSeconds != 13 ||
-		first.Secrets["twin_runner.secret"] != "runner-secret-ui" ||
+		first.Value.TwinRunner.IdleCloseSeconds != 900 ||
+		len(first.Secrets) != 0 ||
 		len(first.ClearSecrets) != 0 {
-		t.Fatalf("first save body = %+v", first)
-	}
-	if !a.store.Snapshot().Runtime.ConfiguredSecrets["twin_runner.secret"] {
-		t.Fatal("twin runner secret was not marked configured after save")
-	}
-
-	draft = a.store.Snapshot().Runtime.Draft
-	draft.Value.TwinRunner.Enabled = false
-	draft.Value.TwinRunner.Secret = ""
-	draft.ClearSecrets["twin_runner.secret"] = true
-	a.store.UpdateRuntimeDraft(draft)
-	tt.Frame()
-	if err := tt.Click("保存候选"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, func() bool {
-		return a.store.Snapshot().Runtime.CandidateRevision == 9
-	})
-	if len(saved) != 2 {
-		t.Fatalf("saved request count = %d, want 2", len(saved))
-	}
-	second := saved[1]
-	if len(second.Secrets) != 0 ||
-		len(second.ClearSecrets) != 1 ||
-		second.ClearSecrets[0] != "twin_runner.secret" ||
-		second.Value.TwinRunner.Secret != "" {
-		t.Fatalf("second save body = %+v", second)
-	}
-	if a.store.Snapshot().Runtime.ConfiguredSecrets["twin_runner.secret"] {
-		t.Fatal("twin runner secret remained configured after clear")
+		t.Fatalf("save body = %+v", first)
 	}
 }
 

@@ -62,11 +62,9 @@ func TestRestartOnlyDigestDetectsRestartFields(t *testing.T) {
 		},
 		"twin runner": func(cfg *RuntimeConfig) {
 			cfg.TwinRunner = &TwinRunnerConfig{
-				Enabled:               true,
-				BaseURL:               "http://127.0.0.1:8770",
-				Secret:                "runner-secret",
-				ReadyTimeoutSeconds:   10,
-				RequestTimeoutSeconds: 15,
+				ReadyTimeoutSeconds:   20,
+				RequestTimeoutSeconds: 30,
+				IdleCloseSeconds:      900,
 			}
 		},
 	}
@@ -118,11 +116,9 @@ func TestHotOnlyDigestDetectsHotFields(t *testing.T) {
 
 	twinChange := cloneRuntimeConfig(t, base)
 	twinChange.TwinRunner = &TwinRunnerConfig{
-		Enabled:               true,
-		BaseURL:               "http://127.0.0.1:8770",
-		Secret:                "runner-secret",
-		ReadyTimeoutSeconds:   10,
-		RequestTimeoutSeconds: 15,
+		ReadyTimeoutSeconds:   20,
+		RequestTimeoutSeconds: 30,
+		IdleCloseSeconds:      900,
 	}
 	twinHotDigest, err := HotOnlyDigest(twinChange)
 	if err != nil {
@@ -228,9 +224,7 @@ func TestServiceRestartOnlyDigestAppliesRuntimeDefaults(t *testing.T) {
 		t.Fatal("websocket port change was ignored after default normalization")
 	}
 
-	next.TwinRunner.Enabled = true
-	next.TwinRunner.BaseURL = "http://127.0.0.1:8770"
-	next.TwinRunner.Secret = "runner-secret"
+	next.TwinRunner.IdleCloseSeconds = 1200
 	after, err = backend.service.RestartOnlyDigest(next)
 	if err != nil {
 		t.Fatal(err)

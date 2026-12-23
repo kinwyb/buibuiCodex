@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
@@ -271,8 +272,8 @@ func TestEventReconcileAfterPromptEnqueuesTurn(t *testing.T) {
 
 	state := newTestState("req-1", "s-1", "你好")
 	state.Input.Metadata.SetThreadID("th-1")
-	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	state.Input.Metadata.SetValue("codex_turn_id", "tu-1")
+	state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	state.Input.Metadata.SetValue(messages.MetaDataTurnID, "tu-1")
 	ext.AfterPrompt(context.Background(), state, agent, nil)
 
 	ext.mu.Lock()

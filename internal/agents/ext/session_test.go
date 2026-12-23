@@ -105,12 +105,12 @@ func TestSessionExtensionBindsThreadAndRunTurnFromEventMetadata(t *testing.T) {
 	event.EventID = "item-1"
 	event.Type = messages.EventMessageStart
 	event.Message = &messages.Message{Role: messages.RoleAssistant}
-	event.Metadata.SetValue("codex_thread_id", "th-1")
-	event.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	event.Metadata.SetValue("codex_turn_id", "run-1")
-	event.Metadata.SetValue("codex_event_type", "notification")
-	event.Metadata.SetValue("codex_event_method", "item/started")
-	event.Metadata.SetValue("codex_raw_data", `{"threadId":"th-1","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":""}}`)
+	event.Metadata.SetValue(messages.MetaDataThreadID, "th-1")
+	event.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	event.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
+	event.Metadata.SetValue(messages.MetaDataRawEventType, "notification")
+	event.Metadata.SetValue(messages.MetaDataRawEventMethod, "item/started")
+	event.Metadata.SetValue(messages.MetaDataRawData, `{"threadId":"th-1","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":""}}`)
 	ext.SupplementEvent(ctx, state, agent, event)
 
 	turn := store.TurnQueryByID(ctx, "turn-1")
@@ -123,12 +123,12 @@ func TestSessionExtensionBindsThreadAndRunTurnFromEventMetadata(t *testing.T) {
 	recovered.EventID = "item-2"
 	recovered.Type = messages.EventMessageStart
 	recovered.Message = &messages.Message{Role: messages.RoleAssistant}
-	recovered.Metadata.SetValue("codex_thread_id", "th-1")
-	recovered.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	recovered.Metadata.SetValue("codex_turn_id", "run-2")
-	recovered.Metadata.SetValue("codex_event_type", "notification")
-	recovered.Metadata.SetValue("codex_event_method", "item/started")
-	recovered.Metadata.SetValue("codex_raw_data", `{"threadId":"th-1","turnId":"run-2","item":{"id":"item-2","type":"agentMessage","text":""}}`)
+	recovered.Metadata.SetValue(messages.MetaDataThreadID, "th-1")
+	recovered.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	recovered.Metadata.SetValue(messages.MetaDataTurnID, "run-2")
+	recovered.Metadata.SetValue(messages.MetaDataRawEventType, "notification")
+	recovered.Metadata.SetValue(messages.MetaDataRawEventMethod, "item/started")
+	recovered.Metadata.SetValue(messages.MetaDataRawData, `{"threadId":"th-1","turnId":"run-2","item":{"id":"item-2","type":"agentMessage","text":""}}`)
 	ext.SupplementEvent(ctx, state, agent, recovered)
 
 	turn = store.TurnQueryByID(ctx, "turn-1")
@@ -145,8 +145,8 @@ func TestSessionExtensionAfterPromptPersistsWithCanceledContext(t *testing.T) {
 	state := newTestState("req-1", "s-1", "你好")
 	_ = ext.BeforePrompt(ctx, state, agent)
 	state.Input.Metadata.SetThreadID("th-1")
-	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	state.Input.Metadata.SetValue("codex_turn_id", "run-1")
+	state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
 	state.AddNewMessage(&messages.Message{Role: messages.RoleAssistant, Content: "回答"})
 
 	canceled, cancel := context.WithCancel(ctx)
@@ -170,8 +170,8 @@ func TestSessionExtensionAfterPromptSavesThreadAndTurn(t *testing.T) {
 
 	_ = ext.BeforePrompt(ctx, state, agent)
 	state.Input.Metadata.SetThreadID("th-1")
-	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	state.Input.Metadata.SetValue("codex_turn_id", "run-1")
+	state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
 	state.AddNewMessage(&messages.Message{Role: messages.RoleAssistant, Content: "回答"})
 	ext.AfterPrompt(ctx, state, agent, nil)
 
@@ -195,8 +195,8 @@ func TestSessionExtensionAfterPromptRecordsError(t *testing.T) {
 
 	_ = ext.BeforePrompt(ctx, state, agent)
 	state.Input.Metadata.SetThreadID("th-1")
-	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	state.Input.Metadata.SetValue("codex_turn_id", "run-1")
+	state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
 	ext.AfterPrompt(ctx, state, agent, errors.New("boom"))
 
 	turn := store.TurnQueryByID(ctx, "turn-1")
@@ -213,8 +213,8 @@ func TestSessionExtensionOnCancelMarksInterrupted(t *testing.T) {
 	agent := &fakeAgent{id: "codex"}
 	state := newTestState("req-1", "s-1", "你好")
 	_ = ext.BeforePrompt(ctx, state, agent)
-	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	state.Input.Metadata.SetValue("codex_turn_id", "run-1")
+	state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
@@ -235,8 +235,8 @@ func TestSessionExtensionSupplementEventPersistsAndTracksUsage(t *testing.T) {
 	state := newTestState("req-1", "s-1", "你好")
 	_ = ext.BeforePrompt(ctx, state, agent)
 	state.Input.Metadata.SetThreadID("th-1")
-	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	state.Input.Metadata.SetValue("codex_turn_id", "run-1")
+	state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
 	_ = store.ThreadSave(ctx, &db.SessionThread{ThreadID: "th-1", SessionID: "s-1", Agent: "codex"})
 
 	// 增量帧不落库
@@ -250,9 +250,9 @@ func TestSessionExtensionSupplementEventPersistsAndTracksUsage(t *testing.T) {
 	start := state.BuildEvent()
 	start.Type = messages.EventMessageStart
 	start.EventID = "item-1"
-	start.Metadata.SetValue("codex_event_type", "notification")
-	start.Metadata.SetValue("codex_event_method", "item/started")
-	start.Metadata.SetValue("codex_raw_data", `{"threadId":"th-1","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":""}}`)
+	start.Metadata.SetValue(messages.MetaDataRawEventType, "notification")
+	start.Metadata.SetValue(messages.MetaDataRawEventMethod, "item/started")
+	start.Metadata.SetValue(messages.MetaDataRawData, `{"threadId":"th-1","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":""}}`)
 	ext.SupplementEvent(ctx, state, agent, start)
 	ext.SupplementEvent(ctx, state, agent, start)
 
@@ -298,8 +298,8 @@ func TestSessionExtensionAfterPromptMarksInterrupted(t *testing.T) {
 	state := newTestState("req-1", "s-1", "你好")
 	_ = ext.BeforePrompt(ctx, state, agent)
 	state.Input.Metadata.SetThreadID("th-1")
-	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	state.Input.Metadata.SetValue("codex_turn_id", "run-1")
+	state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
 	state.Interrupted = true
 	ext.AfterPrompt(ctx, state, agent, nil)
 
@@ -317,8 +317,8 @@ func TestSessionExtensionAfterPromptInterruptedTakesPrecedenceOverError(t *testi
 	state := newTestState("req-1", "s-1", "你好")
 	_ = ext.BeforePrompt(ctx, state, agent)
 	state.Input.Metadata.SetThreadID("th-1")
-	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	state.Input.Metadata.SetValue("codex_turn_id", "run-1")
+	state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
 	state.Interrupted = true
 
 	// Stop 强制退出时 Prompt 同时置 Interrupted 并返回 errAgentStopping。
@@ -341,8 +341,8 @@ func TestSessionExtensionResolveUnknownTurnState(t *testing.T) {
 	state := newTestState("req-1", "s-1", "原问题")
 	_ = ext.BeforePrompt(ctx, state, agent)
 	state.Input.Metadata.SetThreadID("th-1")
-	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	state.Input.Metadata.SetValue("codex_turn_id", "run-2")
+	state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-2")
 	if err := store.TurnSave(ctx, &db.SessionTurn{
 		ReqID: "req-1", SessionID: "s-1", ThreadID: "th-1",
 		TurnID: "turn-1", RunTurnID: "run-2", Agent: "codex",
@@ -354,7 +354,7 @@ func TestSessionExtensionResolveUnknownTurnState(t *testing.T) {
 	// 直接按逻辑 TurnID 解析
 	got := ext.ResolveUnknownTurnState("turn-1", "")
 	if got == nil || got.SessionID != "s-1" || got.ReqID != "req-1" || got.Input.Content != "原问题" ||
-		got.Input.ThreadID() != "th-1" || got.Input.Metadata.GetString("codex_root_turn_id") != "turn-1" ||
+		got.Input.ThreadID() != "th-1" || got.Input.Metadata.GetString(messages.MetaDataRootTurnID) != "turn-1" ||
 		got.Input.Sender.Channel != "ws" || got.Input.Sender.ChatID != "chat" {
 		t.Fatalf("按逻辑 TurnID 重建状态不符: %+v", got)
 	}
@@ -367,7 +367,7 @@ func TestSessionExtensionResolveUnknownTurnState(t *testing.T) {
 		t.Fatalf("保存事件失败: %v", err)
 	}
 	got = ext.ResolveUnknownTurnState("run-2", "run-2")
-	if got == nil || got.ReqID != "req-1" || got.Input.Metadata.GetString("codex_root_turn_id") != "turn-1" {
+	if got == nil || got.ReqID != "req-1" || got.Input.Metadata.GetString(messages.MetaDataRootTurnID) != "turn-1" {
 		t.Fatalf("RunTurnID 应能反查逻辑 TurnID: %+v", got)
 	}
 	if ext.ResolveUnknownTurnState("missing", "missing") != nil {
@@ -390,12 +390,12 @@ func TestSessionExtensionPersistsCodexEventSemantics(t *testing.T) {
 	start.Type = messages.EventMessageStart
 	start.EventID = "item-1"
 	start.Message = &messages.Message{Role: messages.RoleAssistant}
-	start.Metadata.SetValue("codex_event_type", "notification")
-	start.Metadata.SetValue("codex_event_method", "item/started")
-	start.Metadata.SetValue("codex_raw_data", raw)
-	start.Metadata.SetValue("codex_thread_id", "th-1")
-	start.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	start.Metadata.SetValue("codex_turn_id", "tu-1")
+	start.Metadata.SetValue(messages.MetaDataRawEventType, "notification")
+	start.Metadata.SetValue(messages.MetaDataRawEventMethod, "item/started")
+	start.Metadata.SetValue(messages.MetaDataRawData, raw)
+	start.Metadata.SetValue(messages.MetaDataThreadID, "th-1")
+	start.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	start.Metadata.SetValue(messages.MetaDataTurnID, "tu-1")
 	ext.SupplementEvent(ctx, state, agent, start)
 
 	// 逻辑 TurnID 与本次 RunTurnID 同步到 session_turns
@@ -440,12 +440,12 @@ func TestSessionExtensionPersistsRawCodexEvent(t *testing.T) {
 	raw := `{"callId":"call-1","namespace":"heldiamorder","tool":"order_query"}`
 	event := state.BuildEvent()
 	event.EventID = "call-1"
-	event.Metadata.SetValue("codex_event_type", "request")
-	event.Metadata.SetValue("codex_event_method", "item/tool/call")
-	event.Metadata.SetValue("codex_thread_id", "th-1")
-	event.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	event.Metadata.SetValue("codex_turn_id", "run-1")
-	event.Metadata.SetValue("codex_raw_data", raw)
+	event.Metadata.SetValue(messages.MetaDataRawEventType, "request")
+	event.Metadata.SetValue(messages.MetaDataRawEventMethod, "item/tool/call")
+	event.Metadata.SetValue(messages.MetaDataThreadID, "th-1")
+	event.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	event.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
+	event.Metadata.SetValue(messages.MetaDataRawData, raw)
 	ext.SupplementEvent(ctx, state, agent, event)
 
 	rows, err := store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-1"}})
@@ -518,14 +518,14 @@ func TestSessionExtensionRecordRawEventPersistsAllAndCleansDeltas(t *testing.T) 
 	// 同一条 codex 事件再经 SupplementEvent 落库应幂等（事件 ID 相同）
 	state := newTestState("req-1", "s-1", "你好")
 	state.Input.Metadata.SetThreadID("th-1")
-	state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-	state.Input.Metadata.SetValue("codex_turn_id", "tu-1")
+	state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+	state.Input.Metadata.SetValue(messages.MetaDataTurnID, "tu-1")
 	event := state.BuildEvent()
 	event.EventID = "item-1"
-	event.Metadata.SetValue("codex_event_type", "notification")
-	event.Metadata.SetValue("codex_event_method", string(rpcitem.ItemCompleted))
-	event.Metadata.SetValue("codex_thread_id", "th-1")
-	event.Metadata.SetValue("codex_raw_data", completeRaw)
+	event.Metadata.SetValue(messages.MetaDataRawEventType, "notification")
+	event.Metadata.SetValue(messages.MetaDataRawEventMethod, string(rpcitem.ItemCompleted))
+	event.Metadata.SetValue(messages.MetaDataThreadID, "th-1")
+	event.Metadata.SetValue(messages.MetaDataRawData, completeRaw)
 	ext.SupplementEvent(ctx, state, &fakeAgent{id: "codex"}, event)
 
 	rows, err = store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-1"}})

@@ -13,7 +13,21 @@ import (
 
 type fakeAgents []string
 
-func (f fakeAgents) ListAgents() []string { return []string(f) }
+func (f fakeAgents) ListAgentsFor(string) []common.AgentInfo {
+	out := make([]common.AgentInfo, 0, len(f))
+	for _, id := range f {
+		out = append(out, common.AgentInfo{ID: id, Kind: "codex"})
+	}
+	return out
+}
+
+func (f fakeAgents) DefaultAgentFor(string) string {
+	if len(f) == 0 {
+		return ""
+	}
+	return f[0]
+}
+
 func (f fakeAgents) AgentSkills(context.Context, string) ([]messages.Skill, error) {
 	return nil, nil
 }

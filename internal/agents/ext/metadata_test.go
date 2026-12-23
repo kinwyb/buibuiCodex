@@ -21,7 +21,7 @@ func TestMetadataExtensionSupplementsAgentInfo(t *testing.T) {
 	if got := event.Metadata.GetString("agent"); got != "codex" {
 		t.Fatalf("agent 元数据不符: %q", got)
 	}
-	if got := event.Metadata.GetString("codex_thread_id"); got != "th-1" {
+	if got := event.Metadata.GetString(messages.MetaDataThreadID); got != "th-1" {
 		t.Fatalf("codex_thread_id 元数据不符: %q", got)
 	}
 	// 不应污染输入消息的元数据
@@ -36,10 +36,10 @@ func TestMetadataExtensionSupplementsAgentInfo(t *testing.T) {
 		Last:  messages.TokenDetail{TotalTokens: 10},
 	}
 	ext.SupplementEvent(context.Background(), state, agent, usage)
-	if got := usage.Metadata.GetInt("codex_token_total"); got != 100 {
+	if got := usage.Metadata.GetInt(messages.MetaDataTokenTotal); got != 100 {
 		t.Fatalf("codex_token_total 不符: %d", got)
 	}
-	if got := usage.Metadata.GetInt("codex_token_last"); got != 10 {
+	if got := usage.Metadata.GetInt(messages.MetaDataTokenLast); got != 10 {
 		t.Fatalf("codex_token_last 不符: %d", got)
 	}
 }

@@ -1,0 +1,435 @@
+package remote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
+)
+
+var (
+	// ErrNotConnected 表示该用户没有在线的本机 agent 连接。
+	ErrNotConnected = errors.New("remote agent not connected")
+	// errAgentReplaced 表示同一用户的新连接顶掉了旧连接。
+	errAgentReplaced = errors.New("remote agent connection replaced")
+)
+
+// Registrar 由 internal.Manager 实现：负责把本机 agent 挂上服务端工具并注册进 agents.Manager。
+type Registrar interface {
+	RegisterRemoteAgent(agent *Agent)
+	UnregisterRemoteAgent(agentID string)
+}
+
+// Hub 管理每个用户至多一条本机 agent 连接。
+//
+// 一条连接可承载多个 profile，每个 profile 对应一个 remote.Agent；
+// 同一用户新连接会顶掉旧连接（旧连接上的在途 turn 立即以错误结束）。
+type Hub struct {
+	registrar Registrar
+	logger    *slog.Logger
+
+	// opMu 串行化 Attach / Detach / CloseAll，避免同用户连接替换交错；
+	// 锁内不做会和 ws 读循环互相等待的 conn.Close。
+	opMu sync.Mutex
+
+	mu     sync.Mutex
+	conns  map[string]*connection
+	byUser map[string]*connection
+}
+
+type connection struct {
+	id            string
+	userID        string
+	conn          Conn
+	agents        map[string]*Agent
+	defaultAgent  string
+	twinAgent     string
+	runnerEnabled bool
+	pending       map[string]chan *protocol.Envelope // request ID -> waiter
+}
+
+// NewHub 创建本机 agent 连接注册表。
+func NewHub(registrar Registrar, logger *slog.Logger) *Hub {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Hub{
+		registrar: registrar,
+		logger:    logger,
+		conns:     make(map[string]*connection),
+		byUser:    make(map[string]*connection),
+	}
+}
+
+// AgentID 生成服务端分配的本机 agent 标识：local:<userID>:<profile>。
+func AgentID(userID, profile string) string {
+	return "local:" + userID + ":" + profile
+}
+
+// Attach 完成握手：校验 hello、替换同用户旧连接、注册各 profile 的 remote.Agent。
+func (h *Hub) Attach(conn Conn, userID string, hello *protocol.Hello) (*protocol.HelloAck, error) {
+	if h == nil || conn == nil || strings.TrimSpace(userID) == "" {
+		return nil, errors.New("remote hub: conn and userID are required")
+	}
+	profiles, defaultProfile, twinProfile, err := normalizeHello(hello)
+	if err != nil {
+		return nil, err
+	}
+
+	state := &connection{
+		id:            conn.ID(),
+		userID:        userID,
+		conn:          conn,
+		agents:        make(map[string]*Agent, len(profiles)),
+		defaultAgent:  AgentID(userID, defaultProfile),
+		runnerEnabled: hello.Runner != nil && hello.Runner.Enabled,
+		pending:       make(map[string]chan *protocol.Envelope),
+	}
+	if twinProfile != "" {
+		state.twinAgent = AgentID(userID, twinProfile)
+	}
+	for _, profile := range profiles {
+		id := AgentID(userID, profile.Profile)
+		state.agents[id] = NewAgent(id, userID, profile, conn)
+	}
+
+	h.opMu.Lock()
+	old := h.byUser[userID]
+	h.mu.Lock()
+	h.byUser[userID] = state
+	h.conns[state.id] = state
+	h.mu.Unlock()
+
+	// 先注销旧连接的 agent，再注册新连接的（同 profile 会得到相同 agentID）。
+	if old != nil && old.id != state.id {
+		h.detachState(old, errAgentReplaced)
+	}
+	for _, agent := range state.agents {
+		if h.registrar != nil {
+			h.registrar.RegisterRemoteAgent(agent)
+		}
+	}
+	ack := buildHelloAck(userID, state)
+	h.opMu.Unlock()
+
+	if old != nil && old.id != state.id && old.conn != nil {
+		old.conn.Close()
+	}
+	return ack, nil
+}
+
+func buildHelloAck(userID string, state *connection) *protocol.HelloAck {
+	ack := &protocol.HelloAck{UserID: userID, ViewerID: common.ViewerID(userID)}
+	ids := make([]string, 0, len(state.agents))
+	for id := range state.agents {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		agent := state.agents[id]
+		ack.Agents = append(ack.Agents, protocol.AgentBinding{
+			Profile: agent.Profile(),
+			AgentID: id,
+			Tools:   agent.ToolDefinitions(),
+		})
+	}
+	return ack
+}
+
+// Detach 连接断开时注销该连接上的全部 agent，并让在途 turn 以错误收尾。
+func (h *Hub) Detach(connID string) {
+	if h == nil || connID == "" {
+		return
+	}
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+	h.mu.Lock()
+	state := h.conns[connID]
+	if state == nil {
+		h.mu.Unlock()
+		return
+	}
+	delete(h.conns, connID)
+	if h.byUser[state.userID] == state {
+		delete(h.byUser, state.userID)
+	}
+	for requestID, waiter := range state.pending {
+		select {
+		case waiter <- nil:
+		default:
+		}
+		delete(state.pending, requestID)
+	}
+	h.mu.Unlock()
+	h.detachState(state, errAgentDisconnect)
+}
+
+// CloseAll 关闭全部本机连接（服务停止时调用）。
+func (h *Hub) CloseAll() {
+	if h == nil {
+		return
+	}
+	h.opMu.Lock()
+	h.mu.Lock()
+	states := make([]*connection, 0, len(h.conns))
+	for _, state := range h.conns {
+		states = append(states, state)
+	}
+	h.conns = make(map[string]*connection)
+	h.byUser = make(map[string]*connection)
+	h.mu.Unlock()
+	for _, state := range states {
+		h.detachState(state, errAgentDisconnect)
+	}
+	h.opMu.Unlock()
+	for _, state := range states {
+		if state.conn != nil {
+			state.conn.Close()
+		}
+	}
+}
+
+// detachState 注销 state 上所有 agent 并结束在途 turn（调用方保证状态已从 Hub 移除）。
+func (h *Hub) detachState(state *connection, reason error) {
+	if state == nil {
+		return
+	}
+	for id, agent := range state.agents {
+		agent.disconnect(reason)
+		if h.registrar != nil {
+			h.registrar.UnregisterRemoteAgent(id)
+		}
+	}
+}
+
+// HandleFrame 分发本机上报的帧。
+func (h *Hub) HandleFrame(connID string, env *protocol.Envelope) {
+	if h == nil || env == nil {
+		return
+	}
+	h.mu.Lock()
+	state := h.conns[connID]
+	h.mu.Unlock()
+	if state == nil {
+		return
+	}
+
+	switch env.Type {
+	case protocol.TypeTurnEvent:
+		if agent := state.agents[env.AgentID]; agent != nil {
+			agent.onEvent(env)
+		}
+	case protocol.TypeTurnCompleted:
+		if agent := state.agents[env.AgentID]; agent != nil {
+			agent.onCompleted(env)
+		}
+	case protocol.TypeToolCall:
+		if agent := state.agents[env.AgentID]; agent != nil {
+			agent.onToolCall(env)
+		}
+	case protocol.TypeExecutorSessionsResult:
+		h.deliver(state, env)
+	case protocol.TypePing:
+		reply := protocol.NewEnvelope(protocol.TypePong)
+		reply.ReplyTo = env.ID
+		var ping protocol.Ping
+		_ = env.DecodeData(&ping)
+		reply.WithData(&protocol.Pong{ClientTS: ping.TS, ServerTS: reply.TS})
+		_ = state.conn.Send(reply)
+	case protocol.TypePong:
+		// 心跳应答，无需处理
+	default:
+		h.logger.Warn("remote agent unknown frame", "connID", connID, "type", env.Type)
+	}
+}
+
+func (h *Hub) deliver(state *connection, env *protocol.Envelope) {
+	h.mu.Lock()
+	waiter := state.pending[env.ReplyTo]
+	if waiter != nil {
+		delete(state.pending, env.ReplyTo)
+	}
+	h.mu.Unlock()
+	if waiter != nil {
+		select {
+		case waiter <- env:
+		default:
+		}
+	}
+}
+
+// DefaultAgentID 返回该用户的本机默认 agent（普通对话本地优先使用）。
+func (h *Hub) DefaultAgentID(userID string) string {
+	state := h.connection(userID)
+	if state == nil {
+		return ""
+	}
+	return state.defaultAgent
+}
+
+// TwinAgentID 返回数字分身使用的本机 agent；本机未启用数字分身时返回空。
+func (h *Hub) TwinAgentID(userID string) string {
+	state := h.connection(userID)
+	if state == nil || !state.runnerEnabled {
+		return ""
+	}
+	return state.twinAgent
+}
+
+// RunnerAvailable 返回本机是否具备数字分身服务能力：连接在线、启用 runner、twin profile 存在。
+func (h *Hub) RunnerAvailable(userID string) bool {
+	state := h.connection(userID)
+	return state != nil && state.runnerEnabled && state.twinAgent != ""
+}
+
+// OpenExecutor 让本机 runner 启动页面执行器（页面就绪由 ws.Server.WaitExecutor 等待）。
+func (h *Hub) OpenExecutor(_ context.Context, userID, mode string) error {
+	state := h.connection(userID)
+	if state == nil {
+		return ErrNotConnected
+	}
+	env := protocol.NewEnvelope(protocol.TypeExecutorOpen)
+	env.WithData(&protocol.ExecutorOpen{Mode: mode, ViewerID: common.ViewerID(userID)})
+	return state.conn.Send(env)
+}
+
+// CloseExecutor 让本机关闭页面执行器。
+func (h *Hub) CloseExecutor(_ context.Context, userID, reason string) error {
+	state := h.connection(userID)
+	if state == nil {
+		return ErrNotConnected
+	}
+	env := protocol.NewEnvelope(protocol.TypeExecutorClose)
+	env.WithData(&protocol.ExecutorClose{Reason: reason})
+	return state.conn.Send(env)
+}
+
+// ExecutorSessions 查询本机当前打开的页面执行器（恢复委派时复用已有页面）。
+func (h *Hub) ExecutorSessions(ctx context.Context, userID string) ([]protocol.ExecutorSession, error) {
+	h.mu.Lock()
+	state := h.byUser[userID]
+	if state == nil {
+		h.mu.Unlock()
+		return nil, ErrNotConnected
+	}
+	env := protocol.NewEnvelope(protocol.TypeExecutorSessions)
+	waiter := make(chan *protocol.Envelope, 1)
+	state.pending[env.ID] = waiter
+	h.mu.Unlock()
+
+	if err := state.conn.Send(env); err != nil {
+		h.mu.Lock()
+		delete(state.pending, env.ID)
+		h.mu.Unlock()
+		return nil, err
+	}
+
+	select {
+	case resp := <-waiter:
+		if resp == nil {
+			return nil, ErrNotConnected
+		}
+		var data protocol.ExecutorSessionsResult
+		if err := resp.DecodeData(&data); err != nil {
+			return nil, fmt.Errorf("decode executor sessions: %w", err)
+		}
+		return data.Sessions, nil
+	case <-ctx.Done():
+		h.mu.Lock()
+		delete(state.pending, env.ID)
+		h.mu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+func (h *Hub) connection(userID string) *connection {
+	if h == nil || userID == "" {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.byUser[userID]
+}
+
+// normalizeHello 校验 hello 并返回规范化后的 profile、默认 profile 与数字分身 profile。
+func normalizeHello(hello *protocol.Hello) ([]protocol.AgentProfile, string, string, error) {
+	if hello == nil {
+		return nil, "", "", errors.New("remote hello is nil")
+	}
+	if hello.Version != protocol.Version {
+		return nil, "", "", fmt.Errorf("unsupported remote protocol version %d", hello.Version)
+	}
+	if len(hello.Agents) == 0 {
+		return nil, "", "", errors.New("remote hello agents is empty")
+	}
+	seen := make(map[string]struct{}, len(hello.Agents))
+	profiles := make([]protocol.AgentProfile, 0, len(hello.Agents))
+	defaultProfile := ""
+	for _, profile := range hello.Agents {
+		profile.Profile = strings.TrimSpace(profile.Profile)
+		if !validProfile(profile.Profile) {
+			return nil, "", "", fmt.Errorf("invalid profile %q", profile.Profile)
+		}
+		if _, dup := seen[profile.Profile]; dup {
+			return nil, "", "", fmt.Errorf("duplicate profile %q", profile.Profile)
+		}
+		seen[profile.Profile] = struct{}{}
+		if strings.TrimSpace(profile.Name) == "" {
+			profile.Name = profile.Profile
+		}
+		if len(profile.Capabilities) == 0 {
+			profile.Capabilities = defaultCapabilities()
+		}
+		profiles = append(profiles, profile)
+		if profile.Default && defaultProfile == "" {
+			defaultProfile = profile.Profile
+		}
+	}
+	if defaultProfile == "" {
+		defaultProfile = profiles[0].Profile
+	}
+
+	twinProfile := ""
+	if hello.Runner != nil && hello.Runner.Enabled {
+		twinProfile = strings.TrimSpace(hello.Runner.TwinProfile)
+		if twinProfile == "" {
+			twinProfile = defaultProfile
+		}
+		if _, ok := seen[twinProfile]; !ok {
+			return nil, "", "", fmt.Errorf("runner twinProfile %q not found", twinProfile)
+		}
+	}
+	return profiles, defaultProfile, twinProfile, nil
+}
+
+func defaultCapabilities() []string {
+	return []string{
+		protocol.CapTurn,
+		protocol.CapSteer,
+		protocol.CapCancel,
+		protocol.CapApproval,
+		protocol.CapUserInput,
+		protocol.CapTool,
+	}
+}
+
+// validProfile profile 只允许字母、数字、下划线和短横线，避免和 AgentID 的冒号分隔冲突。
+func validProfile(profile string) bool {
+	if profile == "" || len(profile) > 32 {
+		return false
+	}
+	for _, ch := range profile {
+		switch {
+		case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9', ch == '_', ch == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}

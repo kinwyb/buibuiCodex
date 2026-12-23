@@ -79,10 +79,10 @@ func TestPromptStartsThreadStreamsEventsAndKeepsUnknownSubscription(t *testing.T
 	if got := state.Input.ThreadID(); got != "th-1" {
 		t.Fatalf("新建 thread ID 应回写到输入元数据，实际 %q", got)
 	}
-	if got := state.Input.Metadata.GetString("codex_root_turn_id"); got != "tu-1" {
+	if got := state.Input.Metadata.GetString(messages.MetaDataRootTurnID); got != "tu-1" {
 		t.Fatalf("逻辑 TurnID 应回写到输入元数据，实际 %q", got)
 	}
-	if got := state.Input.Metadata.GetString("codex_turn_id"); got != "tu-1" {
+	if got := state.Input.Metadata.GetString(messages.MetaDataTurnID); got != "tu-1" {
 		t.Fatalf("RunTurnID 应回写到输入元数据，实际 %q", got)
 	}
 	if got := state.LastMessage(); got != "你好！" {
@@ -858,11 +858,11 @@ func TestReadTurnEventsParsesCompletedItems(t *testing.T) {
 		events[0].EventID != "m1" || events[0].Message.Content != "完整回答" {
 		t.Fatalf("回读事件不符: %+v", events)
 	}
-	if events[0].Metadata.GetString("codex_event_type") != string(EventTypeNotification) ||
-		events[0].Metadata.GetString("codex_event_method") != string(rpcitem.ItemCompleted) ||
-		events[0].Metadata.GetString("codex_turn_id") != "run-1" ||
-		events[0].Metadata.GetString("codex_thread_id") != "th-1" ||
-		events[0].Metadata.GetString("codex_raw_data") == "" {
+	if events[0].Metadata.GetString(messages.MetaDataRawEventType) != string(EventTypeNotification) ||
+		events[0].Metadata.GetString(messages.MetaDataRawEventMethod) != string(rpcitem.ItemCompleted) ||
+		events[0].Metadata.GetString(messages.MetaDataTurnID) != "run-1" ||
+		events[0].Metadata.GetString(messages.MetaDataThreadID) != "th-1" ||
+		events[0].Metadata.GetString(messages.MetaDataRawData) == "" {
 		t.Fatalf("回读事件应携带原始事件语义: %+v", events[0].Metadata)
 	}
 }
@@ -911,10 +911,10 @@ func TestPromptRecoveryLink(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Prompt 未返回")
 	}
-	if got := state.Input.Metadata.GetString("codex_root_turn_id"); got != "logical-1" {
+	if got := state.Input.Metadata.GetString(messages.MetaDataRootTurnID); got != "logical-1" {
 		t.Fatalf("恢复续跑应保留逻辑 TurnID，实际 %q", got)
 	}
-	if got := state.Input.Metadata.GetString("codex_turn_id"); got != "tu-1" {
+	if got := state.Input.Metadata.GetString(messages.MetaDataTurnID); got != "tu-1" {
 		t.Fatalf("恢复续跑应记录新的 RunTurnID，实际 %q", got)
 	}
 }

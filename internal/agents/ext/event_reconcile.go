@@ -208,11 +208,10 @@ func (e *EventReconcileExtension) AfterPrompt(_ context.Context, state *common.A
 		return
 	}
 	threadID := state.Input.ThreadID()
-	runTurnID := state.Input.Metadata.GetString("codex_turn_id")
+	logicalTurnID, runTurnID := turnIDFromMeta(state.Input.Metadata)
 	if threadID == "" || runTurnID == "" {
 		return
 	}
-	logicalTurnID := state.Input.Metadata.GetString("codex_root_turn_id")
 	if logicalTurnID == "" {
 		logicalTurnID = runTurnID
 	}

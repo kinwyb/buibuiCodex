@@ -116,6 +116,15 @@ func (a *Agent) AgentID() string {
 	return a.cfg.Name
 }
 
+// Info 返回 agent 展示信息，供 agent.list 按用户过滤与展示。
+func (a *Agent) Info() common.AgentInfo {
+	info := common.AgentInfo{ID: a.AgentID(), Kind: "codex"}
+	if a.cfg != nil {
+		info.Description = a.cfg.Description
+	}
+	return info
+}
+
 // WorkSpace 返回 agent 工作区根目录（宿主机路径），历史摘要读取等上层能力据此定位 codex 数据。
 func (a *Agent) WorkSpace() string {
 	if a.cfg == nil {
@@ -401,7 +410,7 @@ func (a *Agent) Prompt(ctx context.Context, state *common.AgentMessage) error {
 	// 避免 turn/started 等早到事件只能拿到新的 RunTurnID。
 	if meta := state.Input.Metadata; meta != nil {
 		if recoveryTurnID := meta.GetString(messages.MetaDataRecoveryTurnID); recoveryTurnID != "" {
-			meta.SetValue("codex_root_turn_id", recoveryTurnID)
+			meta.SetValue(messages.MetaDataRootTurnID, recoveryTurnID)
 			opts = append(opts, TurnStartWithRecoveryLink(recoveryTurnID, recoveryTurnID))
 		}
 	}
@@ -422,8 +431,8 @@ func (a *Agent) Prompt(ctx context.Context, state *common.AgentMessage) error {
 	if rootTurnID == "" {
 		rootTurnID = turn.TurnID()
 	}
-	meta.SetValue("codex_turn_id", turn.TurnID())
-	meta.SetValue("codex_root_turn_id", rootTurnID)
+	meta.SetValue(messages.MetaDataTurnID, turn.TurnID())
+	meta.SetValue(messages.MetaDataRootTurnID, rootTurnID)
 	a.runMu.Lock()
 	if a.turnRoots == nil {
 		a.turnRoots = make(map[string]string)

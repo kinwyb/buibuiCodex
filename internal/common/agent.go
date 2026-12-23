@@ -101,6 +101,22 @@ func (m *MCPConfig) Merge(s *MCPConfig) {
 	}
 }
 
+// AgentInfo 是 agent 的注册信息，用于按用户过滤 agent 列表与展示。
+//
+// Owner 为空表示服务端共享 agent（如内置 codex）；非空表示属于某个用户的
+// 动态 agent（如本机 agent）。
+type AgentInfo struct {
+	ID          string
+	Description string
+	Kind        string // codex / local 等
+	Owner       string
+}
+
+// AgentInfoProvider 由需要向 agent.list 提供展示信息的 agent 实现。
+type AgentInfoProvider interface {
+	Info() AgentInfo
+}
+
 // UnknownTurnStateResolver 根据事件中的逻辑 TurnID 与实际 RunTurnID 重建非运行中轮次的消息状态。
 // 返回 nil 表示找不到对应轮次，协议事件只保留原始落库，不产生业务输出。
 type UnknownTurnStateResolver func(turnID, runTurnID string) *AgentMessage

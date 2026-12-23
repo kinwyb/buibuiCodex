@@ -43,8 +43,8 @@ func TestEventRecoveryCompletesFromAppServer(t *testing.T) {
 	start.Type = messages.EventMessageStart
 	start.EventID = "item-1"
 	start.Message = &messages.Message{Role: messages.RoleAssistant}
-	start.Metadata.SetValue("codex_thread_id", "th-1")
-	start.Metadata.SetValue("codex_turn_id", "turn-codex-1")
+	start.Metadata.SetValue(messages.MetaDataThreadID, "th-1")
+	start.Metadata.SetValue(messages.MetaDataTurnID, "turn-codex-1")
 	ext.SupplementEvent(ctx, state, &fakeAgent{id: "codex"}, start)
 
 	agent := &readerAgent{
@@ -184,7 +184,7 @@ func TestEventRecoveryReaderErrorFallsBack(t *testing.T) {
 	start.Type = messages.EventMessageStart
 	start.EventID = "item-1"
 	start.Message = &messages.Message{Role: messages.RoleAssistant}
-	start.Metadata.SetValue("codex_turn_id", "turn-1")
+	start.Metadata.SetValue(messages.MetaDataTurnID, "turn-1")
 	ext.SupplementEvent(ctx, state, &fakeAgent{id: "codex"}, start)
 	delta := state.BuildEvent()
 	delta.Type = messages.EventMessageDelta
@@ -211,11 +211,11 @@ func TestEventRecoveryFallbackKeepsCodexRawSemantics(t *testing.T) {
 	start.Type = messages.EventMessageStart
 	start.EventID = "item-1"
 	start.Message = &messages.Message{Role: messages.RoleAssistant}
-	start.Metadata.SetValue("codex_event_type", "notification")
-	start.Metadata.SetValue("codex_event_method", "item/started")
-	start.Metadata.SetValue("codex_turn_id", "tu-1")
-	start.Metadata.SetValue("codex_thread_id", "th-1")
-	start.Metadata.SetValue("codex_raw_data",
+	start.Metadata.SetValue(messages.MetaDataRawEventType, "notification")
+	start.Metadata.SetValue(messages.MetaDataRawEventMethod, "item/started")
+	start.Metadata.SetValue(messages.MetaDataTurnID, "tu-1")
+	start.Metadata.SetValue(messages.MetaDataThreadID, "th-1")
+	start.Metadata.SetValue(messages.MetaDataRawData,
 		`{"threadId":"th-1","turnId":"tu-1","item":{"id":"item-1","type":"agentMessage","text":""}}`)
 	ext.SupplementEvent(ctx, state, agent, start)
 
@@ -230,7 +230,7 @@ func TestEventRecoveryFallbackKeepsCodexRawSemantics(t *testing.T) {
 		t.Fatalf("应补发一个 completed 事件，实际 %d", len(emitted))
 	}
 	got := emitted[0]
-	if got.Metadata.GetString("codex_event_method") != "item/completed" {
+	if got.Metadata.GetString(messages.MetaDataRawEventMethod) != "item/completed" {
 		t.Fatalf("补发事件的方法应更新为 completed: %+v", got.Metadata)
 	}
 	var payload struct {
@@ -238,7 +238,7 @@ func TestEventRecoveryFallbackKeepsCodexRawSemantics(t *testing.T) {
 			Text string `json:"text"`
 		} `json:"item"`
 	}
-	if err := json.Unmarshal([]byte(got.Metadata.GetString("codex_raw_data")), &payload); err != nil ||
+	if err := json.Unmarshal([]byte(got.Metadata.GetString(messages.MetaDataRawData)), &payload); err != nil ||
 		payload.Item.Text != "兜底回答" {
 		t.Fatalf("补发事件原始载荷应更新为终态: %+v err=%v", payload, err)
 	}

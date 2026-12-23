@@ -66,12 +66,12 @@ func TestParseItemEventCommandExecution(t *testing.T) {
 	}
 	// codex 侧定位元数据 + 原始事件载荷（db.TurnEvent 按旧语义落库）
 	if start.Metadata == nil ||
-		start.Metadata.GetString("codex_thread_id") != "th" ||
-		start.Metadata.GetString("codex_turn_id") != "tu" ||
-		start.Metadata.GetString("codex_event_type") != string(EventTypeNotification) ||
-		start.Metadata.GetString("codex_event_method") != string(rpcitem.ItemStarted) ||
-		start.Metadata.GetString("codex_item_type") != "commandExecution" ||
-		start.Metadata.GetString("codex_raw_data") == "" {
+		start.Metadata.GetString(messages.MetaDataThreadID) != "th" ||
+		start.Metadata.GetString(messages.MetaDataTurnID) != "tu" ||
+		start.Metadata.GetString(messages.MetaDataRawEventType) != string(EventTypeNotification) ||
+		start.Metadata.GetString(messages.MetaDataRawEventMethod) != string(rpcitem.ItemStarted) ||
+		start.Metadata.GetString(messages.MetaDataItemType) != "commandExecution" ||
+		start.Metadata.GetString(messages.MetaDataRawData) == "" {
 		t.Fatalf("codex 元数据不符: %+v", start.Metadata)
 	}
 }

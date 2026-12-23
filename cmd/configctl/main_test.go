@@ -75,8 +75,7 @@ func TestConfigctlImportActivateExport(t *testing.T) {
 	}, &stdout, &stderr, getenv); err != nil {
 		t.Fatalf("export error = %v, stderr = %s", err, stderr.String())
 	}
-	if strings.Contains(stdout.String(), "sk-cli-secret") ||
-		strings.Contains(stdout.String(), "runner-cli-secret") {
+	if strings.Contains(stdout.String(), "sk-cli-secret") {
 		t.Fatalf("export leaked secret: %s", stdout.String())
 	}
 	if !strings.Contains(stdout.String(), `"twin_runner"`) ||
@@ -178,11 +177,9 @@ func writeCLIConfig(t *testing.T, workspace string) string {
 			"provider": "openai"
 		}],
 		"twin_runner": {
-			"enabled": true,
-			"base_url": "http://127.0.0.1:8770",
-			"secret": "runner-cli-secret",
 			"ready_timeout_seconds": 10,
-			"request_timeout_seconds": 15
+			"request_timeout_seconds": 15,
+			"idle_close_seconds": 600
 		}
 	}`, workspace)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {

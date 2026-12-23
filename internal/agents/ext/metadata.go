@@ -35,15 +35,12 @@ func (e *MetadataExtension) SupplementEvent(ctx context.Context, state *common.A
 		event.Metadata.SetValue("agent", agent.AgentID())
 	}
 	if state != nil && state.Input != nil {
-		if threadID := state.Input.ThreadID(); threadID != "" {
-			if event.Metadata.ThreadID() == "" {
-				event.Metadata.SetThreadID(threadID)
-			}
-			event.Metadata.SetValue("codex_thread_id", threadID)
+		if threadID := state.Input.ThreadID(); threadID != "" && event.Metadata.ThreadID() == "" {
+			event.Metadata.SetThreadID(threadID)
 		}
 	}
 	if event.Type == messages.EventTokenUsage && event.Usage != nil {
-		event.Metadata.SetValue("codex_token_total", event.Usage.Total.TotalTokens)
-		event.Metadata.SetValue("codex_token_last", event.Usage.Last.TotalTokens)
+		event.Metadata.SetValue(messages.MetaDataTokenTotal, event.Usage.Total.TotalTokens)
+		event.Metadata.SetValue(messages.MetaDataTokenLast, event.Usage.Last.TotalTokens)
 	}
 }

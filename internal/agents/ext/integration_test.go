@@ -22,23 +22,23 @@ func TestExtensionsIntegrateWithManager(t *testing.T) {
 	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
 		// 模拟 codex agent：新建 thread 后回写 thread_id、逻辑 TurnID 与 RunTurnID，并下发消息事件
 		state.Input.Metadata.SetThreadID("th-new")
-		state.Input.Metadata.SetValue("codex_root_turn_id", "turn-1")
-		state.Input.Metadata.SetValue("codex_turn_id", "run-1")
+		state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+		state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
 		start := state.BuildEvent()
 		start.Type = messages.EventMessageStart
 		start.EventID = "item-1"
 		start.Message = &messages.Message{Role: messages.RoleAssistant}
-		start.Metadata.SetValue("codex_event_type", "notification")
-		start.Metadata.SetValue("codex_event_method", "item/started")
-		start.Metadata.SetValue("codex_raw_data", `{"threadId":"th-new","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":""}}`)
+		start.Metadata.SetValue(messages.MetaDataRawEventType, "notification")
+		start.Metadata.SetValue(messages.MetaDataRawEventMethod, "item/started")
+		start.Metadata.SetValue(messages.MetaDataRawData, `{"threadId":"th-new","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":""}}`)
 		state.EventHandler(start)
 		done := state.BuildEvent()
 		done.Type = messages.EventMessageCompleted
 		done.EventID = "item-1"
 		done.Message = &messages.Message{Role: messages.RoleAssistant, Content: "新回答"}
-		done.Metadata.SetValue("codex_event_type", "notification")
-		done.Metadata.SetValue("codex_event_method", "item/completed")
-		done.Metadata.SetValue("codex_raw_data", `{"threadId":"th-new","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":"新回答"}}`)
+		done.Metadata.SetValue(messages.MetaDataRawEventType, "notification")
+		done.Metadata.SetValue(messages.MetaDataRawEventMethod, "item/completed")
+		done.Metadata.SetValue(messages.MetaDataRawData, `{"threadId":"th-new","turnId":"run-1","item":{"id":"item-1","type":"agentMessage","text":"新回答"}}`)
 		state.EventHandler(done)
 		state.AddNewMessage(done.Message)
 		return nil

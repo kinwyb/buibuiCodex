@@ -179,21 +179,21 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 	}
 
 	// 保留旧 db.TurnEvent 的列语义：
-	// Type/Method/RawData 取自 codex 原始事件；TurnID 是首次问答的逻辑 turn ID，
+	// Type/Method/RawData 取自上游 agent 原始事件；TurnID 是首次问答的逻辑 turn ID，
 	// RunTurnID 是本次实际 app-server turn ID。
 	eventType := string(event.Type)
 	method := ""
 	rawData := string(raw)
 	if meta := event.Metadata; meta != nil {
-		if v := meta.GetString("codex_event_type"); v != "" {
+		if v := meta.GetString(messages.MetaDataRawEventType); v != "" {
 			eventType = v
 		}
-		method = meta.GetString("codex_event_method")
-		if v := meta.GetString("codex_raw_data"); v != "" {
+		method = meta.GetString(messages.MetaDataRawEventMethod)
+		if v := meta.GetString(messages.MetaDataRawData); v != "" {
 			rawData = v
 		}
 		if threadID == "" {
-			threadID = meta.GetString("codex_thread_id")
+			threadID = meta.ThreadID()
 		}
 	}
 	// 事件落库不随调用方 ctx 取消：服务 Stop 等待活跃 turn 收尾期间，最后一批事件仍需保留。
@@ -299,9 +299,9 @@ func (e *SessionExtension) ResolveUnknownTurnState(turnID, runTurnID string) *co
 	if turn.ThreadID != "" {
 		input.Metadata.SetThreadID(turn.ThreadID)
 	}
-	input.Metadata.SetValue("codex_root_turn_id", turn.TurnID)
+	input.Metadata.SetValue(messages.MetaDataRootTurnID, turn.TurnID)
 	if turn.RunTurnID != "" {
-		input.Metadata.SetValue("codex_turn_id", turn.RunTurnID)
+		input.Metadata.SetValue(messages.MetaDataTurnID, turn.RunTurnID)
 	}
 	if d := delegationOfRow(*turn); d != nil {
 		input.Delegation = d
@@ -455,16 +455,16 @@ func ensureMeta(input *messages.InputMessage) *messages.MetaData {
 // 逻辑 TurnID 是首次问答的 codex turn ID（恢复后保持不变），RunTurnID 是当前实际执行的 turn ID。
 // 优先事件元数据，其次输入元数据与本轮绑定；都没有时返回空（不能用 ReqID 代替 TurnID）。
 func resolveTurnIDs(state *common.AgentMessage, event *messages.Event, binding turnBinding) (turnID, runTurnID string) {
-	if event != nil && event.Metadata != nil {
-		turnID = event.Metadata.GetString("codex_root_turn_id")
-		runTurnID = event.Metadata.GetString("codex_turn_id")
+	if event != nil {
+		turnID, runTurnID = turnIDFromMeta(event.Metadata)
 	}
-	if state != nil && state.Input != nil && state.Input.Metadata != nil {
+	if state != nil && state.Input != nil {
+		root, run := turnIDFromMeta(state.Input.Metadata)
 		if turnID == "" {
-			turnID = state.Input.Metadata.GetString("codex_root_turn_id")
+			turnID = root
 		}
 		if runTurnID == "" {
-			runTurnID = state.Input.Metadata.GetString("codex_turn_id")
+			runTurnID = run
 		}
 	}
 	if turnID == "" {

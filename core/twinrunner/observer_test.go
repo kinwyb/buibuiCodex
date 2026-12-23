@@ -1,90 +1,98 @@
 package twinrunner
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
+	"context"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/kinwyb/buibuiCodex/internal/common"
 )
 
-func TestObserverReportsTaskActivity(t *testing.T) {
-	type activeCall struct {
-		auth string
-		req  ActiveRequest
-	}
-	calls := make(chan activeCall, 4)
-	runner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/sessions/active" {
-			t.Errorf("request = %s %s", r.Method, r.URL.Path)
-		}
-		var req ActiveRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Errorf("decode active body: %v", err)
-		}
-		calls <- activeCall{auth: r.Header.Get("Authorization"), req: req}
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
-	t.Cleanup(runner.Close)
+type observingRunner struct {
+	mu     sync.Mutex
+	closes []closeCall
+}
 
+func (r *observingRunner) Available(string) bool                      { return true }
+func (r *observingRunner) TwinAgentID(string) string                  { return "" }
+func (r *observingRunner) Open(context.Context, string, string) error { return nil }
+func (r *observingRunner) Sessions(context.Context, string) ([]SessionInfo, error) {
+	return nil, nil
+}
+func (r *observingRunner) Close(_ context.Context, userID, reason string) error {
+	r.mu.Lock()
+	r.closes = append(r.closes, closeCall{userID: userID, reason: reason})
+	r.mu.Unlock()
+	return nil
+}
+func (r *observingRunner) lastClose() closeCall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.closes) == 0 {
+		return closeCall{}
+	}
+	return r.closes[len(r.closes)-1]
+}
+func (r *observingRunner) closeCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.closes)
+}
+
+func TestObserverClosesAfterIdleTimeout(t *testing.T) {
+	runner := &observingRunner{}
 	obs := NewObserver(ObserverOptions{
-		Client:  NewClient(runner.URL, "secret-obs", time.Second),
-		Timeout: time.Second,
+		Runner:      runner,
+		IdleTimeout: 20 * time.Millisecond,
 	})
+	defer obs.Stop()
+
 	obs.TaskStarted("E001")
 	obs.TaskEnded("E001")
 
-	seen := make(map[bool]bool, 2)
-	for i := 0; i < 2; i++ {
-		select {
-		case got := <-calls:
-			if got.auth != "Bearer secret-obs" || got.req.UserID != "E001" {
-				t.Fatalf("active call = %+v", got)
-			}
-			seen[got.req.Active] = true
-		case <-time.After(time.Second):
-			t.Fatal("任务活动未上报 runner")
-		}
+	waitFor(t, func() bool { return runner.closeCount() == 1 })
+	if got := runner.lastClose(); got.userID != "E001" || got.reason != "idle" {
+		t.Fatalf("close = %+v, want idle", got)
 	}
-	if !seen[true] || !seen[false] {
-		t.Fatalf("应分别上报任务开始与结束: %+v", seen)
+}
+
+func TestObserverTaskStartedCancelsIdleClose(t *testing.T) {
+	runner := &observingRunner{}
+	obs := NewObserver(ObserverOptions{
+		Runner:      runner,
+		IdleTimeout: 40 * time.Millisecond,
+	})
+	defer obs.Stop()
+
+	obs.TaskEnded("E001")
+	time.Sleep(10 * time.Millisecond)
+	obs.TaskStarted("E001")
+	time.Sleep(60 * time.Millisecond)
+
+	if runner.closeCount() != 0 {
+		t.Fatalf("任务开始后不应再空闲关闭，close calls = %d", runner.closeCount())
 	}
 }
 
 func TestObserverExecutorRevokedClosesTwinPage(t *testing.T) {
-	closeCalls := make(chan CloseRequest, 4)
-	runner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/sessions/close" {
-			t.Errorf("request = %s %s", r.Method, r.URL.Path)
-		}
-		var req CloseRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Errorf("decode close body: %v", err)
-		}
-		closeCalls <- req
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
-	t.Cleanup(runner.Close)
-
+	runner := &observingRunner{}
 	obs := NewObserver(ObserverOptions{
-		Client:  NewClient(runner.URL, "secret-obs", time.Second),
-		Timeout: time.Second,
+		Runner:      runner,
+		IdleTimeout: time.Minute,
 	})
-	// 人工浏览器（非 twin 页面）接管不应关闭 runner 页面
+	defer obs.Stop()
+
+	// 人工浏览器（非 twin 页面）接管不应关闭本机页面
 	obs.ExecutorRevoked("E001", "viewer-employee")
-	select {
-	case got := <-closeCalls:
-		t.Fatalf("非 twin 执行器接管不应触发 runner close: %+v", got)
-	case <-time.After(50 * time.Millisecond):
+	time.Sleep(30 * time.Millisecond)
+	if runner.closeCount() != 0 {
+		t.Fatalf("非 twin 执行器接管不应触发 close: %+v", runner.lastClose())
 	}
 
-	obs.ExecutorRevoked("E001", ViewerID("E001"))
-	select {
-	case got := <-closeCalls:
-		if got.UserID != "E001" || got.Reason != "revoked" {
-			t.Fatalf("CloseRequest = %+v", got)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("twin 执行器被接管后应关闭 runner 页面")
+	obs.ExecutorRevoked("E001", common.ViewerID("E001"))
+	waitFor(t, func() bool { return runner.closeCount() == 1 })
+	if got := runner.lastClose(); got.userID != "E001" || got.reason != "revoked" {
+		t.Fatalf("close = %+v, want revoked", got)
 	}
 }

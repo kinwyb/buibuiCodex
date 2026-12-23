@@ -70,6 +70,16 @@ type Manager struct {
 // ManagerOption 是 Manager 的构造选项。
 type ManagerOption func(*Manager)
 
+// SetTaskObserver 在构造后设置任务开始/结束回调（如本机 runner 空闲关闭观察者）。
+func (m *Manager) SetTaskObserver(observer TaskObserver) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.observer = observer
+	m.mu.Unlock()
+}
+
 // WithTaskObserver 设置任务开始/结束回调。
 func WithTaskObserver(observer TaskObserver) ManagerOption {
 	return func(m *Manager) {

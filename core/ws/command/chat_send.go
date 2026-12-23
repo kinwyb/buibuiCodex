@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -116,10 +115,15 @@ func (r *Registry) chatSend(ctx context.Context, c *conn.Client, env *protocol.E
 		agentName = thread.Agent
 	}
 	if agentName == "" {
-		agentName = r.deps.DefaultAgent
+		if r.deps.Agents != nil {
+			agentName = r.deps.Agents.DefaultAgentFor(userID)
+		}
+		if agentName == "" {
+			agentName = r.deps.DefaultAgent
+		}
 	}
-	if agentName != "" && r.deps.Agents != nil && !slices.Contains(r.deps.Agents.ListAgents(), agentName) {
-		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeAgentNotFound, Message: "指定的 agent 不存在", Detail: agentName})
+	if agentName != "" && r.deps.Agents != nil && !hasAgent(r.deps.Agents.ListAgentsFor(userID), agentName) {
+		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeAgentNotFound, Message: "指定的 agent 不存在或不在线", Detail: agentName})
 		return
 	}
 

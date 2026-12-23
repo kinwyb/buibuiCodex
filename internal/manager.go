@@ -28,6 +28,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/agents"
 	"github.com/kinwyb/buibuiCodex/internal/agents/codex"
 	"github.com/kinwyb/buibuiCodex/internal/agents/ext"
+	"github.com/kinwyb/buibuiCodex/internal/agents/remote"
 	"github.com/kinwyb/buibuiCodex/internal/agents/tools"
 	"github.com/kinwyb/buibuiCodex/internal/channel"
 	"github.com/kinwyb/buibuiCodex/internal/common"
@@ -233,6 +234,40 @@ func (m *Manager) Delegation() *delegation.Bus { return m.delegation }
 
 // DelegationTasks 返回数字分身任务管理器。
 func (m *Manager) DelegationTasks() *delegation.Manager { return m.tasks }
+
+// SetDelegationTaskObserver 设置数字分身任务起止观察者（构造后注入，如本机 runner 空闲关闭）。
+func (m *Manager) SetDelegationTaskObserver(observer delegation.TaskObserver) {
+	if m == nil || m.tasks == nil {
+		return
+	}
+	m.tasks.SetTaskObserver(observer)
+}
+
+// BindRemoteAgents 绑定本机 agent 连接中心：未显式指定 agent 时按用户解析默认本机 profile。
+func (m *Manager) BindRemoteAgents(hub *remote.Hub) {
+	if m == nil || m.agents == nil || hub == nil {
+		return
+	}
+	m.agents.SetUserDefaultAgentResolver(hub.DefaultAgentID)
+}
+
+// RegisterRemoteAgent 实现 remote.Registrar：本机 agent 只挂服务端界面工具（反向 tool.call），
+// 不挂 send_file 与定时任务——本机产出的文件通过 /ws/agent/files 上传换 fileID。
+func (m *Manager) RegisterRemoteAgent(agent *remote.Agent) {
+	if m == nil || agent == nil {
+		return
+	}
+	agent.RegisterToolGroup(m.uiGroup)
+	m.agents.RegisterAgent(agent, false)
+}
+
+// UnregisterRemoteAgent 实现 remote.Registrar：本机连接断开时注销其全部 profile。
+func (m *Manager) UnregisterRemoteAgent(agentID string) {
+	if m == nil || m.agents == nil {
+		return
+	}
+	m.agents.UnregisterAgent(agentID)
+}
 
 // SetDelegationResumer 注入数字分身执行器恢复适配层（ws / twinrunner 等）。
 // 适配层通常依赖 Bus() / Agents()，只能在 New 之后创建，因此走构造后注入；

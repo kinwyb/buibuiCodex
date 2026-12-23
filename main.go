@@ -16,6 +16,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/core/wiring"
 	"github.com/kinwyb/buibuiCodex/core/ws"
 	internalapp "github.com/kinwyb/buibuiCodex/internal"
+	"github.com/kinwyb/buibuiCodex/internal/agents/remote"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/mcp"
@@ -75,29 +76,27 @@ func main() {
 		}
 	}
 
-	// 恢复扫描要等 ws/runner 链路就绪后再放行，避免恢复 turn 的界面工具无传输层。
+	// 恢复扫描要等 ws/本机 agent 链路就绪后再放行，避免恢复 turn 的界面工具无传输层。
 	recoveryGate := make(chan struct{})
-	var runnerClient *twinrunner.Client
-	var runnerObserver *twinrunner.Observer
-	if runtimeCfg.TwinRunner.IsEnabled() {
-		runnerClient = twinrunner.NewClient(runtimeCfg.TwinRunner.BaseURL, runtimeCfg.TwinRunner.Secret, runtimeCfg.TwinRunner.RequestTimeout())
-		// 页面空闲回收状态由 runner 维护，这里只通过 API 上报任务活动。
-		runnerObserver = twinrunner.NewObserver(twinrunner.ObserverOptions{
-			Client:  runnerClient,
-			Timeout: runtimeCfg.TwinRunner.RequestTimeout(),
-			Logger:  slog.Default(),
-		})
-	}
-
-	managerOpts := internalapp.Options{
+	manager := internalapp.New(internalapp.Options{
 		Data:         dataStorage,
 		RecoveryGate: recoveryGate,
-	}
-	if runnerObserver != nil {
-		managerOpts.DelegationTaskObserver = runnerObserver
-	}
-	manager := internalapp.New(managerOpts)
+	})
 	defer manager.Stop()
+
+	// 本机 agent 连接中心：/ws/agent 握手鉴权、agent 注册、runner 控制都走它。
+	remoteHub := remote.NewHub(manager, slog.Default())
+	manager.BindRemoteAgents(remoteHub)
+	runner := twinrunner.NewRemoteRunner(remoteHub)
+	runnerObserver := twinrunner.NewObserver(twinrunner.ObserverOptions{
+		Runner:         runner,
+		IdleTimeout:    runtimeCfg.TwinRunner.IdleClose(),
+		RequestTimeout: runtimeCfg.TwinRunner.RequestTimeout(),
+		Logger:         slog.Default(),
+	})
+	defer runnerObserver.Stop()
+	manager.SetDelegationTaskObserver(runnerObserver)
+
 	err = manager.InitFromConfig(wiring.AgentConfigFromCore(&runtimeCfg.ManagerConfig))
 	if err != nil {
 		slog.Error("register agents failed ", "error", err)
@@ -141,17 +140,17 @@ func main() {
 			DelegationTasks: manager.DelegationTasks(),
 			// agent 工作区浏览（配置 websocket.agent_files 才生效）
 			AgentFiles: manager,
+			AgentHub:   remoteHub,
 			Logger:     slog.Default(),
-		}
-		if runnerObserver != nil {
-			wsOpts.DelegationObserver = runnerObserver
+			// 人工浏览器接管后关闭本机 runner 页面
+			DelegationObserver: runnerObserver,
 		}
 		wsServer = ws.New(wsOpts)
 	}
 
 	if wsServer != nil {
 		resumer, regErr := wiring.RegisterWebDelegation(
-			manager.Delegation(), wsServer, runtimeCfg.TwinRunner, runnerClient, twinrunner.EDPTokenProvider(), slog.Default())
+			manager.Delegation(), wsServer, runtimeCfg.TwinRunner, runner, slog.Default())
 		if regErr != nil {
 			slog.Error("register web delegation executor failed", "error", regErr)
 			return

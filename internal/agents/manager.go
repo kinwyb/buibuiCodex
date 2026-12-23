@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,7 +38,9 @@ type Manager struct {
 	mu           sync.RWMutex
 	agents       map[string]common.IAgent
 	defaultAgent common.IAgent
-	exts         []Extension
+	// userDefaultAgent 用户级默认 agent 解析（如本机默认 profile）；返回空串回退 defaultAgent。
+	userDefaultAgent func(userID string) string
+	exts             []Extension
 
 	runMu         sync.RWMutex
 	running       map[string]*turnRun      // sessionID -> 正在运行的轮次
@@ -151,6 +154,80 @@ func (m *Manager) RegisterAgent(agent common.IAgent, isDefault bool) {
 			return m.resolveUnknownTurnState(agent, turnID, runTurnID)
 		})
 	}
+}
+
+// UnregisterAgent 注销 agent（用于本机 agent 断开连接）。
+//
+// 只有不在执行中的 agent 才应注销：调用方先让 Agent.Stop/Disconnect 结束在途轮次。
+func (m *Manager) UnregisterAgent(agentID string) {
+	if agentID == "" {
+		return
+	}
+	m.mu.Lock()
+	if m.defaultAgent != nil && m.defaultAgent.AgentID() == agentID {
+		m.defaultAgent = nil
+	}
+	delete(m.agents, agentID)
+	m.mu.Unlock()
+}
+
+// SetUserDefaultAgentResolver 注入用户级默认 agent 解析：普通对话未显式指定 agent 时，
+// 先取用户自己的默认 agent（如本机默认 profile），没有则回退全局默认。
+func (m *Manager) SetUserDefaultAgentResolver(fn func(userID string) string) {
+	m.mu.Lock()
+	m.userDefaultAgent = fn
+	m.mu.Unlock()
+}
+
+// ListAgentsFor 列出指定用户可见的 agent：服务端共享 agent + 归属该用户的动态 agent。
+func (m *Manager) ListAgentsFor(userID string) []common.AgentInfo {
+	m.mu.RLock()
+	out := make([]common.AgentInfo, 0, len(m.agents))
+	for _, agent := range m.agents {
+		info := agentInfoOf(agent)
+		if info.Owner != "" && info.Owner != userID {
+			continue
+		}
+		out = append(out, info)
+	}
+	m.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// DefaultAgentFor 返回某用户未显式指定 agent 时的默认 agent ID。
+func (m *Manager) DefaultAgentFor(userID string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if userID != "" && m.userDefaultAgent != nil {
+		if id := m.userDefaultAgent(userID); id != "" {
+			if agent, ok := m.agents[id]; ok && agentUsableBy(agent, userID) {
+				return id
+			}
+		}
+	}
+	if m.defaultAgent != nil {
+		return m.defaultAgent.AgentID()
+	}
+	return ""
+}
+
+// agentInfoOf 读取 agent 的展示信息；未实现 AgentInfoProvider 的按 ID 兜底。
+func agentInfoOf(agent common.IAgent) common.AgentInfo {
+	if provider, ok := agent.(common.AgentInfoProvider); ok {
+		return provider.Info()
+	}
+	return common.AgentInfo{ID: agent.AgentID()}
+}
+
+// agentUsableBy 校验动态 agent 的归属：共享 agent（Owner 为空）所有人可用，
+// 本机等动态 agent 只允许 Owner 本人使用。
+func agentUsableBy(agent common.IAgent, userID string) bool {
+	if agent == nil {
+		return false
+	}
+	owner := agentInfoOf(agent).Owner
+	return owner == "" || owner == userID
 }
 
 // resolveUnknownTurnState 让扩展从历史记录重建未知 turn 的消息状态，并接上统一事件出口。
@@ -608,14 +685,25 @@ func (m *Manager) process(state *common.AgentMessage) {
 }
 
 func (m *Manager) resolveAgent(msg *messages.InputMessage) (common.IAgent, error) {
+	userID := senderUserID(msg)
+	var agent common.IAgent
 	m.mu.RLock()
-	agent := m.defaultAgent
 	if msg.AgentName != "" {
-		if ag, ok := m.agents[msg.AgentName]; ok {
+		if ag, ok := m.agents[msg.AgentName]; ok && agentUsableBy(ag, userID) {
 			agent = ag
-		} else if agent != nil {
-			m.logger.Warn("target agent not found, using default", "agent", msg.AgentName)
+		} else {
+			m.logger.Warn("target agent not found or not owned, using default", "agent", msg.AgentName, "user", userID)
 		}
+	}
+	if agent == nil && userID != "" && m.userDefaultAgent != nil {
+		if id := m.userDefaultAgent(userID); id != "" {
+			if ag, ok := m.agents[id]; ok && agentUsableBy(ag, userID) {
+				agent = ag
+			}
+		}
+	}
+	if agent == nil {
+		agent = m.defaultAgent
 	}
 	m.mu.RUnlock()
 	if agent == nil {
@@ -623,6 +711,14 @@ func (m *Manager) resolveAgent(msg *messages.InputMessage) (common.IAgent, error
 	}
 	msg.AgentName = agent.AgentID()
 	return agent, nil
+}
+
+// senderUserID 返回消息归属的用户标识；它与 agent 归属校验、用户级默认 agent 共用。
+func senderUserID(msg *messages.InputMessage) string {
+	if msg == nil || msg.Sender == nil {
+		return ""
+	}
+	return msg.Sender.SenderID
 }
 
 func (m *Manager) beforePrompt(ctx context.Context, run *turnRun) error {

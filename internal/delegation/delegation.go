@@ -243,8 +243,8 @@ func digitalTwinErrorText(err error) string {
 		return "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"
 	case errors.Is(err, messages.ErrExecutorModeUnsupported):
 		return "当前在线数字分身不支持可操作模式，请刷新 Web 系统后重试"
-	case errors.Is(err, messages.ErrTokenUnavailable):
-		return "数字分身暂时不可用，请稍后再试"
+	case errors.Is(err, messages.ErrTwinOffline):
+		return "分身不在线，请打开本机助手并启用数字分身"
 	case errors.Is(err, messages.ErrRunnerUnavailable),
 		errors.Is(err, messages.ErrRunnerOpenFailed),
 		errors.Is(err, messages.ErrRunnerCapacityExhausted),

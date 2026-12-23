@@ -33,9 +33,13 @@ type Approver interface {
 	AnswerUserInput(sessionID string, requestID any, answers map[string][]string) error
 }
 
-// AgentSource agent 列表来源，由 core.Manager 实现
+// AgentSource agent 列表来源，由 agents.Manager 实现。
+//
+// 列表按用户过滤：服务端共享 agent + 该用户在线（或离线登记）的本机 agent；
+// 默认 agent 也按用户解析（本地优先，回退全局默认）。
 type AgentSource interface {
-	ListAgents() []string
+	ListAgentsFor(userID string) []common.AgentInfo
+	DefaultAgentFor(userID string) string
 	AgentSkills(ctx context.Context, agent string) ([]messages.Skill, error)
 }
 

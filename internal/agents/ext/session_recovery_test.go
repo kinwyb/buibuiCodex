@@ -98,8 +98,8 @@ func TestSessionRecoveryContinuesInterruptedTurn(t *testing.T) {
 	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
 		gotState = state
 		// 模拟 codex 续跑：root 仍是首次问答的 TurnID，run 是新的执行 ID
-		state.Input.Metadata.SetValue("codex_root_turn_id", "turn-req-1")
-		state.Input.Metadata.SetValue("codex_turn_id", "run-2")
+		state.Input.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-req-1")
+		state.Input.Metadata.SetValue(messages.MetaDataTurnID, "run-2")
 		state.AddNewMessage(&messages.Message{Role: messages.RoleAssistant, Content: "恢复完成"})
 		out := state.BuildEvent()
 		out.Type = messages.EventMessageCompleted

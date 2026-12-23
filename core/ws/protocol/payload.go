@@ -166,6 +166,10 @@ type DigitalTwinState struct {
 type AgentInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
+	// Kind agent 类型：codex（服务端）/ local（本机）
+	Kind string `json:"kind,omitempty"`
+	// Online 是否在线可选用
+	Online bool `json:"online"`
 }
 
 // AckData 上行请求受理确认

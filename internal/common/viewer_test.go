@@ -1,4 +1,4 @@
-package twinrunner
+package common
 
 import (
 	"crypto/sha256"

@@ -25,6 +25,21 @@ const (
 	MetaDataTaskID = "task_id"
 	// MetaDataRecoveryTurnID 会话恢复续跑时指定要挂回的原逻辑 turn（ParentTurnID/RootTurnID）。
 	MetaDataRecoveryTurnID = "recovery_turn_id"
+	// MetaDataTurnID 本次执行的 RunTurnID（agent 无关的语义键）。
+	MetaDataTurnID = "turn_id"
+	// MetaDataRootTurnID 逻辑 TurnID（首次问答的 turn ID，恢复后保持不变）。
+	MetaDataRootTurnID = "root_turn_id"
+	// MetaDataRawEventType 上游 agent 协议原始事件类型（如 notification / request）。
+	MetaDataRawEventType = "raw_event_type"
+	// MetaDataRawEventMethod 上游 agent 协议原始事件方法（如 item/started）。
+	MetaDataRawEventMethod = "raw_event_method"
+	// MetaDataRawData 上游 agent 协议原始事件载荷，用于 turn_events 落库与回放/恢复。
+	MetaDataRawData = "raw_data"
+	// MetaDataItemType 上游 agent 协议 item 类型（如 agentMessage）。
+	MetaDataItemType = "item_type"
+	// MetaDataTokenTotal / MetaDataTokenLast 事件 token 用量摘要。
+	MetaDataTokenTotal = "token_total"
+	MetaDataTokenLast  = "token_last"
 )
 
 // MetaData 扩展信息

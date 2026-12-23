@@ -12,20 +12,21 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 
-// RegisterWebDelegation 注册 Web 执行器；启用 twin_runner 时包装 runner 拉起链路。
-// 返回执行器恢复适配层，未启用 twin_runner 时仅复用在线执行器恢复。
+// RegisterWebDelegation 注册 Web 数字分身执行器。
+//
+// runner 非空时包装本机 runner 拉起链路（无 Web 执行器时让本机起页面）；
+// 为空时只复用在线 Web 执行器（服务端 agent 仍可完成数字分身）。
 func RegisterWebDelegation(
 	bus *delegation.Bus,
 	web *ws.Server,
 	cfg *config.TwinRunnerConfig,
-	client *twinrunner.Client,
-	tokens twinrunner.TokenProvider,
+	runner twinrunner.LocalRunner,
 	logger *slog.Logger,
 ) (delegation.Resumer, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if !cfg.IsEnabled() {
+	if runner == nil {
 		if err := bus.Register(messages.ExecutorWeb, web); err != nil {
 			return nil, err
 		}
@@ -34,8 +35,7 @@ func RegisterWebDelegation(
 
 	executor := twinrunner.NewExecutor(twinrunner.ExecutorOptions{
 		Web:            web,
-		Client:         client,
-		Tokens:         tokens,
+		Runner:         runner,
 		ReadyTimeout:   cfg.ReadyTimeout(),
 		RequestTimeout: cfg.RequestTimeout(),
 		Logger:         logger,
@@ -46,7 +46,7 @@ func RegisterWebDelegation(
 	return executor, nil
 }
 
-// webDelegationResumer 未启用 twin_runner 时，仅复用重连后的在线执行器恢复数字分身任务。
+// webDelegationResumer 未接入本机 runner 时，仅复用在线 Web 执行器恢复数字分身任务。
 // 任务本身的跟踪与结果回发由 internal/delegation.Manager 负责。
 type webDelegationResumer struct{ web *ws.Server }
 
@@ -63,5 +63,5 @@ func (r webDelegationResumer) ResumeDelegation(ctx context.Context, req delegati
 	return d, nil
 }
 
-// webDelegationReadyWait 未启用 twin runner 时等待人工执行器重连的时长。
+// webDelegationReadyWait 未接入本机 runner 时等待 Web 执行器重连的时长。
 const webDelegationReadyWait = 10 * time.Second

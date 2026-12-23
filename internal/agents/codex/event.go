@@ -206,7 +206,7 @@ func parseItemEvent(event *messages.Event, notification *clientEvent) {
 	if event.Metadata == nil {
 		event.Metadata = messages.NewMetaData()
 	}
-	event.Metadata.SetValue("codex_item_type", string(item.Type))
+	event.Metadata.SetValue(messages.MetaDataItemType, string(item.Type))
 	msg := event.Message
 
 	var eType messages.EventType
@@ -535,28 +535,28 @@ func setCodexMetadata(event *messages.Event, notification *clientEvent) {
 		event.Metadata = messages.NewMetaData()
 	}
 	if notification.Type != "" {
-		event.Metadata.SetValue("codex_event_type", string(notification.Type))
+		event.Metadata.SetValue(messages.MetaDataRawEventType, string(notification.Type))
 	}
 	if notification.Method != "" {
-		event.Metadata.SetValue("codex_event_method", notification.Method)
+		event.Metadata.SetValue(messages.MetaDataRawEventMethod, notification.Method)
 	}
 	if notification.ThreadID != "" {
-		event.Metadata.SetValue("codex_thread_id", notification.ThreadID)
+		event.Metadata.SetValue(messages.MetaDataThreadID, notification.ThreadID)
 	}
 	if notification.TurnID != "" {
-		event.Metadata.SetValue("codex_turn_id", notification.TurnID)
+		event.Metadata.SetValue(messages.MetaDataTurnID, notification.TurnID)
 	}
 	// turn 事件原始载荷里带 rootTurnId，补全逻辑 TurnID（首次问答的 codex turn ID）。
 	switch notification.Method {
 	case string(rpcitem.TurnStart), string(rpcitem.TurnStarted), string(rpcitem.TurnCompleted):
 		var turnEvt rpcitem.TurnEvent
 		if err := json.Unmarshal(notification.RawData, &turnEvt); err == nil && turnEvt.Turn.RootTurnID != "" {
-			event.Metadata.SetValue("codex_root_turn_id", turnEvt.Turn.RootTurnID)
+			event.Metadata.SetValue(messages.MetaDataRootTurnID, turnEvt.Turn.RootTurnID)
 		}
 	}
 	// 原始通知载荷随事件透传，供会话扩展按原语义落库（db.TurnEvent.RawData）。
 	if len(notification.RawData) > 0 {
-		event.Metadata.SetValue("codex_raw_data", string(notification.RawData))
+		event.Metadata.SetValue(messages.MetaDataRawData, string(notification.RawData))
 	}
 }
 

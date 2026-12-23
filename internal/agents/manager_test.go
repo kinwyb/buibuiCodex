@@ -934,7 +934,7 @@ func TestManagerRawEventsPersistButDoNotPublish(t *testing.T) {
 	agent := newFakeAgent("codex")
 	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
 		raw := state.BuildEvent()
-		raw.Metadata.SetValue("codex_event_method", "turn/completed")
+		raw.Metadata.SetValue(messages.MetaDataRawEventMethod, "turn/completed")
 		state.EventHandler(raw)
 		return nil
 	}
@@ -1020,4 +1020,99 @@ func TestManagerWiresRawEventHandler(t *testing.T) {
 	if len(got) != 1 || got[0] != raw {
 		t.Fatalf("原始事件未转发到扩展: %+v", got)
 	}
+}
+
+// ownedFakeAgent 在 fakeAgent 上补充归属信息（模拟本机 agent）。
+type ownedFakeAgent struct {
+	*fakeAgent
+	info common.AgentInfo
+}
+
+func (a *ownedFakeAgent) Info() common.AgentInfo { return a.info }
+
+func TestManagerListAgentsForFiltersByOwner(t *testing.T) {
+	mgr := NewManager(common.NewMessageBus(4))
+	mgr.RegisterAgent(newFakeAgent("codex"), true)
+	mgr.RegisterAgent(&ownedFakeAgent{
+		fakeAgent: newFakeAgent("local:u1:codex"),
+		info:      common.AgentInfo{ID: "local:u1:codex", Description: "本机 Codex", Kind: "local", Owner: "u1"},
+	}, false)
+
+	u1 := mgr.ListAgentsFor("u1")
+	if len(u1) != 2 || u1[0].ID != "codex" || u1[1].ID != "local:u1:codex" {
+		t.Fatalf("u1 agents = %+v", u1)
+	}
+	u2 := mgr.ListAgentsFor("u2")
+	if len(u2) != 1 || u2[0].ID != "codex" {
+		t.Fatalf("u2 agents = %+v", u2)
+	}
+
+	mgr.UnregisterAgent("local:u1:codex")
+	if _, ok := mgr.GetAgent("local:u1:codex"); ok {
+		t.Fatal("UnregisterAgent 后仍能取到 agent")
+	}
+	if got := mgr.ListAgentsFor("u1"); len(got) != 1 {
+		t.Fatalf("注销后 u1 agents = %+v", got)
+	}
+}
+
+func TestManagerResolveAgentUsesUserDefaultAndRejectsOtherOwner(t *testing.T) {
+	bus := common.NewMessageBus(16)
+	defer bus.Close()
+	events := subscribeEvents(t, bus)
+
+	shared := newFakeAgent("codex")
+	local := &ownedFakeAgent{
+		fakeAgent: newFakeAgent("local:u1:codex"),
+		info:      common.AgentInfo{ID: "local:u1:codex", Kind: "local", Owner: "u1"},
+	}
+	for _, agent := range []*fakeAgent{shared, local.fakeAgent} {
+		agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+			ev := state.BuildEvent()
+			ev.Type = messages.EventFinished
+			state.EventHandler(ev)
+			return nil
+		}
+	}
+
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(shared, true)
+	mgr.RegisterAgent(local, false)
+	mgr.SetUserDefaultAgentResolver(func(userID string) string {
+		if userID == "u1" {
+			return "local:u1:codex"
+		}
+		return ""
+	})
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Stop()
+
+	// u1 未指定 agent：走本机默认
+	input := newTestInput("req-1", "s-1", "你好")
+	input.Sender.SenderID = "u1"
+	if err := bus.PushInptMessage(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+	_ = nextEvent(t, events)
+	state := <-local.prompted
+	if state.Input.AgentName != "local:u1:codex" {
+		t.Fatalf("u1 应使用本机默认 agent，实际 %q", state.Input.AgentName)
+	}
+	waitFor(t, func() bool { return !mgr.IsSessionRunning("s-1") })
+
+	// u2 显式指定 u1 的本机 agent：越权，回退服务端默认
+	input = newTestInput("req-2", "s-2", "你好")
+	input.Sender.SenderID = "u2"
+	input.AgentName = "local:u1:codex"
+	if err := bus.PushInptMessage(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+	_ = nextEvent(t, events)
+	state = <-shared.prompted
+	if state.Input.AgentName != "codex" {
+		t.Fatalf("越权选择应回退默认 agent，实际 %q", state.Input.AgentName)
+	}
+	waitFor(t, func() bool { return !mgr.IsSessionRunning("s-2") })
 }

@@ -396,13 +396,11 @@ type Delegation struct {
 	Enabled bool `json:"enabled"`
 }
 
-// TwinRunner 是数字分身 Runner 配置。
+// TwinRunner 是数字分身本机 runner 的超时配置。
 type TwinRunner struct {
-	Enabled               bool   `json:"enabled"`
-	BaseURL               string `json:"base_url"`
-	Secret                string `json:"secret"`
-	ReadyTimeoutSeconds   int    `json:"ready_timeout_seconds"`
-	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
+	ReadyTimeoutSeconds   int `json:"ready_timeout_seconds"`
+	RequestTimeoutSeconds int `json:"request_timeout_seconds"`
+	IdleCloseSeconds      int `json:"idle_close_seconds"`
 }
 
 // MCPServerConfig 是 MCP Server 配置。

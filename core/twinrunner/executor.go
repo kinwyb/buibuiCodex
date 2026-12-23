@@ -5,27 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/server"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	delegationtypes "github.com/kinwyb/buibuiCodex/internal/delegation"
 )
 
 // ExecutorOptions 是数字分身 runner 执行器包装的依赖。
 type ExecutorOptions struct {
-	Web            *server.Server
-	Client         *Client
-	Tokens         TokenProvider
-	ReadyTimeout   time.Duration
+	Web    *server.Server
+	Runner LocalRunner // 本机 runner 控制面；为空表示不支持本机拉起页面
+	// ReadyTimeout 等待页面执行器注册 executor.ready 的超时
+	ReadyTimeout time.Duration
+	// RequestTimeout 发送 executor.open/close 等控制帧的超时
 	RequestTimeout time.Duration
 	Logger         *slog.Logger
 }
 
-// Executor 在无在线执行器时拉起 runner 页面并复用现有 Web 委派链路。
+// Executor 在无 Web 执行器时让本机 runner 拉起页面，并复用现有 Web 委派链路。
 type Executor struct {
 	opts ExecutorOptions
 
@@ -47,10 +48,21 @@ func NewExecutor(opts ExecutorOptions) *Executor {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	if opts.ReadyTimeout <= 0 {
+		opts.ReadyTimeout = 10 * time.Second
+	}
+	if opts.RequestTimeout <= 0 {
+		opts.RequestTimeout = 15 * time.Second
+	}
 	return &Executor{opts: opts}
 }
 
-// Delegate 优先复用在线执行器，否则按需打开 runner 页面并等待就绪。
+// Delegate 数字分身委派入口：
+//
+//  1. 有在线 Web 执行器：直接复用（服务端 agent 也能完成数字分身，不要求本机 agent），
+//     本机 twin profile 在线时优先用它执行。
+//  2. 无 Web 执行器：必须本机在线且启用数字分身，否则返回 ErrTwinOffline；
+//     由本机 runner 启动页面，再由本机 twin profile 执行。
 func (e *Executor) Delegate(ctx context.Context, req *messages.DelegationRequest) (*messages.DelegationResult, error) {
 	if !e.opts.Web.DelegationEnabled() {
 		return nil, messages.ErrDelegationDisabled
@@ -58,9 +70,16 @@ func (e *Executor) Delegate(ctx context.Context, req *messages.DelegationRequest
 	if err := server.ValidateDelegationRequest(req); err != nil {
 		return nil, err
 	}
+	// 未显式指定 agent 时，本机数字分身 profile 在线则优先使用；否则留空走服务端默认 agent。
+	if req.AgentName == "" && e.opts.Runner != nil {
+		req.AgentName = e.opts.Runner.TwinAgentID(req.UserID)
+	}
+
 	if !e.opts.Web.HasActiveExecutor(req.UserID) {
-		_, err := e.ensure(ctx, req.UserID, req.Mode, false)
-		if err != nil && !errors.Is(err, errActiveExecutor) {
+		if e.opts.Runner == nil || !e.opts.Runner.Available(req.UserID) {
+			return nil, ErrTwinOffline
+		}
+		if _, err := e.ensure(ctx, req.UserID, req.Mode, false); err != nil && !errors.Is(err, errActiveExecutor) {
 			return nil, err
 		}
 	}
@@ -68,8 +87,8 @@ func (e *Executor) Delegate(ctx context.Context, req *messages.DelegationRequest
 }
 
 // ensure 按用户合并并发的拉起流程，等待方按自身 ctx 退出。
-// reuseRunner 为 true 时优先复用 runner 里已存在的页面（恢复场景），
-// 否则直接打开新页面刷新 token 与模式（新委派场景）。
+// reuseRunner 为 true 时优先复用本机已存在的页面（恢复场景），
+// 否则直接打开新页面（新委派场景）。
 func (e *Executor) ensure(ctx context.Context, userID string, mode messages.DelegationMode, reuseRunner bool) (conn.ExecutorBinding, error) {
 	e.ensureMu.Lock()
 	call, ok := e.ensuring[userID]
@@ -109,7 +128,7 @@ func (e *Executor) runEnsure(ctx context.Context, userID string, mode messages.D
 func (e *Executor) openOrReuse(ctx context.Context, userID string, mode messages.DelegationMode, reuseRunner bool) (conn.ExecutorBinding, error) {
 	ctx = context.WithoutCancel(ctx)
 	if reuseRunner {
-		sessions, err := e.opts.Client.Sessions(ctx)
+		sessions, err := e.opts.Runner.Sessions(ctx, userID)
 		if err != nil {
 			return conn.ExecutorBinding{}, err
 		}
@@ -125,23 +144,8 @@ func (e *Executor) openOrReuse(ctx context.Context, userID string, mode messages
 		}
 	}
 
-	tokenCtx, cancel := context.WithTimeout(ctx, e.opts.RequestTimeout)
-	token, err := e.opts.Tokens.Token(tokenCtx, userID)
-	cancel()
-	if err != nil {
-		return conn.ExecutorBinding{}, fmt.Errorf("%w: %w", ErrTokenUnavailable, err)
-	}
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return conn.ExecutorBinding{}, ErrTokenUnavailable
-	}
-
 	openCtx, cancel := context.WithTimeout(ctx, e.opts.RequestTimeout)
-	err = e.opts.Client.Open(openCtx, OpenRequest{
-		UserID: userID,
-		Token:  token,
-		Mode:   string(mode),
-	})
+	err := e.opts.Runner.Open(openCtx, userID, string(mode))
 	cancel()
 	if err != nil {
 		return conn.ExecutorBinding{}, err
@@ -158,9 +162,9 @@ func (e *Executor) openOrReuse(ctx context.Context, userID string, mode messages
 	return e.acceptBinding(userID, binding), nil
 }
 
-// acceptBinding 在 runner 页面被人工浏览器抢先时关闭 runner 页面，否则开始空闲计时。
+// acceptBinding 在本机页面被人工浏览器抢先时关闭本机页面，否则继续委派。
 func (e *Executor) acceptBinding(userID string, binding conn.ExecutorBinding) conn.ExecutorBinding {
-	if binding.TargetID != ViewerID(userID) {
+	if binding.TargetID != common.ViewerID(userID) {
 		go e.closeWithTimeout(userID, "superseded")
 	}
 	return binding
@@ -175,14 +179,20 @@ func hasRunnerSession(sessions []SessionInfo, userID string) bool {
 	return false
 }
 
-// ResumeDelegation 在服务重启后恢复数字分身任务：确保执行器在线（优先复用 runner 已有页面），
-// 并返回最新的委派上下文；任务跟踪与结果回发由 internal/delegation.Manager 负责。
+// ResumeDelegation 在服务重启后恢复数字分身任务：优先复用在线 Web 执行器；
+// 没有 Web 执行器时要求本机 runner 可用，并优先复用已打开的本机页面。
 func (e *Executor) ResumeDelegation(ctx context.Context, req delegationtypes.ResumeRequest) (messages.DelegationContext, error) {
 	if !e.opts.Web.DelegationEnabled() {
 		return messages.DelegationContext{}, messages.ErrDelegationDisabled
 	}
 	if req.Delegation.Executor != "" && req.Delegation.Executor != messages.ExecutorWeb {
 		return messages.DelegationContext{}, messages.ErrExecutorUnavailable
+	}
+	if active, ok := e.opts.Web.ActiveExecutor(req.UserID); ok {
+		return bindResume(req.Delegation, active)
+	}
+	if e.opts.Runner == nil || !e.opts.Runner.Available(req.UserID) {
+		return messages.DelegationContext{}, ErrTwinOffline
 	}
 	binding, err := e.ensure(ctx, req.UserID, req.Delegation.Mode, true)
 	if errors.Is(err, errActiveExecutor) {
@@ -193,20 +203,26 @@ func (e *Executor) ResumeDelegation(ctx context.Context, req delegationtypes.Res
 	if err != nil {
 		return messages.DelegationContext{}, err
 	}
-	if req.Delegation.Mode == messages.DelegationModeAction && messages.DelegationMode(binding.Mode) != messages.DelegationModeAction {
+	return bindResume(req.Delegation, binding)
+}
+
+func bindResume(d messages.DelegationContext, binding conn.ExecutorBinding) (messages.DelegationContext, error) {
+	if d.Mode == messages.DelegationModeAction && messages.DelegationMode(binding.Mode) != messages.DelegationModeAction {
 		return messages.DelegationContext{}, messages.ErrExecutorModeUnsupported
 	}
-	d := req.Delegation
 	d.TargetID = binding.TargetID
 	return d, nil
 }
 
-// closeWithTimeout 用后台超时上下文关闭 runner 页面，失败只记日志。
+// closeWithTimeout 用后台超时上下文关闭本机页面，失败只记日志。
 func (e *Executor) closeWithTimeout(userID, reason string) {
+	if e.opts.Runner == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), e.opts.RequestTimeout)
 	defer cancel()
-	if err := e.opts.Client.Close(ctx, userID, reason); err != nil {
-		e.opts.Logger.Warn("close twin runner page failed", "userID", userID, "reason", reason, "error", err)
+	if err := e.opts.Runner.Close(ctx, userID, reason); err != nil {
+		e.opts.Logger.Warn("close local twin runner page failed", "userID", userID, "reason", reason, "error", err)
 	}
 }
 

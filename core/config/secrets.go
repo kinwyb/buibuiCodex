@@ -42,7 +42,6 @@ var sensitiveSecretPathPatterns = [][]string{
 	{"channels", "feishu", "accounts", "*", "encrypt_key"},
 	{"channels", "feishu", "accounts", "*", "verification_token"},
 	{"websocket", "page_router", "api_key"},
-	{"twin_runner", "secret"},
 	{"mcp_server", "clientSecret"},
 }
 
@@ -122,9 +121,6 @@ func RedactRuntime(cfg *RuntimeConfig) {
 	}
 	if cfg.WebSocket != nil && cfg.WebSocket.PageRouter != nil {
 		redactString(&cfg.WebSocket.PageRouter.APIKey)
-	}
-	if cfg.TwinRunner != nil {
-		redactString(&cfg.TwinRunner.Secret)
 	}
 	if cfg.McpServer != nil {
 		redactString(&cfg.McpServer.ClientSecret)
@@ -303,9 +299,6 @@ func configuredSecretValues(cfg *RuntimeConfig) map[string]string {
 			[]string{"websocket", "page_router", "api_key"},
 			cfg.WebSocket.PageRouter.APIKey,
 		)
-	}
-	if cfg.TwinRunner != nil {
-		appendSecret([]string{"twin_runner", "secret"}, cfg.TwinRunner.Secret)
 	}
 	if cfg.McpServer != nil {
 		appendSecret([]string{"mcp_server", "clientSecret"}, cfg.McpServer.ClientSecret)
@@ -501,14 +494,6 @@ func applySecretTokens(
 			return parentMissing()
 		}
 		writeString(&cfg.WebSocket.PageRouter.APIKey)
-	case "twin_runner":
-		if cfg.TwinRunner == nil {
-			if clear {
-				return parentMissing()
-			}
-			cfg.TwinRunner = &TwinRunnerConfig{}
-		}
-		writeString(&cfg.TwinRunner.Secret)
 	case "mcp_server":
 		if cfg.McpServer == nil {
 			return parentMissing()

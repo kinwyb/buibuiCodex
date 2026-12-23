@@ -342,7 +342,7 @@ Driver
 | `core/wiring/delegation.go`、`main.go` | 绑定远程 Hub/LocalRunner；移除 twin-runner HTTP 配置与客户端装配 |
 | `core/config` | 移除 twin_runner 的 `base_url/secret` 等 HTTP 配置，保留 `delegation` 总开关 |
 | `internal/delegation/delegation.go` | `digitalTwinErrorText` 增加 `ErrTwinOffline → 「分身不在线」` |
-| `internal/agents/ext/session.go` | turn ID 元数据中性化（兼容读 `codex_*`） |
+| `internal/common/messages/metadata.go`、`internal/agents/{codex,ext}` | 事件/输入元数据去 codex 专属化：`turn_id` / `root_turn_id` / `thread_id` / `raw_event_*` / `raw_data` / `item_type` / `token_*` |
 | `internal/agents/tools` | 保持不改；通过 `Manager` 提供按 session 的工具执行入口给反向 `tool.call` |
 | 协议测试辅助 | 服务端提供 fake 本机 agent 连接夹具，覆盖 hello/turn/event/tool.call/executor.* |
 

@@ -5,14 +5,14 @@ import "github.com/kinwyb/buibuiCodex/internal/common/messages"
 // 与 internal/delegation 的错误映射保持一致，统一复用 messages 中的错误值，
 // 保留原有名称兼容调用方与测试。
 var (
-	// ErrRunnerUnavailable 表示 runner 不可达、超时或返回 5xx/非法响应。
+	// ErrRunnerUnavailable 表示本机 runner 不可用或控制帧发送失败。
 	ErrRunnerUnavailable = messages.ErrRunnerUnavailable
-	// ErrRunnerOpenFailed 表示 runner 拒绝请求或导航失败。
+	// ErrRunnerOpenFailed 表示本机 runner 拒绝打开页面或执行器启动失败。
 	ErrRunnerOpenFailed = messages.ErrRunnerOpenFailed
-	// ErrRunnerCapacityExhausted 表示 runner 页面数达到 max_pages 上限。
+	// ErrRunnerCapacityExhausted 保留以兼容既有错误映射（本机 runner 无容量池）。
 	ErrRunnerCapacityExhausted = messages.ErrRunnerCapacityExhausted
 	// ErrRunnerReadyTimeout 表示等待页面执行器就绪超时。
 	ErrRunnerReadyTimeout = messages.ErrRunnerReadyTimeout
-	// ErrTokenUnavailable 表示无法获取可用的登录 token。
-	ErrTokenUnavailable = messages.ErrTokenUnavailable
+	// ErrTwinOffline 表示无 Web 执行器且本机 agent 不在线/未启用数字分身。
+	ErrTwinOffline = messages.ErrTwinOffline
 )

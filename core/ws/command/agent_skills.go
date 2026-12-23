@@ -4,7 +4,6 @@ package command
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
@@ -20,6 +19,9 @@ func (r *Registry) agentSkills(ctx context.Context, c *conn.Client, env *protoco
 	}
 
 	agentName := strings.TrimSpace(data.Agent)
+	if agentName == "" && r.deps.Agents != nil {
+		agentName = r.deps.Agents.DefaultAgentFor(c.UserID())
+	}
 	if agentName == "" {
 		agentName = r.deps.DefaultAgent
 	}
@@ -31,7 +33,7 @@ func (r *Registry) agentSkills(ctx context.Context, c *conn.Client, env *protoco
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeInternal, Message: "服务未启用技能查询"})
 		return
 	}
-	if !slices.Contains(r.deps.Agents.ListAgents(), agentName) {
+	if !hasAgent(r.deps.Agents.ListAgentsFor(c.UserID()), agentName) {
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeAgentNotFound, Message: "指定的 agent 不存在", Detail: agentName})
 		return
 	}

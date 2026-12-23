@@ -87,8 +87,8 @@ func (e *EventRecoveryExtension) recordTurnMeta(state *common.AgentMessage, even
 	threadID := ""
 	turnID := ""
 	if event.Metadata != nil {
-		threadID = event.Metadata.GetString("codex_thread_id")
-		turnID = event.Metadata.GetString("codex_turn_id")
+		threadID = event.Metadata.ThreadID()
+		turnID = event.Metadata.GetString(messages.MetaDataTurnID)
 	}
 	if threadID == "" && state.Input != nil {
 		threadID = state.Input.ThreadID()
@@ -259,11 +259,11 @@ func completedEvent(item *openItem) *messages.Event {
 	case messages.EventUserMessageStart:
 		event.Type = messages.EventUserMessageCompleted
 	}
-	// 与旧 db.TurnEvent 语义对齐：补发的事件同样携带 completed 对应的 codex 元数据。
-	if event.Metadata != nil && event.Metadata.GetString("codex_event_method") != "" {
-		event.Metadata.SetValue("codex_event_method", "item/completed")
+	// 与旧 db.TurnEvent 语义对齐：补发的事件同样携带 completed 对应的上游原始事件元数据。
+	if event.Metadata != nil && event.Metadata.GetString(messages.MetaDataRawEventMethod) != "" {
+		event.Metadata.SetValue(messages.MetaDataRawEventMethod, "item/completed")
 		if raw := completedRawData(start, event); raw != "" {
-			event.Metadata.SetValue("codex_raw_data", raw)
+			event.Metadata.SetValue(messages.MetaDataRawData, raw)
 		}
 	}
 	event.ChunkIndex = 0
@@ -276,7 +276,7 @@ func completedRawData(start, completed *messages.Event) string {
 	if start.Metadata == nil {
 		return ""
 	}
-	raw := start.Metadata.GetString("codex_raw_data")
+	raw := start.Metadata.GetString(messages.MetaDataRawData)
 	if raw == "" {
 		return ""
 	}
