@@ -68,6 +68,7 @@ func (a *Agent) persistRawEvent(event *clientEvent) {
 		ThreadID:  event.ThreadID,
 		TurnID:    a.logicalTurnID(event),
 		RunTurnID: event.TurnID,
+		SessionID: a.sessionForTurn(event.TurnID),
 		Type:      string(event.Type),
 		Method:    event.Method,
 		RawData:   string(event.RawData),
@@ -80,6 +81,21 @@ func (a *Agent) persistRawEvent(event *clientEvent) {
 		delete(a.turnRoots, event.TurnID)
 		a.runMu.Unlock()
 	}
+}
+
+// sessionForTurn 用运行中的 turn 反查会话，供原始事件按会话串行落库。
+func (a *Agent) sessionForTurn(runTurnID string) string {
+	if runTurnID == "" {
+		return ""
+	}
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	for sessionID, lt := range a.turns {
+		if lt != nil && lt.turn != nil && lt.turn.TurnID() == runTurnID {
+			return sessionID
+		}
+	}
+	return ""
 }
 
 // logicalTurnID 把实际 run turn ID 映射回首次问答的逻辑 TurnID（与旧 turnRootMap 一致）。

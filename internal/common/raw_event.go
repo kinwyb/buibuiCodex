@@ -11,6 +11,8 @@ type RawEvent struct {
 	ThreadID  string
 	TurnID    string
 	RunTurnID string
+	// SessionID 是产生该事件的会话，用于按会话串行落库；未知 turn 的事件可能为空。
+	SessionID string
 	Type      string
 	Method    string
 	RawData   string

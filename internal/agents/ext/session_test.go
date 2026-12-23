@@ -533,3 +533,45 @@ func TestSessionExtensionRecordRawEventPersistsAllAndCleansDeltas(t *testing.T) 
 		t.Fatalf("原始落库与扩展落库应幂等: %+v err=%v", rows, err)
 	}
 }
+
+func TestSessionExtensionFlushesPersistBeforeFinished(t *testing.T) {
+	ctx := context.Background()
+	store := newTestSessionDB(t)
+	ext := NewSessionExtension(store)
+	if err := ext.Start(ctx); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer ext.Wait()
+
+	agent := &fakeAgent{id: "codex"}
+	state := newTestState("req-1", "s-1", "你好")
+	state.Input.Metadata.SetThreadID("th-1")
+
+	for _, itemID := range []string{"item-1", "item-2"} {
+		event := state.BuildEvent()
+		event.EventID = itemID
+		event.Type = messages.EventMessageStart
+		event.Message = &messages.Message{Role: messages.RoleAssistant}
+		event.Metadata.SetValue(messages.MetaDataThreadID, "th-1")
+		event.Metadata.SetValue(messages.MetaDataRootTurnID, "turn-1")
+		event.Metadata.SetValue(messages.MetaDataTurnID, "run-1")
+		event.Metadata.SetValue(messages.MetaDataRawEventType, "notification")
+		event.Metadata.SetValue(messages.MetaDataRawEventMethod, "item/started")
+		event.Metadata.SetValue(messages.MetaDataRawData,
+			`{"threadId":"th-1","turnId":"run-1","item":{"id":"`+itemID+`","type":"agentMessage","text":""}}`)
+		ext.SupplementEvent(ctx, state, agent, event)
+	}
+
+	finished := state.BuildEvent()
+	finished.Type = messages.EventFinished
+	ext.SupplementEvent(ctx, state, agent, finished)
+
+	// 收尾帧返回时，本会话此前的落库必须已完成，历史查询才能读到完整轮次。
+	rows, err := store.TurnEventList(ctx, db.TurnEventQuery{TurnIDs: []string{"turn-1"}})
+	if err != nil {
+		t.Fatalf("查询事件失败: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("收尾帧返回时应已落库 2 条事件，实际 %d", len(rows))
+	}
+}

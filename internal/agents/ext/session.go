@@ -24,6 +24,10 @@ const defaultThreadTTL = time.Hour
 
 var _ agents.Extension = (*SessionExtension)(nil)
 var _ agents.RawEventRecorder = (*SessionExtension)(nil)
+var _ agents.Background = (*SessionExtension)(nil)
+
+// persistWorkers 落库并发度：同一会话按 key 串行，不同会话可并行写库。
+const persistWorkers = 4
 
 // rawDeltaEventMethods 与旧版 clientEvent 一致：item/completed 后删除逐 token / 输出流增量事件。
 var rawDeltaEventMethods = []string{
@@ -53,6 +57,29 @@ type SessionExtension struct {
 
 	runMu       sync.Mutex
 	runBindings map[string]turnBinding // reqID -> 本轮 thread / 逻辑 TurnID / 实际 RunTurnID
+
+	// writeMu 保护 writer；writer 为 nil 时落库就地执行（未启动或已停止）。
+	writeMu sync.RWMutex
+	writer  *common.Worker[persistJob]
+}
+
+// persistJob 一次后台落库任务；Key 相同的任务串行执行，保证同一会话写入顺序。
+type persistJob struct {
+	key string
+	fn  func()
+}
+
+func (j persistJob) Key() string { return j.key }
+
+// sessionPersistKey 落库调度键：优先按会话，未知会话的原始事件退回按 turn。
+func sessionPersistKey(sessionID, runTurnID string) string {
+	if sessionID != "" {
+		return "session:" + sessionID
+	}
+	if runTurnID != "" {
+		return "turn:" + runTurnID
+	}
+	return "raw"
 }
 
 // turnBinding 是一轮运行期间从事件/元数据确认到的 thread、逻辑 TurnID 与本次 RunTurnID。
@@ -87,6 +114,64 @@ func NewSessionExtension(store db.ISession, opts ...SessionOption) *SessionExten
 		opt(e)
 	}
 	return e
+}
+
+// Start 启动后台落库队列（Background 窗口）。
+func (e *SessionExtension) Start(context.Context) error {
+	if e == nil || e.store == nil {
+		return nil
+	}
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	if e.writer != nil {
+		return nil
+	}
+	writer := common.NewWorker[persistJob](func(job persistJob) { job.fn() })
+	writer.Start(persistWorkers, 0)
+	e.writer = writer
+	return nil
+}
+
+// BeginStop 不关闭队列：agent 收尾期间仍会补发最后一批事件，等 Wait 再排空。
+func (e *SessionExtension) BeginStop() {}
+
+// Wait 排空未落库的事件后退出（Background 窗口）。
+func (e *SessionExtension) Wait() {
+	if e == nil {
+		return
+	}
+	e.writeMu.Lock()
+	writer := e.writer
+	e.writer = nil
+	e.writeMu.Unlock()
+	if writer != nil {
+		writer.Close(true)
+	}
+}
+
+// persist 提交一次落库任务；队列未启动或已关闭时就地执行，保证不丢写。
+func (e *SessionExtension) persist(key string, fn func()) {
+	e.writeMu.RLock()
+	writer := e.writer
+	e.writeMu.RUnlock()
+	if writer == nil || !writer.Push(persistJob{key: key, fn: fn}) {
+		fn()
+	}
+}
+
+// waitPersist 等待指定 key 之前的落库任务完成；收尾帧用它保证「对外结束」时历史已可读。
+func (e *SessionExtension) waitPersist(key string) {
+	e.writeMu.RLock()
+	writer := e.writer
+	e.writeMu.RUnlock()
+	if writer == nil {
+		return
+	}
+	done := make(chan struct{})
+	if !writer.Push(persistJob{key: key, fn: func() { close(done) }}) {
+		return
+	}
+	<-done
 }
 
 // BeforePrompt 保存会话与请求，并确定本轮使用的 thread。
@@ -158,6 +243,10 @@ func (e *SessionExtension) BeforePrompt(ctx context.Context, state *common.Agent
 }
 
 // SupplementEvent 落库事件与 token 用量。
+//
+// 落库放到后台队列：一次事件要写 turn_events（item/completed 还要删增量行）和 token 用量，
+// 直接做会把数据库往返压在 codex 读循环上。队列按会话串行，保证同一会话的落库顺序；
+// 收尾帧（finished / Terminal error）会等本会话队列排空再返回，保证历史查询能读到完整结果。
 func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.AgentMessage, agent common.IAgent, event *messages.Event) {
 	if e == nil || e.store == nil || state == nil || event == nil {
 		return
@@ -200,18 +289,21 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 	dbCtx := context.WithoutCancel(ctx)
 	binding := e.getBinding(state.ReqID)
 	turnID, runTurnID := resolveTurnIDs(state, event, binding)
+	reqID := state.ReqID
 
-	// 旧版 turn_events 只保存 codex 协议事件（Method 非空）；
-	// finished / error 等业务合成事件没有协议 method，不写 turn_events。
+	var turnEvent *db.TurnEvent
+	turnEventRunID := ""
 	if method != "" {
 		if threadID != "" || turnID != "" || runTurnID != "" {
-			e.bindTurn(dbCtx, state.ReqID, threadID, turnID, runTurnID)
+			e.bindTurn(dbCtx, reqID, threadID, turnID, runTurnID)
 		}
-		turnEventRunID := runTurnID
+		// 旧版 turn_events 只保存 codex 协议事件（Method 非空）；
+		// finished / error 等业务合成事件没有协议 method，不写 turn_events。
+		turnEventRunID = runTurnID
 		if turnEventRunID == "" {
 			turnEventRunID = turnID
 		}
-		eventID := stableEventID(state.ReqID, event)
+		eventID := stableEventID(reqID, event)
 		if turnEventRunID != "" {
 			if (method == string(rpcitem.ItemStarted) || method == string(rpcitem.ItemCompleted)) && event.EventID != "" {
 				eventID = stableLifecycleEventID(turnEventRunID, event.EventID, method)
@@ -219,7 +311,7 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 				eventID = stableRawEventID(turnEventRunID, method, rawData)
 			}
 		}
-		if err := e.store.TurnEventUpsert(dbCtx, &db.TurnEvent{
+		turnEvent = &db.TurnEvent{
 			ID:         eventID,
 			ThreadID:   threadID,
 			TurnID:     turnID,
@@ -228,32 +320,53 @@ func (e *SessionExtension) SupplementEvent(ctx context.Context, state *common.Ag
 			Method:     method,
 			RawData:    rawData,
 			CreateTime: e.now(),
-		}); err != nil {
-			slog.Warn("save turn event failed", "reqID", state.ReqID, "type", event.Type, "error", err)
-		}
-		if method == string(rpcitem.ItemCompleted) && turnEventRunID != "" {
-			if err := e.store.TurnEventDeleteByRun(dbCtx, turnEventRunID, rawDeltaEventMethods); err != nil {
-				slog.Warn("delete delta turn events failed", "runTurnID", turnEventRunID, "error", err)
-			}
 		}
 	}
 
-	if event.Type == messages.EventTokenUsage && event.Usage != nil {
-		usageTurnID := runTurnID
+	hasUsage := event.Type == messages.EventTokenUsage && event.Usage != nil
+	usageTurnID := ""
+	var lastUsage, totalUsage db.TokenUsage
+	var contextWindow int64
+	if hasUsage {
+		usageTurnID = runTurnID
 		if usageTurnID == "" {
 			usageTurnID = turnID
 		}
-		if usageTurnID != "" {
-			if err := e.store.TurnTokenUsage(dbCtx, usageTurnID,
-				dbTokenUsage(event.Usage.Last), event.Usage.ModelContextWindow); err != nil {
-				slog.Warn("save turn token usage failed", "reqID", state.ReqID, "error", err)
+		lastUsage = dbTokenUsage(event.Usage.Last)
+		contextWindow = event.Usage.ModelContextWindow
+		totalUsage = dbTokenUsage(event.Usage.Total)
+	}
+
+	key := sessionPersistKey(state.SessionID, turnEventRunID)
+	if turnEvent != nil || hasUsage {
+		e.persist(key, func() {
+			if turnEvent != nil {
+				if err := e.store.TurnEventUpsert(dbCtx, turnEvent); err != nil {
+					slog.Warn("save turn event failed", "reqID", reqID, "method", method, "error", err)
+				}
+				if method == string(rpcitem.ItemCompleted) && turnEventRunID != "" {
+					if err := e.store.TurnEventDeleteByRun(dbCtx, turnEventRunID, rawDeltaEventMethods); err != nil {
+						slog.Warn("delete delta turn events failed", "runTurnID", turnEventRunID, "error", err)
+					}
+				}
 			}
-		}
-		if threadID != "" {
-			if err := e.store.ThreadTokenUsage(dbCtx, threadID, dbTokenUsage(event.Usage.Total)); err != nil {
-				slog.Warn("save thread token usage failed", "threadID", threadID, "error", err)
+			if hasUsage {
+				if usageTurnID != "" {
+					if err := e.store.TurnTokenUsage(dbCtx, usageTurnID, lastUsage, contextWindow); err != nil {
+						slog.Warn("save turn token usage failed", "reqID", reqID, "error", err)
+					}
+				}
+				if threadID != "" {
+					if err := e.store.ThreadTokenUsage(dbCtx, threadID, totalUsage); err != nil {
+						slog.Warn("save thread token usage failed", "threadID", threadID, "error", err)
+					}
+				}
 			}
-		}
+		})
+	}
+	// 收尾帧要让前端「看到结束」时历史已经可读：等同会话此前的写入全部完成。
+	if event.Type == messages.EventFinished || event.Terminal {
+		e.waitPersist(key)
 	}
 }
 
@@ -333,24 +446,29 @@ func (e *SessionExtension) RecordRawEvent(ev *common.RawEvent) {
 	if created.IsZero() {
 		created = e.now()
 	}
-	if err := e.store.TurnEventUpsert(context.Background(), &db.TurnEvent{
+	threadID, turnID, runTurnID := ev.ThreadID, ev.TurnID, ev.RunTurnID
+	method := ev.Method
+	row := &db.TurnEvent{
 		ID:         eventID,
-		ThreadID:   ev.ThreadID,
-		TurnID:     ev.TurnID,
-		RunTurnID:  ev.RunTurnID,
+		ThreadID:   threadID,
+		TurnID:     turnID,
+		RunTurnID:  runTurnID,
 		Type:       ev.Type,
-		Method:     ev.Method,
+		Method:     method,
 		RawData:    ev.RawData,
 		CreateTime: created,
-	}); err != nil {
-		slog.Warn("save raw turn event failed", "threadID", ev.ThreadID, "turnID", ev.TurnID,
-			"runTurnID", ev.RunTurnID, "method", ev.Method, "error", err)
 	}
-	if ev.Method == string(rpcitem.ItemCompleted) && ev.RunTurnID != "" {
-		if err := e.store.TurnEventDeleteByRun(context.Background(), ev.RunTurnID, rawDeltaEventMethods); err != nil {
-			slog.Warn("delete raw delta events failed", "runTurnID", ev.RunTurnID, "error", err)
+	e.persist(sessionPersistKey(ev.SessionID, runTurnID), func() {
+		if err := e.store.TurnEventUpsert(context.Background(), row); err != nil {
+			slog.Warn("save raw turn event failed", "threadID", threadID, "turnID", turnID,
+				"runTurnID", runTurnID, "method", method, "error", err)
 		}
-	}
+		if method == string(rpcitem.ItemCompleted) && runTurnID != "" {
+			if err := e.store.TurnEventDeleteByRun(context.Background(), runTurnID, rawDeltaEventMethods); err != nil {
+				slog.Warn("delete raw delta events failed", "runTurnID", runTurnID, "error", err)
+			}
+		}
+	})
 }
 
 // AfterPrompt 保存本轮 thread 与 turn 结果。
