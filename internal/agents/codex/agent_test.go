@@ -985,3 +985,103 @@ func TestClientEventForwardsAllRawCodexEvents(t *testing.T) {
 		t.Fatalf("error 通知原始事件不符: %+v", got[4])
 	}
 }
+
+func TestDynamicToolDoesNotBlockReadLoop(t *testing.T) {
+	conn := newStubRPC()
+	conn.onCall = func(ctx context.Context, method rpcitem.ClientRequestMethod, params, result any) error {
+		switch method {
+		case rpcitem.ThreadStart:
+			return setResult(result, rpcitem.StartThreadResult{Thread: rpcitem.Thread{ID: "th-1"}})
+		case rpcitem.TurnStart:
+			return setResult(result, rpcitem.StartTurnResult{
+				Turn: rpcitem.Turn{TurnID: "tu-1", RootTurnID: "tu-1"},
+			})
+		}
+		return nil
+	}
+	c := newTestClient(t, conn)
+	agent := newTestAgent(c)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	agent.RegisterTool("order", "订单工具", tools.NewBaseTool("slow", "慢工具",
+		tools.ToolInput{Type: "object"}, func(_ context.Context, _ map[string]any) (string, error) {
+			close(started)
+			<-release
+			return "ok", nil
+		}))
+
+	state := newTestMessage()
+	var mu sync.Mutex
+	deltas := 0
+	state.EventHandler = func(event *messages.Event) {
+		if event.Type == messages.EventMessageDelta {
+			mu.Lock()
+			deltas++
+			mu.Unlock()
+		}
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- agent.Prompt(context.Background(), state) }()
+	waitFor(t, func() bool {
+		agent.runMu.Lock()
+		defer agent.runMu.Unlock()
+		return agent.turns[state.SessionID] != nil
+	})
+
+	conn.push(string(rpcitem.ItemToolCall), 601, map[string]any{
+		"threadId": "th-1", "turnId": "tu-1", "callId": "call-1",
+		"namespace": "heldiamorder", "tool": "slow", "arguments": map[string]any{},
+	})
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("动态工具未开始执行")
+	}
+
+	// 工具阻塞期间，同一 agent 的文本增量必须照常送达（读循环没有被占住）
+	conn.push(string(rpcitem.ItemAgentMessageDelta), nil, map[string]any{
+		"threadId": "th-1", "turnId": "tu-1", "itemId": "item-1", "delta": "还在跑",
+	})
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return deltas > 0
+	})
+
+	unblock()
+	waitFor(t, func() bool { return len(conn.recordedResponses()) == 1 })
+
+	conn.push(string(rpcitem.TurnCompleted), nil, map[string]any{
+		"threadId": "th-1", "turnId": "tu-1",
+		"turn": map[string]any{"id": "tu-1", "status": "completed"},
+	})
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Prompt 应成功返回: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Prompt 未在 turn/completed 后返回")
+	}
+}
+
+func TestRequestBelongsToSession(t *testing.T) {
+	agent := newTestAgent(newTestClient(t, newStubRPC()))
+	state := newTestMessage()
+	agent.setPending(101, state)
+
+	if !agent.RequestBelongsTo(101, state.SessionID) {
+		t.Fatal("本会话的挂起请求应匹配")
+	}
+	if agent.RequestBelongsTo(101, "other-session") {
+		t.Fatal("跨会话的挂起请求不应匹配")
+	}
+	if agent.RequestBelongsTo(202, state.SessionID) {
+		t.Fatal("不存在的请求不应匹配")
+	}
+}

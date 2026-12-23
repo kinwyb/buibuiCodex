@@ -367,12 +367,26 @@ func (h *Hub) HandleFrame(connID string, env *protocol.Envelope) {
 		var ping protocol.Ping
 		_ = env.DecodeData(&ping)
 		reply.WithData(&protocol.Pong{ClientTS: ping.TS, ServerTS: reply.TS})
-		_ = state.conn.Send(reply)
+		_ = h.send(state, reply)
 	case protocol.TypePong:
 		// 心跳应答，无需处理
 	default:
 		h.logger.Warn("remote agent unknown frame", "connID", connID, "type", env.Type)
 	}
+}
+
+// send 在锁内快照连接后发送：Detach 会把 conn 置 nil，直接读字段会在断线瞬间空指针。
+func (h *Hub) send(state *connection, env *protocol.Envelope) error {
+	if state == nil || env == nil {
+		return ErrNotConnected
+	}
+	h.mu.Lock()
+	conn := state.conn
+	h.mu.Unlock()
+	if conn == nil {
+		return ErrNotConnected
+	}
+	return conn.Send(env)
 }
 
 func (h *Hub) deliver(state *connection, env *protocol.Envelope) {
@@ -422,7 +436,7 @@ func (h *Hub) OpenExecutor(_ context.Context, userID, mode string) error {
 	}
 	env := protocol.NewEnvelope(protocol.TypeExecutorOpen)
 	env.WithData(&protocol.ExecutorOpen{Mode: mode, ViewerID: common.ViewerID(userID)})
-	return state.conn.Send(env)
+	return h.send(state, env)
 }
 
 // CloseExecutor 让本机关闭页面执行器。
@@ -433,7 +447,7 @@ func (h *Hub) CloseExecutor(_ context.Context, userID, reason string) error {
 	}
 	env := protocol.NewEnvelope(protocol.TypeExecutorClose)
 	env.WithData(&protocol.ExecutorClose{Reason: reason})
-	return state.conn.Send(env)
+	return h.send(state, env)
 }
 
 // ExecutorSessions 查询本机当前打开的页面执行器（恢复委派时复用已有页面）。
@@ -449,7 +463,7 @@ func (h *Hub) ExecutorSessions(ctx context.Context, userID string) ([]protocol.E
 	state.pending[env.ID] = waiter
 	h.mu.Unlock()
 
-	if err := state.conn.Send(env); err != nil {
+	if err := h.send(state, env); err != nil {
 		h.mu.Lock()
 		delete(state.pending, env.ID)
 		h.mu.Unlock()

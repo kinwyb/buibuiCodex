@@ -263,6 +263,20 @@ func (a *Agent) Prompt(ctx context.Context, state *common.AgentMessage) error {
 }
 
 // Approve 回传审批决定；requestID 来自审批事件上的 Message.ApprovalID。
+// RequestBelongsTo 判断挂起的审批/提问请求是否属于指定会话。
+func (a *Agent) RequestBelongsTo(requestID any, sessionID string) bool {
+	key := fmt.Sprint(requestID)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if turn := a.approvals[key]; turn != nil {
+		return turn.sessionID == sessionID
+	}
+	if turn := a.inputs[key]; turn != nil {
+		return turn.sessionID == sessionID
+	}
+	return false
+}
+
 func (a *Agent) Approve(approvalID any, approve messages.ApprovalDecision) error {
 	if !a.supports(protocol.CapApproval) {
 		return errors.New("remote agent does not support approval")

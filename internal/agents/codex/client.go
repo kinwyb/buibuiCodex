@@ -245,7 +245,7 @@ func (c *client) requestLoop() {
 					slog.Debug(fmt.Sprintf("codex app-server unsupported request type: %s => %s", req.Method, req.Params.String()))
 				}
 				if c.eHandler != nil {
-					c.eHandler(event)
+					callEventHandler(c.eHandler, event)
 				}
 				// 如果存在线程ID,并且是有效的事件，进行事件回调
 				if event.ThreadID != "" && event.Type != "" {
@@ -253,12 +253,23 @@ func (c *client) requestLoop() {
 					sub, has := c.threadSub[event.ThreadID]
 					c.threadMu.Unlock()
 					if has {
-						sub(event)
+						callEventHandler(sub, event)
 					}
 				}
 			}
 		}
 	}
+}
+
+// callEventHandler 隔离单个事件处理 panic：处理函数由上层注入，
+// 一条坏事件不能让读循环崩溃重启（旧实现会在 recover 后另起一条循环）。
+func callEventHandler(handler clientEventHandler, event *clientEvent) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("client event handler panic", "method", event.Method, "panic", r)
+		}
+	}()
+	handler(event)
 }
 
 func (c *client) RegisterDefaultEventHandler(handler clientEventHandler) {

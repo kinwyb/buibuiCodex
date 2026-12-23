@@ -356,24 +356,7 @@ func (a *Agent) parseRequestEvent(state *common.AgentMessage, request *clientEve
 			return
 		}
 		slog.Info("request tool call", "requestID", request.ID, "call_id", toolCall.CallId)
-		resp, doErr := a.dynamicToolDo(context.Background(), state, &toolCall)
-		if doErr != nil {
-			slog.Error("dynamic tool do error", "error", doErr)
-			resp = &rpcitem.ToolResponse{
-				Success: false,
-				Content: []rpcitem.InputItem{{
-					Type: "inputText",
-					Text: "工具执行错误：" + doErr.Error(),
-				}},
-			}
-		}
-		clientObj := a.currentClient()
-		if clientObj == nil {
-			return
-		}
-		if err := clientObj.Response(request.ID, resp); err != nil {
-			slog.Error("response tool request error", "error", err)
-		}
+		a.dispatchDynamicTool(state, request.ID, &toolCall)
 	case rpcitem.ItemCommandExecutionRequestApproval, rpcitem.ExecCommandApproval,
 		rpcitem.ItemPermissionsRequestApproval, rpcitem.ItemFileChangeRequestApproval:
 		itemEvt, err := request.To[rpcitem.BaseApprovalEvent]()
@@ -557,6 +540,54 @@ func setCodexMetadata(event *messages.Event, notification *clientEvent) {
 	// 原始通知载荷随事件透传，供会话扩展按原语义落库（db.TurnEvent.RawData）。
 	if len(notification.RawData) > 0 {
 		event.Metadata.SetValue(messages.MetaDataRawData, string(notification.RawData))
+	}
+}
+
+// dispatchDynamicTool 把动态工具执行移出 RPC 读循环。
+//
+// 工具可能等待浏览器回执、人工审批（分钟级）或远程文件下载，读循环里同步执行会让
+// 同一 agent 上所有会话的事件、审批和取消全部停住。这里用有界 goroutine 执行，完成后异步回包。
+func (a *Agent) dispatchDynamicTool(state *common.AgentMessage, requestID any, call *rpcitem.ToolCall) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("dynamic tool panic", "requestID", requestID, "panic", r)
+				a.respondTool(requestID, &rpcitem.ToolResponse{
+					Success: false,
+					Content: []rpcitem.InputItem{{Type: "inputText", Text: "工具执行异常"}},
+				})
+			}
+		}()
+		select {
+		case a.toolSem <- struct{}{}:
+		case <-a.stopSignal.Done():
+			return
+		}
+		defer func() { <-a.toolSem }()
+
+		resp, err := a.dynamicToolDo(context.Background(), state, call)
+		if err != nil {
+			slog.Error("dynamic tool do error", "error", err)
+			resp = &rpcitem.ToolResponse{
+				Success: false,
+				Content: []rpcitem.InputItem{{
+					Type: "inputText",
+					Text: "工具执行错误：" + err.Error(),
+				}},
+			}
+		}
+		a.respondTool(requestID, resp)
+	}()
+}
+
+// respondTool 把工具结果异步回给 app-server；连接已切换或已关闭时只记日志。
+func (a *Agent) respondTool(requestID any, resp *rpcitem.ToolResponse) {
+	clientObj := a.currentClient()
+	if clientObj == nil {
+		return
+	}
+	if err := clientObj.Response(requestID, resp); err != nil {
+		slog.Error("response tool request error", "error", err)
 	}
 }
 

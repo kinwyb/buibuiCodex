@@ -297,6 +297,11 @@ func (a *LocalAgent) Approve(approvalID any, approve messages.ApprovalDecision) 
 	return a.core.Approve(approvalID, approve)
 }
 
+// RequestBelongsTo 判断挂起请求是否属于指定会话（转交 codex 内核）。
+func (a *LocalAgent) RequestBelongsTo(requestID any, sessionID string) bool {
+	return a.core.RequestBelongsTo(requestID, sessionID)
+}
+
 // AnswerUserInput 提交结构化询问的作答；answers 为空表示跳过全部问题。
 func (a *LocalAgent) AnswerUserInput(requestID any, answers map[string][]string) error {
 	return a.core.AnswerUserInput(requestID, answers)

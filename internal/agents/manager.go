@@ -18,7 +18,9 @@ import (
 const (
 	defaultWorkers        = 5
 	defaultMaxBurstPerKey = 10
-	defaultCancelQueue    = 10
+	// defaultInputWorkers 入站处理并发度：入站处理多数是策略判断与入队，
+	// 但数字分身委派可能要等待执行器上线十几秒，不能用一个协程串起所有会话。
+	defaultInputWorkers = 8
 )
 
 // Manager 是 agent 的上层编排器。
@@ -57,12 +59,16 @@ type Manager struct {
 	cancel   context.CancelFunc
 	sub      common.InputMessageSubscriber
 	worker   *common.Worker[*common.AgentMessage]
-	wg       sync.WaitGroup
+	// inputWorker 入站处理：按会话串行、跨会话并行，消费协程只负责分发。
+	inputWorker *common.Worker[*messages.InputMessage]
+	wg          sync.WaitGroup
 
-	cancelCh     chan string
-	workers      int
-	maxBurst     int
-	workerLimits common.WorkerLimits
+	cancelMu      sync.Mutex
+	cancelPending map[string]struct{}
+	cancelNotify  chan struct{}
+	workers       int
+	maxBurst      int
+	workerLimits  common.WorkerLimits
 }
 
 // turnRun 是一轮正在处理的会话上下文。
@@ -127,7 +133,8 @@ func NewManager(bus *common.MessageBus, opts ...Option) *Manager {
 		pending:       make(map[string]int),
 		sessionAgents: make(map[string]common.IAgent),
 		pathMappers:   make(map[string]*files.PathMapper),
-		cancelCh:      make(chan string, defaultCancelQueue),
+		cancelPending: make(map[string]struct{}),
+		cancelNotify:  make(chan struct{}, 1),
 		workers:       defaultWorkers,
 		maxBurst:      defaultMaxBurstPerKey,
 	}
@@ -418,6 +425,10 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.stopping.Store(false)
 	m.worker = common.NewWorker[*common.AgentMessage](m.process, common.WithWorkerLimits(m.workerLimits))
 	m.worker.Start(m.workers, m.maxBurst)
+	m.inputWorker = common.NewWorker[*messages.InputMessage](func(msg *messages.InputMessage) {
+		m.processInput(m.ctx, msg)
+	})
+	m.inputWorker.Start(defaultInputWorkers, m.maxBurst)
 	m.started = true
 
 	m.wg.Add(2)
@@ -443,7 +454,7 @@ func (m *Manager) Stop() error {
 	}
 	m.started = false
 	m.stopping.Store(true)
-	cancel, sub, worker := m.cancel, m.sub, m.worker
+	cancel, sub, worker, inputWorker := m.cancel, m.sub, m.worker, m.inputWorker
 	agents := m.snapshotAgents()
 	m.lifeMu.Unlock()
 
@@ -464,21 +475,39 @@ func (m *Manager) Stop() error {
 	// Worker.Close 会停止取新任务并等待进行中的任务返回；与 agent.Stop 并发执行，
 	// 否则卡住的 turn 会让 Close 一直等下去。
 	workerDone := make(chan struct{})
-	if worker != nil {
+	if worker != nil || inputWorker != nil {
 		go func() {
-			worker.Close(false)
+			// 先停入站分发，避免 Stop 期间继续往会话队列里塞任务
+			if inputWorker != nil {
+				inputWorker.Close(false)
+			}
+			if worker != nil {
+				worker.Close(false)
+			}
 			close(workerDone)
 		}()
 	}
 
-	var errs []error
+	// 各 agent 的 drain 互不依赖，串行执行时停机时间会随 agent 数线性增长。
+	var (
+		errsMu sync.Mutex
+		errs   []error
+		stopWG sync.WaitGroup
+	)
 	for id, agent := range agents {
-		if err := agent.Stop(); err != nil {
-			m.logger.Error("stop agent failed", "agent", id, "error", err)
-			errs = append(errs, err)
-		}
+		stopWG.Add(1)
+		go func(id string, agent common.IAgent) {
+			defer stopWG.Done()
+			if err := agent.Stop(); err != nil {
+				m.logger.Error("stop agent failed", "agent", id, "error", err)
+				errsMu.Lock()
+				errs = append(errs, err)
+				errsMu.Unlock()
+			}
+		}(id, agent)
 	}
-	if worker != nil {
+	stopWG.Wait()
+	if worker != nil || inputWorker != nil {
 		<-workerDone
 	}
 	for _, ext := range exts {
@@ -514,7 +543,10 @@ func (m *Manager) extensions() []Extension {
 	return append([]Extension(nil), m.exts...)
 }
 
-// consume 消费入站消息：先走扩展的入站窗口，再按会话入队。
+// consume 消费入站消息：只做校验与分发。
+//
+// 扩展入站窗口（数字分身委派）可能等待执行器上线十几秒，留在消费协程会让所有渠道
+// 所有用户的新消息一起停住，因此交给按会话串行的 inputWorker。
 func (m *Manager) consume(ctx context.Context, sub common.InputMessageSubscriber) {
 	defer m.wg.Done()
 	for {
@@ -529,26 +561,37 @@ func (m *Manager) consume(ctx context.Context, sub common.InputMessageSubscriber
 			m.logger.Warn("drop inbound message without sender", "msgID", msg.ID)
 			continue
 		}
-		if m.handleInput(ctx, msg) {
-			continue
-		}
-		if text, ok := parseSteerCommand(msg.Content); ok {
-			msg.Content = text
-			m.steerInbound(ctx, common.NewAgentMessage(msg))
-			continue
-		}
-		// 页面事件是当前轮的附加输入，不是新的对话轮次：会话运行中直接 Steer 进当前 turn，
-		// 失败再按普通消息排队（排队时不做 busy 提示）。
-		if messages.HasUIEventContent(msg.Content) && m.IsSessionRunning(msg.Sender.SessionID()) {
-			state := common.NewAgentMessage(msg)
-			if m.steerUIEvent(ctx, state) {
-				continue
-			}
-			m.enqueue(state)
-			continue
-		}
-		m.enqueue(common.NewAgentMessage(msg))
+		m.inputWorker.Push(msg)
 	}
+}
+
+// processInput 在 inputWorker 里处理一条入站消息：先走扩展的入站窗口，再按会话入队。
+func (m *Manager) processInput(ctx context.Context, msg *messages.InputMessage) {
+	if msg == nil || msg.Sender == nil {
+		return
+	}
+	if m.stopping.Load() {
+		return
+	}
+	if m.handleInput(ctx, msg) {
+		return
+	}
+	if text, ok := parseSteerCommand(msg.Content); ok {
+		msg.Content = text
+		m.steerInbound(ctx, common.NewAgentMessage(msg))
+		return
+	}
+	// 页面事件是当前轮的附加输入，不是新的对话轮次：会话运行中直接 Steer 进当前 turn，
+	// 失败再按普通消息排队（排队时不做 busy 提示）。
+	if messages.HasUIEventContent(msg.Content) && m.IsSessionRunning(msg.Sender.SessionID()) {
+		state := common.NewAgentMessage(msg)
+		if m.steerUIEvent(ctx, state) {
+			return
+		}
+		m.enqueue(state)
+		return
+	}
+	m.enqueue(common.NewAgentMessage(msg))
 }
 
 func (m *Manager) handleInput(ctx context.Context, msg *messages.InputMessage) bool {
@@ -889,13 +932,19 @@ func (m *Manager) agentForSession(sessionID string) common.IAgent {
 	return m.DefaultAgent()
 }
 
-// Cancel 接口实现：Cancel 向取消队列投递信号，非阻塞。
+// Cancel 接口实现：登记取消请求并唤醒处理协程，同一会话的重复请求会合并。
 // 供 channel / 数字分身等外部调用，所有来源的停止请求都走这个入口。
+// 取消是用户可见的操作，队列满也不能丢，因此用集合而不是有界 channel。
 func (m *Manager) Cancel(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	m.cancelMu.Lock()
+	m.cancelPending[sessionID] = struct{}{}
+	m.cancelMu.Unlock()
 	select {
-	case m.cancelCh <- sessionID:
+	case m.cancelNotify <- struct{}{}:
 	default:
-		m.logger.Warn("cancel queue is full, dropping request", "sessionID", sessionID)
 	}
 }
 
@@ -930,10 +979,28 @@ func (m *Manager) processCancel(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case sessionID := <-m.cancelCh:
+		case <-m.cancelNotify:
+		}
+		for {
+			m.cancelMu.Lock()
+			sessionID := ""
+			for id := range m.cancelPending {
+				sessionID = id
+				delete(m.cancelPending, id)
+				break
+			}
+			m.cancelMu.Unlock()
+			if sessionID == "" {
+				break
+			}
 			m.CancelSession(sessionID)
 		}
 	}
+}
+
+// sessionScopedRequest 由能判断挂起请求归属的 agent 实现，避免同一用户多个会话共用 agent 时串号。
+type sessionScopedRequest interface {
+	RequestBelongsTo(requestID any, sessionID string) bool
 }
 
 // Approve 把审批决定回传给指定会话正在运行的 agent。
@@ -947,6 +1014,9 @@ func (m *Manager) Approve(sessionID string, approvalID any, decision messages.Ap
 	if agent == nil {
 		return errors.New("no agent available to approve")
 	}
+	if scope, ok := agent.(sessionScopedRequest); ok && !scope.RequestBelongsTo(approvalID, sessionID) {
+		return errors.New("审批请求不属于当前会话")
+	}
 	return agent.Approve(approvalID, decision)
 }
 
@@ -956,6 +1026,9 @@ func (m *Manager) AnswerUserInput(sessionID string, requestID any, answers map[s
 	agent := m.agentForSession(sessionID)
 	if agent == nil {
 		return errors.New("no agent available to answer user input")
+	}
+	if scope, ok := agent.(sessionScopedRequest); ok && !scope.RequestBelongsTo(requestID, sessionID) {
+		return errors.New("提问请求不属于当前会话")
 	}
 	return agent.AnswerUserInput(requestID, answers)
 }

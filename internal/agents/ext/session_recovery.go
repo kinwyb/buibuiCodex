@@ -18,6 +18,9 @@ import (
 )
 
 const (
+	// recoveryConcurrency 启动时同时恢复的会话数。
+	recoveryConcurrency = 4
+
 	defaultRecoveryScanAge     = 7 * 24 * time.Hour
 	defaultRecoveryMaxAttempts = 3
 	defaultRecoveryScanLimit   = 200
@@ -250,15 +253,25 @@ func (e *SessionRecoveryExtension) loop() {
 			tasks = append(tasks, recoveryTask{row: row, agent: agent})
 		}
 	}
-	// 先把所有待恢复 session 标记出来再逐个执行，新 Prompt 在 WaitSession 里不会抢跑。
+	// 先把所有待恢复 session 标记出来再执行，新 Prompt 在 WaitSession 里不会抢跑。
 	e.markReady()
 
+	// 不同 session 的恢复互不影响，有界并发执行：串行时一个长 turn 会拖住全部待恢复会话。
+	sem := make(chan struct{}, recoveryConcurrency)
+	var wg sync.WaitGroup
 	for _, task := range tasks {
 		if e.ctx == nil || e.ctx.Err() != nil {
-			return
+			break
 		}
-		e.recoverOne(task.row, task.agent)
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(row db.SessionTurn, agent common.IAgent) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			e.recoverOne(row, agent)
+		}(task.row, task.agent)
 	}
+	wg.Wait()
 }
 
 // latestPerThread 同一 thread 只保留最新的待恢复记录，旧记录标记 superseded。

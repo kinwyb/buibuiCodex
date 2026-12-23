@@ -1116,3 +1116,61 @@ func TestManagerResolveAgentUsesUserDefaultAndRejectsOtherOwner(t *testing.T) {
 	}
 	waitFor(t, func() bool { return !mgr.IsSessionRunning("s-2") })
 }
+
+func TestManagerSlowInputHandlingDoesNotBlockOtherSessions(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+
+	agent := newFakeAgent("codex")
+	prompted := make(chan string, 4)
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		prompted <- state.SessionID
+		return nil
+	}
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	ext := &recordingExtension{
+		handleInputFn: func(_ context.Context, msg *messages.InputMessage) bool {
+			if msg.Sender.SessionID() != "s-1" {
+				return false
+			}
+			entered <- struct{}{}
+			<-release
+			return true
+		},
+	}
+
+	mgr := NewManager(bus, WithExtension(ext))
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	// 先解阻塞再 Stop：Stop 会等待进行中的入站处理返回
+	defer mgr.Stop()
+	defer unblock()
+
+	if err := bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "委派")); err != nil {
+		t.Fatalf("投递消息失败: %v", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("扩展入站窗口未开始")
+	}
+
+	// s-1 卡在入站处理里，s-2 的新消息必须照常进入 agent
+	if err := bus.PushInptMessage(context.Background(), newTestInput("req-2", "s-2", "另一用户")); err != nil {
+		t.Fatalf("投递消息失败: %v", err)
+	}
+	select {
+	case got := <-prompted:
+		if got != "s-2" {
+			t.Fatalf("应处理 s-2，实际 %s", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("慢入站处理阻塞了其他会话")
+	}
+}

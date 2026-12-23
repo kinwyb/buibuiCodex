@@ -22,6 +22,9 @@ import (
 
 var errAgentStopping = errors.New("agent is stopping")
 
+// defaultConcurrentTools 同一 agent 同时执行的动态工具上限。
+const defaultConcurrentTools = 4
+
 var _ common.IAgent = (*Agent)(nil)
 
 // Agent 是单个 Codex agent 实例：负责 app-server 进程与客户端生命周期，
@@ -48,6 +51,10 @@ type Agent struct {
 	stopSignalClose context.CancelFunc
 	stopDrain       time.Duration
 	stopForceWait   time.Duration
+
+	// toolSem 限制同一 agent 同时执行的动态工具数量。工具会等待浏览器回执、
+	// 人工审批或远程下载，不能占用 RPC 读循环，也不能无限并发。
+	toolSem chan struct{}
 
 	// runMu 保护本地运行中的 turn、挂起的服务端请求与 run→root turn 映射。
 	runMu     sync.Mutex
@@ -81,6 +88,7 @@ func NewAgent(cfg *common.AgentConfig) *Agent {
 		turnRoots:     make(map[string]string),
 		stopDrain:     30 * time.Second,
 		stopForceWait: 5 * time.Second,
+		toolSem:       make(chan struct{}, defaultConcurrentTools),
 	}
 	a.resetStopSignal()
 	return a
@@ -446,6 +454,10 @@ func (a *Agent) Prompt(ctx context.Context, state *common.AgentMessage) error {
 
 	select {
 	case err = <-completed:
+	case <-ctx.Done():
+		// 服务停机时 m.ctx 被取消：不再无限等待 app-server 收尾，交给 Stop 中断 turn。
+		state.Interrupted = true
+		err = ctx.Err()
 	case <-a.stopSignal.Done():
 		// 只有 Stop 超时或强制退出时才会触发。正常关闭会等待 turn 自己完成。
 		state.Interrupted = true
@@ -599,6 +611,15 @@ func (a *Agent) buildInput(turn *Turn, message *messages.InputMessage, inputs ..
 		}
 	}
 	return result
+}
+
+// RequestBelongsTo 判断挂起的审批/提问请求是否属于指定会话。
+func (a *Agent) RequestBelongsTo(requestID any, sessionID string) bool {
+	key := fmt.Sprint(requestID)
+	a.runMu.Lock()
+	state := a.pending[key]
+	a.runMu.Unlock()
+	return state != nil && state.SessionID == sessionID
 }
 
 // Approve 提交审批结果
