@@ -64,8 +64,9 @@ type app struct {
 	// 测试可替换
 	newClient  func(baseURL string) loginClient
 	newRuntime func(runtime.Options) agentRuntime
-	// pickFile 打开系统文件/目录选择器；测试可替换
-	pickFile func(title, defaultPath string, directory bool) (string, error)
+	// pickFile 打开系统文件/目录选择器并在选中后回调；测试可替换。
+	// 默认实现在独立 goroutine 里等待对话框，避免在视图回调中阻塞界面事件循环。
+	pickFile func(title, defaultPath string, directory bool, onPick func(path string))
 }
 
 func newApp(creds credentials.Store, cfgStore settings.Store, filesDir, skillDir string) *app {
@@ -83,25 +84,32 @@ func newApp(creds credentials.Store, cfgStore settings.Store, filesDir, skillDir
 			return runtime.New(opts)
 		},
 	}
-	a.pickFile = func(title, defaultPath string, directory bool) (string, error) {
-		log.Printf("打开文件选择: title=%q directory=%v defaultPath=%q", title, directory, defaultPath)
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent:            a.win,
-			Title:             title,
-			DefaultPath:       defaultPath,
-			Directory:         directory,
-			CreateDirectories: directory,
-		})
-		if err != nil {
-			log.Printf("文件选择失败: %v", err)
-			return "", err
-		}
-		if len(paths) == 0 {
-			log.Printf("文件选择已取消: title=%q", title)
-			return "", nil // 用户取消
-		}
-		log.Printf("文件选择结果: title=%q path=%q", title, paths[0])
-		return paths[0], nil
+	a.pickFile = func(title, defaultPath string, directory bool, onPick func(path string)) {
+		go func() {
+			log.Printf("打开文件选择: title=%q directory=%v defaultPath=%q", title, directory, defaultPath)
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+				Parent:            a.win,
+				Title:             title,
+				DefaultPath:       defaultPath,
+				Directory:         directory,
+				CreateDirectories: directory,
+			})
+			a.win.Update(func() {
+				if err != nil {
+					log.Printf("文件选择失败: %v", err)
+					a.setError(fmt.Errorf("选择失败: %w", err))
+					return
+				}
+				if len(paths) == 0 {
+					log.Printf("文件选择已取消: title=%q", title)
+					return
+				}
+				log.Printf("文件选择结果: title=%q path=%q", title, paths[0])
+				onPick(paths[0])
+				a.clearNotice()
+				a.invalidate()
+			})
+		}()
 	}
 	if cfgStore != nil {
 		cfg, err := cfgStore.Load()
@@ -356,47 +364,23 @@ func (a *app) browseCodexBin() {
 	if !filepath.IsAbs(defaultPath) {
 		defaultPath = a.draft.WorkDir
 	}
-	path, err := a.pickFile("选择 Codex 可执行文件", defaultPath, false)
-	if err != nil {
-		a.setError(fmt.Errorf("选择文件失败: %w", err))
-		return
-	}
-	if path == "" {
-		return
-	}
-	a.draft.CodexBin = path
-	a.clearNotice()
-	a.invalidate()
+	a.pickFile("选择 Codex 可执行文件", defaultPath, false, func(path string) {
+		a.draft.CodexBin = path
+	})
 }
 
 // browseWorkDir 打开系统目录选择器选择 agent 工作目录。
 func (a *app) browseWorkDir() {
-	path, err := a.pickFile("选择 Agent 工作目录", a.draft.WorkDir, true)
-	if err != nil {
-		a.setError(fmt.Errorf("选择目录失败: %w", err))
-		return
-	}
-	if path == "" {
-		return
-	}
-	a.draft.WorkDir = path
-	a.clearNotice()
-	a.invalidate()
+	a.pickFile("选择 Agent 工作目录", a.draft.WorkDir, true, func(path string) {
+		a.draft.WorkDir = path
+	})
 }
 
 // browseBrowser 打开系统文件选择器选择数字分身 runner 使用的浏览器。
 func (a *app) browseBrowser() {
-	path, err := a.pickFile("选择浏览器可执行文件", a.cfg.BrowserPath, false)
-	if err != nil {
-		a.setError(fmt.Errorf("选择文件失败: %w", err))
-		return
-	}
-	if path == "" {
-		return
-	}
-	a.cfg.BrowserPath = path
-	a.clearNotice()
-	a.invalidate()
+	a.pickFile("选择浏览器可执行文件", a.cfg.BrowserPath, false, func(path string) {
+		a.cfg.BrowserPath = path
+	})
 }
 
 // validateTwinSettings 校验数字分身配置：启用时必须填写合法的前端地址。

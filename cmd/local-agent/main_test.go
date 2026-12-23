@@ -401,12 +401,13 @@ func TestProfileBrowseFileAndDirectory(t *testing.T) {
 	a, _, _ := newTestApp()
 	fillLogin(a, &fakeLoginClient{result: &api.LoginResult{Token: "tk-1", UserID: "E001"}})
 	gotDirectory := false
-	a.pickFile = func(_, _ string, directory bool) (string, error) {
+	a.pickFile = func(_, _ string, directory bool, onPick func(string)) {
 		gotDirectory = directory
 		if directory {
-			return "/Users/me/work", nil
+			onPick("/Users/me/work")
+			return
 		}
-		return "/opt/homebrew/bin/codex", nil
+		onPick("/opt/homebrew/bin/codex")
 	}
 
 	tt := ui.NewTester(a.view, 900, 1400)
@@ -429,7 +430,7 @@ func TestProfileBrowseFileAndDirectory(t *testing.T) {
 	}
 
 	// 取消选择不修改原值
-	a.pickFile = func(string, string, bool) (string, error) { return "", nil }
+	a.pickFile = func(string, string, bool, func(string)) {}
 	tt.Frame()
 	if err := tt.Click("选择文件"); err != nil {
 		t.Fatal(err)
@@ -500,9 +501,9 @@ func TestTwinRunnerSettingsValidateSaveAndBrowse(t *testing.T) {
 	a.cfg.FrontendURL = "http://127.0.0.1:5173"
 	a.cfg.TwinProfile = "codex"
 	gotDirectory := true
-	a.pickFile = func(_, _ string, directory bool) (string, error) {
+	a.pickFile = func(_, _ string, directory bool, onPick func(string)) {
 		gotDirectory = directory
-		return "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", nil
+		onPick("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 	}
 	tt.Frame()
 	if err := tt.Click("选择浏览器"); err != nil {
