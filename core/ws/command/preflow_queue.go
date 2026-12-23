@@ -11,7 +11,6 @@ package command
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -136,8 +135,6 @@ func (q *preflowQueue) route(msg *messages.InputMessage) {
 	if res != nil && res.Note != "" {
 		msg.Content = strings.TrimSpace(msg.Content) + "\n" + res.Note
 	}
-	// 调试探针：交给 agent 的到底是哪段文字
-	fmt.Println(msg.Content)
 }
 
 func (q *preflowQueue) publish(msg *messages.InputMessage) {
