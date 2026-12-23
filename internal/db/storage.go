@@ -27,6 +27,13 @@ func NewSQLiteStorage(dbPath string) (IStorage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
+	// SQLite 同一时刻只允许一个写者：连接池收敛到 1，避免多 session 并发写各占连接、互相排队。
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get database: %w", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
 	return &defaultStorage{db: db}, nil
 }
 
