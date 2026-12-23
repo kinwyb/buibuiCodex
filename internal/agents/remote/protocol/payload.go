@@ -22,6 +22,9 @@ type Hello struct {
 	Agents  []AgentProfile `json:"agents"`
 	// Runner 连接级数字分身能力；为空或 Enabled=false 表示本机未启用数字分身。
 	Runner *RunnerState `json:"runner,omitempty"`
+	// ClientID 本机实例标识（同进程重连不变）：服务端据此判断断线重连并复用连接上的在途 turn；
+	// 为空或变化时按「后连顶前」处理，旧连接的在途 turn 立即失败。
+	ClientID string `json:"clientID,omitempty"`
 }
 
 // AgentProfile 本机连接承载的一个 agent profile。
@@ -121,6 +124,11 @@ type TurnEvent struct {
 // TurnCompleted 本机 → 服务端：本轮结束；Error 非空表示失败。
 type TurnCompleted struct {
 	Error string `json:"error,omitempty"`
+}
+
+// TurnAbort 服务端 → 本机：服务端已无此轮（宽限期过期/服务重启），本机应停止并丢弃 outbox。
+type TurnAbort struct {
+	Reason string `json:"reason,omitempty"`
 }
 
 // ToolCall 本机 → 服务端：调用服务端动态工具（ui_observe / ui_act / ui_navigate）。

@@ -257,7 +257,10 @@ func (m *Manager) RegisterRemoteAgent(agent *remote.Agent) {
 	if m == nil || agent == nil {
 		return
 	}
-	agent.RegisterToolGroup(m.uiGroup)
+	// 断线宽限期重连会复用同一个 remote.Agent 重新注册；工具组只挂一次，避免重复追加。
+	if len(agent.ToolDefinitions()) == 0 {
+		agent.RegisterToolGroup(m.uiGroup)
+	}
 	m.agents.RegisterAgent(agent, false)
 }
 

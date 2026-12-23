@@ -507,3 +507,341 @@ func TestConnectRequiresFrontendURLWhenRunnerEnabled(t *testing.T) {
 		t.Fatal("启用数字分身但未填前端地址时应报错")
 	}
 }
+
+func waitProtocolFrame(t *testing.T, frames <-chan *agentprotocol.Envelope, typ agentprotocol.Type) *agentprotocol.Envelope {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case env := <-frames:
+			if env.Type == typ {
+				return env
+			}
+		case <-deadline:
+			t.Fatalf("等待 %s 帧超时", typ)
+			return nil
+		}
+	}
+}
+
+func TestRuntimeKeepsTurnAndReplaysOutboxAfterReconnect(t *testing.T) {
+	frames := make(chan *agentprotocol.Envelope, 32)
+	var mu sync.Mutex
+	connIdx := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws/agent" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		up := websocket.Upgrader{}
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, _, err := conn.ReadMessage(); err != nil { // hello
+			return
+		}
+		mu.Lock()
+		connIdx++
+		idx := connIdx
+		mu.Unlock()
+		ack := agentprotocol.NewEnvelope(agentprotocol.TypeHelloAck)
+		ack.WithData(&agentprotocol.HelloAck{
+			UserID: "u1",
+			Agents: []agentprotocol.AgentBinding{{Profile: "codex", AgentID: "local:u1:codex"}},
+		})
+		if err := conn.WriteJSON(ack); err != nil {
+			return
+		}
+		if idx == 1 {
+			start := agentprotocol.NewEnvelope(agentprotocol.TypeTurnStart)
+			start.AgentID = "local:u1:codex"
+			start.ReqID = "req-1"
+			start.WithData(&agentprotocol.TurnStart{SessionID: "s-1", Content: "你好"})
+			if err := conn.WriteJSON(start); err != nil {
+				return
+			}
+		}
+		for {
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			env, err := agentprotocol.Decode(raw)
+			if err != nil || env == nil {
+				continue
+			}
+			frames <- env
+			if idx == 1 && env.Type == agentprotocol.TypeTurnEvent {
+				_ = conn.Close() // 模拟网络断开
+				return
+			}
+			if idx >= 2 && env.Type == agentprotocol.TypeTurnCompleted {
+				ackEnv := agentprotocol.NewEnvelope(agentprotocol.TypeTurnAck)
+				ackEnv.ReqID = env.ReqID
+				_ = conn.WriteJSON(ackEnv)
+			}
+		}
+	}))
+	defer server.Close()
+
+	release := make(chan struct{})
+	fake := &fakeDriver{}
+	fake.startTurn = func(ctx context.Context, _ driver.TurnRequest, emit driver.Emit) error {
+		ev := messages.NewEvent(messages.EventMessageDelta)
+		ev.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "在"}
+		emit(ev)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		ev2 := messages.NewEvent(messages.EventMessageDelta)
+		ev2.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "线"}
+		emit(ev2)
+		return nil
+	}
+	rt := New(Options{
+		BaseURL: server.URL, Token: "tk-1", UserID: "u1",
+		Settings: settings.Settings{DefaultProfile: "codex", Profiles: []settings.Profile{{ID: "codex", Name: "本机 Codex", Driver: "codex", Enabled: true}}},
+		FilesDir: t.TempDir(),
+		NewDriver: func(settings.Profile, driver.UploadFunc) (driver.Driver, error) {
+			return fake, nil
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := rt.Connect(ctx); err != nil {
+		t.Fatalf("Connect error = %v", err)
+	}
+	defer rt.Disconnect()
+
+	first := waitProtocolFrame(t, frames, agentprotocol.TypeTurnEvent)
+	if first.Seq != 1 || first.ReqID != "req-1" {
+		t.Fatalf("首个事件帧 = %+v", first)
+	}
+	// 断线后自动重连，outbox 从头重投：同一 ID/Seq 的帧再次到达
+	replayed := waitProtocolFrame(t, frames, agentprotocol.TypeTurnEvent)
+	if replayed.ID != first.ID || replayed.Seq != 1 {
+		t.Fatalf("重投帧 = %+v, want id=%s seq=1", replayed, first.ID)
+	}
+
+	close(release)
+	second := waitProtocolFrame(t, frames, agentprotocol.TypeTurnEvent)
+	var secondData agentprotocol.TurnEvent
+	if second.Seq != 2 || second.DecodeData(&secondData) != nil ||
+		secondData.Event == nil || secondData.Event.Message == nil || secondData.Event.Message.Content != "线" {
+		t.Fatalf("继续产生的事件 = %+v", second)
+	}
+	done := waitProtocolFrame(t, frames, agentprotocol.TypeTurnCompleted)
+	if done.Seq != 3 || done.ReqID != "req-1" {
+		t.Fatalf("turn.completed = %+v", done)
+	}
+	waitRuntime(t, func() bool {
+		rt.runMu.Lock()
+		defer rt.runMu.Unlock()
+		return len(rt.outbox) == 0
+	})
+}
+
+func TestRuntimeStopsLocalTurnWhenServerAbortsReplay(t *testing.T) {
+	frames := make(chan *agentprotocol.Envelope, 32)
+	var mu sync.Mutex
+	connIdx := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws/agent" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		up := websocket.Upgrader{}
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
+		mu.Lock()
+		connIdx++
+		idx := connIdx
+		mu.Unlock()
+		ack := agentprotocol.NewEnvelope(agentprotocol.TypeHelloAck)
+		ack.WithData(&agentprotocol.HelloAck{
+			UserID: "u1",
+			Agents: []agentprotocol.AgentBinding{{Profile: "codex", AgentID: "local:u1:codex"}},
+		})
+		if err := conn.WriteJSON(ack); err != nil {
+			return
+		}
+		if idx == 1 {
+			start := agentprotocol.NewEnvelope(agentprotocol.TypeTurnStart)
+			start.AgentID = "local:u1:codex"
+			start.ReqID = "req-1"
+			start.WithData(&agentprotocol.TurnStart{SessionID: "s-1", Content: "你好"})
+			if err := conn.WriteJSON(start); err != nil {
+				return
+			}
+		}
+		for {
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			env, err := agentprotocol.Decode(raw)
+			if err != nil || env == nil {
+				continue
+			}
+			frames <- env
+			if env.Type != agentprotocol.TypeTurnEvent {
+				continue
+			}
+			if idx == 1 {
+				_ = conn.Close()
+				return
+			}
+			// 模拟服务端宽限期过期/重启：重投的旧轮已不存在
+			abort := agentprotocol.NewEnvelope(agentprotocol.TypeTurnAbort)
+			abort.AgentID = env.AgentID
+			abort.ReqID = env.ReqID
+			abort.WithData(&agentprotocol.TurnAbort{Reason: "turn not found"})
+			_ = conn.WriteJSON(abort)
+		}
+	}))
+	defer server.Close()
+
+	canceled := make(chan struct{})
+	fake := &fakeDriver{}
+	fake.startTurn = func(ctx context.Context, _ driver.TurnRequest, emit driver.Emit) error {
+		ev := messages.NewEvent(messages.EventMessageDelta)
+		ev.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "在"}
+		emit(ev)
+		<-ctx.Done()
+		close(canceled)
+		return ctx.Err()
+	}
+	rt := New(Options{
+		BaseURL: server.URL, Token: "tk-1", UserID: "u1",
+		Settings: settings.Settings{DefaultProfile: "codex", Profiles: []settings.Profile{{ID: "codex", Name: "本机 Codex", Driver: "codex", Enabled: true}}},
+		FilesDir: t.TempDir(),
+		NewDriver: func(settings.Profile, driver.UploadFunc) (driver.Driver, error) {
+			return fake, nil
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := rt.Connect(ctx); err != nil {
+		t.Fatalf("Connect error = %v", err)
+	}
+	defer rt.Disconnect()
+
+	_ = waitProtocolFrame(t, frames, agentprotocol.TypeTurnEvent)
+	_ = waitProtocolFrame(t, frames, agentprotocol.TypeTurnEvent) // 重连重投
+	select {
+	case <-canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("服务端 turn.abort 后本地 turn 未取消")
+	}
+	waitRuntime(t, func() bool {
+		rt.runMu.Lock()
+		defer rt.runMu.Unlock()
+		return len(rt.outbox) == 0
+	})
+}
+
+func TestRuntimeCancelsTurnAfterDisconnectTimeout(t *testing.T) {
+	oldTimeout := disconnectCancelTimeout
+	disconnectCancelTimeout = 50 * time.Millisecond
+	defer func() { disconnectCancelTimeout = oldTimeout }()
+
+	frames := make(chan *agentprotocol.Envelope, 8)
+	var mu sync.Mutex
+	connIdx := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		up := websocket.Upgrader{}
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		mu.Lock()
+		connIdx++
+		idx := connIdx
+		mu.Unlock()
+		if idx > 1 {
+			return // 断线后不再接受重连，等本机超时取消
+		}
+		if _, _, err := conn.ReadMessage(); err != nil {
+			return
+		}
+		ack := agentprotocol.NewEnvelope(agentprotocol.TypeHelloAck)
+		ack.WithData(&agentprotocol.HelloAck{
+			UserID: "u1",
+			Agents: []agentprotocol.AgentBinding{{Profile: "codex", AgentID: "local:u1:codex"}},
+		})
+		if err := conn.WriteJSON(ack); err != nil {
+			return
+		}
+		start := agentprotocol.NewEnvelope(agentprotocol.TypeTurnStart)
+		start.AgentID = "local:u1:codex"
+		start.ReqID = "req-1"
+		start.WithData(&agentprotocol.TurnStart{SessionID: "s-1", Content: "你好"})
+		if err := conn.WriteJSON(start); err != nil {
+			return
+		}
+		for {
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			env, err := agentprotocol.Decode(raw)
+			if err != nil || env == nil {
+				continue
+			}
+			if env.Type == agentprotocol.TypeTurnEvent {
+				frames <- env
+				_ = conn.Close()
+				return
+			}
+		}
+	}))
+	defer server.Close()
+
+	canceled := make(chan struct{})
+	fake := &fakeDriver{}
+	fake.startTurn = func(ctx context.Context, _ driver.TurnRequest, emit driver.Emit) error {
+		ev := messages.NewEvent(messages.EventMessageDelta)
+		ev.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "在"}
+		emit(ev)
+		<-ctx.Done()
+		close(canceled)
+		return ctx.Err()
+	}
+	rt := New(Options{
+		BaseURL: server.URL, Token: "tk-1", UserID: "u1",
+		Settings: settings.Settings{DefaultProfile: "codex", Profiles: []settings.Profile{{ID: "codex", Name: "本机 Codex", Driver: "codex", Enabled: true}}},
+		FilesDir: t.TempDir(),
+		NewDriver: func(settings.Profile, driver.UploadFunc) (driver.Driver, error) {
+			return fake, nil
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := rt.Connect(ctx); err != nil {
+		t.Fatalf("Connect error = %v", err)
+	}
+	defer rt.Disconnect()
+
+	_ = waitProtocolFrame(t, frames, agentprotocol.TypeTurnEvent)
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("断线超过等待上限后本地 turn 未取消")
+	}
+	waitRuntime(t, func() bool {
+		rt.runMu.Lock()
+		defer rt.runMu.Unlock()
+		return len(rt.outbox) == 0
+	})
+}

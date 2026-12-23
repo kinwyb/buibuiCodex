@@ -37,6 +37,10 @@ const (
 	twinCloseTimeout = 10 * time.Second
 )
 
+// disconnectCancelTimeout 本机等待重连的上限：略长于服务端 60s 宽限期，
+// 超时后服务端必然已放弃本轮，本机也应停止仍在执行的任务，避免断网后继续跑。
+var disconnectCancelTimeout = 90 * time.Second
+
 // AgentState 已连接的本机 agent 摘要（展示用）。
 type AgentState struct {
 	AgentID string
@@ -92,11 +96,21 @@ type activeTurn struct {
 	cancel    context.CancelFunc
 }
 
+// turnOutbox 一轮从首帧到 turn.completed 的出站帧缓存。
+// 断线期间继续留在内存里，重连后从头重投，服务端按 Seq 去重；收到 turn.ack 或 turn.abort 后释放。
+type turnOutbox struct {
+	frames  []*agentprotocol.Envelope
+	sent    int  // 当前连接已写出的前缀长度
+	aborted bool // 服务端已无此轮，不再投递
+}
+
 // Runtime 本机执行运行时。
 type Runtime struct {
 	opts Options
 	api  *api.Client
 	log  *slog.Logger
+	// clientID 本机进程标识，重连握手沿用，服务端据此复用原连接的在途 turn
+	clientID string
 
 	mu       sync.Mutex
 	state    State
@@ -107,10 +121,13 @@ type Runtime struct {
 	conn     *agentconn.Client
 	twin     TwinRunner
 
-	runMu sync.Mutex
-	turns map[string]*activeTurn                    // reqID -> turn
-	tools map[string]chan *agentprotocol.ToolResult // callID -> waiter
-	seq   atomic.Int64
+	runMu  sync.Mutex
+	turns  map[string]*activeTurn                    // reqID -> turn
+	tools  map[string]chan *agentprotocol.ToolResult // callID -> waiter
+	outbox map[string]*turnOutbox                    // reqID -> 未确认出站帧
+	// offlineTimer 断线后等待重连的超时，重连成功或主动断开时停止
+	offlineTimer *time.Timer
+	seq          atomic.Int64
 
 	connCtx    context.Context
 	connCancel context.CancelFunc
@@ -131,11 +148,13 @@ func New(opts Options) *Runtime {
 		opts:     opts,
 		api:      api.New(opts.BaseURL, httpTimeout),
 		log:      opts.Logger,
+		clientID: agentprotocol.NewClientID(),
 		profiles: make(map[string]driverEntry),
 		byAgent:  make(map[string]*driverEntry),
 		missing:  make(map[string]settings.Profile),
 		turns:    make(map[string]*activeTurn),
 		tools:    make(map[string]chan *agentprotocol.ToolResult),
+		outbox:   make(map[string]*turnOutbox),
 	}
 }
 
@@ -308,6 +327,17 @@ func (r *Runtime) Disconnect() {
 		conn.Close()
 	}
 	closeDrivers(profiles)
+	r.runMu.Lock()
+	if r.offlineTimer != nil {
+		r.offlineTimer.Stop()
+		r.offlineTimer = nil
+	}
+	clear(r.outbox)
+	for callID, waiter := range r.tools {
+		close(waiter)
+		delete(r.tools, callID)
+	}
+	r.runMu.Unlock()
 	if twin != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), twinCloseTimeout)
 		_ = twin.Close(ctx)
@@ -330,9 +360,10 @@ func (r *Runtime) Hello() *agentprotocol.Hello {
 	defer r.mu.Unlock()
 	cfg := r.opts.Settings.Normalize()
 	return &agentprotocol.Hello{
-		Version: agentprotocol.Version,
-		Agents:  append([]agentprotocol.AgentProfile(nil), r.hello...),
-		Runner:  &agentprotocol.RunnerState{Enabled: cfg.RunnerEnabled, TwinProfile: cfg.TwinProfile},
+		Version:  agentprotocol.Version,
+		ClientID: r.clientID,
+		Agents:   append([]agentprotocol.AgentProfile(nil), r.hello...),
+		Runner:   &agentprotocol.RunnerState{Enabled: cfg.RunnerEnabled, TwinProfile: cfg.TwinProfile},
 	}
 }
 
@@ -368,7 +399,59 @@ func (r *Runtime) OnHelloAck(ack *agentprotocol.HelloAck) {
 	for _, binding := range ack.Agents {
 		r.registerServerTools(binding)
 	}
+	r.runMu.Lock()
+	if r.offlineTimer != nil {
+		r.offlineTimer.Stop()
+		r.offlineTimer = nil
+	}
+	r.runMu.Unlock()
+	r.replayOutbox()
 	r.notify()
+}
+
+// replayOutbox 重连后把未确认的出站帧从头重投；服务端按 Seq 去重，补齐断线窗口内丢掉的帧。
+func (r *Runtime) replayOutbox() {
+	r.runMu.Lock()
+	defer r.runMu.Unlock()
+	for _, out := range r.outbox {
+		if out.aborted {
+			continue
+		}
+		out.sent = 0
+		r.flushOutboxLocked(out)
+	}
+}
+
+// enqueueTurnFrame 给本轮出站帧编号、记入 outbox 并尽力写出；断线时留在 outbox 等重连重投。
+func (r *Runtime) enqueueTurnFrame(agentID, reqID string, env *agentprotocol.Envelope) {
+	r.runMu.Lock()
+	defer r.runMu.Unlock()
+	out := r.outbox[reqID]
+	if out == nil {
+		out = &turnOutbox{}
+		r.outbox[reqID] = out
+	}
+	if out.aborted {
+		return
+	}
+	env.AgentID = agentID
+	env.ReqID = reqID
+	env.Seq = int64(len(out.frames) + 1)
+	out.frames = append(out.frames, env)
+	r.flushOutboxLocked(out)
+}
+
+func (r *Runtime) flushOutboxLocked(out *turnOutbox) {
+	conn := r.currentConn()
+	if conn == nil {
+		return
+	}
+	for out.sent < len(out.frames) {
+		if err := conn.SendEnvelope(out.frames[out.sent]); err != nil {
+			return
+		}
+		out.sent++
+	}
 }
 
 func (r *Runtime) registerServerTools(binding agentprotocol.AgentBinding) {
@@ -398,9 +481,9 @@ func (r *Runtime) OnTurnStart(env *agentprotocol.Envelope, data agentprotocol.Tu
 	entry := r.byAgent[env.AgentID]
 	r.mu.Unlock()
 	if entry == nil {
-		if conn := r.currentConn(); conn != nil {
-			_ = conn.SendTurnCompleted(env.AgentID, env.ReqID, fmt.Errorf("未知 agent: %s", env.AgentID))
-		}
+		done := agentprotocol.NewEnvelope(agentprotocol.TypeTurnCompleted)
+		done.WithData(&agentprotocol.TurnCompleted{Error: fmt.Sprintf("未知 agent: %s", env.AgentID)})
+		r.enqueueTurnFrame(env.AgentID, env.ReqID, done)
 		return
 	}
 	go r.runTurn(entry, env, data)
@@ -425,6 +508,38 @@ func (r *Runtime) OnTurnCancel(env *agentprotocol.Envelope) {
 	r.log.Info("turn.cancel", "reqID", env.ReqID)
 	if err := entry.drv.Cancel(context.Background(), env.ReqID); err != nil {
 		r.log.Warn("cancel failed", "reqID", env.ReqID, "error", err)
+	}
+}
+
+// OnTurnAck 服务端确认本轮已收尾，释放该轮 outbox。
+func (r *Runtime) OnTurnAck(env *agentprotocol.Envelope) {
+	if env == nil || env.ReqID == "" {
+		return
+	}
+	r.runMu.Lock()
+	delete(r.outbox, env.ReqID)
+	r.runMu.Unlock()
+}
+
+// OnTurnAbort 服务端已无此轮（宽限期过期/服务重启）：停止本地执行并丢弃 outbox。
+func (r *Runtime) OnTurnAbort(env *agentprotocol.Envelope, data agentprotocol.TurnAbort) {
+	if env == nil || env.ReqID == "" {
+		return
+	}
+	r.log.Warn("turn.abort", "reqID", env.ReqID, "reason", data.Reason)
+	r.runMu.Lock()
+	if out := r.outbox[env.ReqID]; out != nil {
+		out.aborted = true
+		out.frames = nil
+		out.sent = 0
+	}
+	turn := r.turns[env.ReqID]
+	if turn == nil {
+		delete(r.outbox, env.ReqID)
+	}
+	r.runMu.Unlock()
+	if turn != nil {
+		turn.cancel()
 	}
 }
 
@@ -528,22 +643,21 @@ func (r *Runtime) OnExecutorSessions() []agentprotocol.ExecutorSession {
 	return out
 }
 
-// OnDisconnected 断线：结束在途 turn 与等待中的工具调用，等待自动重连。
+// OnDisconnected 断线：等待中的工具调用直接失败；在途 turn 不取消，
+// 由 outbox 留住后续事件，自动重连后重投（服务端宽限期内保留本轮）。
 func (r *Runtime) OnDisconnected(err error) {
 	r.runMu.Lock()
-	turns := make([]*activeTurn, 0, len(r.turns))
-	for _, turn := range r.turns {
-		turns = append(turns, turn)
+	for _, out := range r.outbox {
+		out.sent = 0
 	}
-	clear(r.turns)
 	for callID, waiter := range r.tools {
 		close(waiter)
 		delete(r.tools, callID)
 	}
-	r.runMu.Unlock()
-	for _, turn := range turns {
-		turn.cancel()
+	if r.offlineTimer == nil {
+		r.offlineTimer = time.AfterFunc(disconnectCancelTimeout, r.cancelTurnsOnOfflineTimeout)
 	}
+	r.runMu.Unlock()
 
 	r.mu.Lock()
 	if r.state.Connecting || r.state.Connected {
@@ -558,6 +672,25 @@ func (r *Runtime) OnDisconnected(err error) {
 	}
 	r.mu.Unlock()
 	r.notify()
+}
+
+// cancelTurnsOnOfflineTimeout 断线超过等待上限仍未重连：停止本地在途 turn 并丢弃对应 outbox。
+func (r *Runtime) cancelTurnsOnOfflineTimeout() {
+	r.runMu.Lock()
+	r.offlineTimer = nil
+	for _, out := range r.outbox {
+		out.aborted = true
+		out.frames = nil
+		out.sent = 0
+	}
+	turns := make([]*activeTurn, 0, len(r.turns))
+	for _, turn := range r.turns {
+		turns = append(turns, turn)
+	}
+	r.runMu.Unlock()
+	for _, turn := range turns {
+		turn.cancel()
+	}
 }
 
 // ---- 一轮执行 ----
@@ -581,6 +714,9 @@ func (r *Runtime) runTurn(entry *driverEntry, env *agentprotocol.Envelope, data 
 		if r.turns[env.ReqID] == turn {
 			delete(r.turns, env.ReqID)
 		}
+		if out := r.outbox[env.ReqID]; out != nil && out.aborted {
+			delete(r.outbox, env.ReqID)
+		}
 		r.runMu.Unlock()
 	}()
 
@@ -590,9 +726,9 @@ func (r *Runtime) runTurn(entry *driverEntry, env *agentprotocol.Envelope, data 
 	}
 	if err != nil {
 		r.log.Warn("turn.failed", "reqID", env.ReqID, "error", fmt.Errorf("下载附件失败: %w", err))
-		if conn := r.currentConn(); conn != nil {
-			_ = conn.SendTurnCompleted(env.AgentID, env.ReqID, fmt.Errorf("下载附件失败: %w", err))
-		}
+		done := agentprotocol.NewEnvelope(agentprotocol.TypeTurnCompleted)
+		done.WithData(&agentprotocol.TurnCompleted{Error: "下载附件失败: " + err.Error()})
+		r.enqueueTurnFrame(env.AgentID, env.ReqID, done)
 		return
 	}
 	skills := resolveSkills(entry.skills, data.Skills)
@@ -611,13 +747,9 @@ func (r *Runtime) runTurn(entry *driverEntry, env *agentprotocol.Envelope, data 
 			return
 		}
 		logTurnEvent(r.log, env.ReqID, ev)
-		conn := r.currentConn()
-		if conn == nil {
-			return
-		}
-		if err := conn.SendTurnEvent(env.AgentID, env.ReqID, ev); err != nil {
-			r.log.Warn("send turn event failed", "reqID", env.ReqID, "error", err)
-		}
+		frame := agentprotocol.NewEnvelope(agentprotocol.TypeTurnEvent)
+		frame.WithData(&agentprotocol.TurnEvent{Event: ev})
+		r.enqueueTurnFrame(env.AgentID, env.ReqID, frame)
 	}
 	r.log.Info("turn.start",
 		"reqID", env.ReqID,
@@ -634,11 +766,11 @@ func (r *Runtime) runTurn(entry *driverEntry, env *agentprotocol.Envelope, data 
 	} else {
 		r.log.Info("turn.completed", "reqID", env.ReqID)
 	}
-	if conn := r.currentConn(); conn != nil {
-		if sendErr := conn.SendTurnCompleted(env.AgentID, env.ReqID, err); sendErr != nil {
-			r.log.Warn("send turn completed failed", "reqID", env.ReqID, "error", sendErr)
-		}
+	done := agentprotocol.NewEnvelope(agentprotocol.TypeTurnCompleted)
+	if err != nil {
+		done.WithData(&agentprotocol.TurnCompleted{Error: err.Error()})
 	}
+	r.enqueueTurnFrame(env.AgentID, env.ReqID, done)
 }
 
 func (r *Runtime) downloadMedia(ctx context.Context, reqID string, refs []agentprotocol.MediaRef) ([]messages.Media, func(), error) {

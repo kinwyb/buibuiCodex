@@ -19,6 +19,8 @@ type testHandler struct {
 	startCh      chan agentprotocol.TurnStart
 	steerCh      chan agentprotocol.TurnSteer
 	cancelCh     chan struct{}
+	turnAckCh    chan string
+	abortCh      chan agentprotocol.TurnAbort
 	approvalCh   chan agentprotocol.ApprovalRespond
 	userInputCh  chan agentprotocol.UserInputRespond
 	toolResultCh chan agentprotocol.ToolResult
@@ -37,6 +39,8 @@ func newTestHandler() *testHandler {
 		startCh:      make(chan agentprotocol.TurnStart, 1),
 		steerCh:      make(chan agentprotocol.TurnSteer, 1),
 		cancelCh:     make(chan struct{}, 1),
+		turnAckCh:    make(chan string, 1),
+		abortCh:      make(chan agentprotocol.TurnAbort, 1),
 		approvalCh:   make(chan agentprotocol.ApprovalRespond, 1),
 		userInputCh:  make(chan agentprotocol.UserInputRespond, 1),
 		toolResultCh: make(chan agentprotocol.ToolResult, 1),
@@ -53,7 +57,12 @@ func (h *testHandler) OnTurnStart(_ *agentprotocol.Envelope, data agentprotocol.
 func (h *testHandler) OnTurnSteer(_ *agentprotocol.Envelope, data agentprotocol.TurnSteer) {
 	h.steerCh <- data
 }
-func (h *testHandler) OnTurnCancel(*agentprotocol.Envelope) { h.cancelCh <- struct{}{} }
+func (h *testHandler) OnTurnCancel(*agentprotocol.Envelope)  { h.cancelCh <- struct{}{} }
+func (h *testHandler) OnTurnAck(env *agentprotocol.Envelope) { h.turnAckCh <- env.ReqID }
+func (h *testHandler) OnTurnAbort(env *agentprotocol.Envelope, data agentprotocol.TurnAbort) {
+	data.Reason = env.ReqID + ":" + data.Reason
+	h.abortCh <- data
+}
 func (h *testHandler) OnApprovalRespond(_ *agentprotocol.Envelope, data agentprotocol.ApprovalRespond) {
 	h.approvalCh <- data
 }
@@ -189,6 +198,21 @@ func TestClientHelloTurnToolsAndControlFrames(t *testing.T) {
 
 	writeServerFrame(t, serverConn, agentprotocol.NewEnvelope(agentprotocol.TypeTurnCancel))
 	waitChan(t, handler.cancelCh, "turn.cancel")
+
+	ackEnv := agentprotocol.NewEnvelope(agentprotocol.TypeTurnAck)
+	ackEnv.ReqID = "req-1"
+	writeServerFrame(t, serverConn, ackEnv)
+	if got := waitChan(t, handler.turnAckCh, "turn.ack"); got != "req-1" {
+		t.Fatalf("turn.ack reqID = %q", got)
+	}
+
+	abortEnv := agentprotocol.NewEnvelope(agentprotocol.TypeTurnAbort)
+	abortEnv.ReqID = "req-9"
+	abortEnv.WithData(&agentprotocol.TurnAbort{Reason: "gone"})
+	writeServerFrame(t, serverConn, abortEnv)
+	if got := waitChan(t, handler.abortCh, "turn.abort"); got.Reason != "req-9:gone" {
+		t.Fatalf("turn.abort = %+v", got)
+	}
 
 	apprEnv := agentprotocol.NewEnvelope(agentprotocol.TypeApprovalRespond)
 	apprEnv.WithData(&agentprotocol.ApprovalRespond{RequestID: "42", Decision: "accept"})

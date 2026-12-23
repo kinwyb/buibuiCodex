@@ -36,6 +36,8 @@ type Handler interface {
 	OnTurnStart(env *agentprotocol.Envelope, data agentprotocol.TurnStart)
 	OnTurnSteer(env *agentprotocol.Envelope, data agentprotocol.TurnSteer)
 	OnTurnCancel(env *agentprotocol.Envelope)
+	OnTurnAck(env *agentprotocol.Envelope)
+	OnTurnAbort(env *agentprotocol.Envelope, data agentprotocol.TurnAbort)
 	OnApprovalRespond(env *agentprotocol.Envelope, data agentprotocol.ApprovalRespond)
 	OnUserInputRespond(env *agentprotocol.Envelope, data agentprotocol.UserInputRespond)
 	OnToolResult(env *agentprotocol.Envelope, data agentprotocol.ToolResult)
@@ -173,6 +175,13 @@ func (c *Client) dispatch(env *agentprotocol.Envelope) {
 		}
 	case agentprotocol.TypeTurnCancel:
 		c.handler.OnTurnCancel(env)
+	case agentprotocol.TypeTurnAck:
+		c.handler.OnTurnAck(env)
+	case agentprotocol.TypeTurnAbort:
+		var data agentprotocol.TurnAbort
+		if env.DecodeData(&data) == nil {
+			c.handler.OnTurnAbort(env, data)
+		}
 	case agentprotocol.TypeApprovalRespond:
 		var data agentprotocol.ApprovalRespond
 		if env.DecodeData(&data) == nil {
@@ -214,6 +223,11 @@ func (c *Client) dispatch(env *agentprotocol.Envelope) {
 	default:
 		c.logger.Debug("ignore unknown server frame", "type", env.Type)
 	}
+}
+
+// SendEnvelope 发送一条已构造好的帧（runtime outbox 重投使用，重投时保持原 ID/Seq）。
+func (c *Client) SendEnvelope(env *agentprotocol.Envelope) error {
+	return c.writeEnvelope(env)
 }
 
 // SendTurnEvent 上报一轮对话中的归一化事件。
@@ -262,7 +276,12 @@ func (c *Client) writeEnvelope(env *agentprotocol.Envelope) error {
 		return ErrNotConnected
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(writeWait))
-	return conn.WriteMessage(websocket.TextMessage, raw)
+	if err := conn.WriteMessage(websocket.TextMessage, raw); err != nil {
+		// 半开连接写失败时主动关闭，让读循环立刻报错并进入重连，避免拖到读超时超过服务端宽限期。
+		_ = conn.Close()
+		return err
+	}
+	return nil
 }
 
 // Close 关闭连接并停止自动重连。

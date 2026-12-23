@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common"
@@ -30,9 +31,12 @@ type Registrar interface {
 //
 // 一条连接可承载多个 profile，每个 profile 对应一个 remote.Agent；
 // 同一用户新连接会顶掉旧连接（旧连接上的在途 turn 立即以错误结束）。
+// 连接断开后在宽限期内保留在途 turn：同 ClientID 重连直接复用原 state，
+// 本机重投的 turn.event / turn.completed 按 Seq 去重后续传；宽限期过期才以错误收尾。
 type Hub struct {
 	registrar Registrar
 	logger    *slog.Logger
+	grace     time.Duration
 
 	// opMu 串行化 Attach / Detach / CloseAll，避免同用户连接替换交错；
 	// 锁内不做会和 ws 读循环互相等待的 conn.Close。
@@ -45,14 +49,19 @@ type Hub struct {
 
 type connection struct {
 	id            string
+	clientID      string
 	userID        string
-	conn          Conn
+	conn          Conn // 断线宽限期内为 nil
 	agents        map[string]*Agent
 	defaultAgent  string
 	twinAgent     string
 	runnerEnabled bool
 	pending       map[string]chan *protocol.Envelope // request ID -> waiter
+	graceTimer    *time.Timer
 }
+
+// disconnectGrace 连接断开后等待本机重连的宽限期。
+const disconnectGrace = 60 * time.Second
 
 // NewHub 创建本机 agent 连接注册表。
 func NewHub(registrar Registrar, logger *slog.Logger) *Hub {
@@ -62,6 +71,7 @@ func NewHub(registrar Registrar, logger *slog.Logger) *Hub {
 	return &Hub{
 		registrar: registrar,
 		logger:    logger,
+		grace:     disconnectGrace,
 		conns:     make(map[string]*connection),
 		byUser:    make(map[string]*connection),
 	}
@@ -72,7 +82,8 @@ func AgentID(userID, profile string) string {
 	return "local:" + userID + ":" + profile
 }
 
-// Attach 完成握手：校验 hello、替换同用户旧连接、注册各 profile 的 remote.Agent。
+// Attach 完成握手：校验 hello；同 ClientID 重连复用原 state 与在途 turn，
+// 否则替换同用户旧连接并注册各 profile 的 remote.Agent。
 func (h *Hub) Attach(conn Conn, userID string, hello *protocol.Hello) (*protocol.HelloAck, error) {
 	if h == nil || conn == nil || strings.TrimSpace(userID) == "" {
 		return nil, errors.New("remote hub: conn and userID are required")
@@ -82,8 +93,62 @@ func (h *Hub) Attach(conn Conn, userID string, hello *protocol.Hello) (*protocol
 		return nil, err
 	}
 
+	h.opMu.Lock()
+	h.mu.Lock()
+	old := h.byUser[userID]
+	h.mu.Unlock()
+
+	// 同一客户端重连（含宽限期内重连、服务端尚未发现旧连接失效）：平滑换连接，不打断在途 turn。
+	if old != nil && hello.ClientID != "" && old.clientID == hello.ClientID && sameProfiles(old, userID, profiles) {
+		var oldConn Conn
+		h.mu.Lock()
+		oldConn = old.conn
+		wasOffline := old.conn == nil
+		if old.id != "" {
+			delete(h.conns, old.id)
+		}
+		if old.graceTimer != nil {
+			old.graceTimer.Stop()
+			old.graceTimer = nil
+		}
+		for requestID, waiter := range old.pending {
+			select {
+			case waiter <- nil:
+			default:
+			}
+			delete(old.pending, requestID)
+		}
+		old.id = conn.ID()
+		old.conn = conn
+		old.clientID = hello.ClientID
+		old.defaultAgent = AgentID(userID, defaultProfile)
+		old.runnerEnabled = hello.Runner != nil && hello.Runner.Enabled
+		old.twinAgent = ""
+		if twinProfile != "" {
+			old.twinAgent = AgentID(userID, twinProfile)
+		}
+		h.conns[old.id] = old
+		h.mu.Unlock()
+		for _, agent := range old.agents {
+			agent.setConn(conn)
+		}
+		// 宽限期内已注销 agent，重连后重新挂回 Manager；快速重连时 agent 仍在册。
+		if wasOffline && h.registrar != nil {
+			for _, agent := range old.agents {
+				h.registrar.RegisterRemoteAgent(agent)
+			}
+		}
+		ack := buildHelloAck(userID, old)
+		h.opMu.Unlock()
+		if oldConn != nil {
+			oldConn.Close()
+		}
+		return ack, nil
+	}
+
 	state := &connection{
 		id:            conn.ID(),
+		clientID:      hello.ClientID,
 		userID:        userID,
 		conn:          conn,
 		agents:        make(map[string]*Agent, len(profiles)),
@@ -99,11 +164,20 @@ func (h *Hub) Attach(conn Conn, userID string, hello *protocol.Hello) (*protocol
 		state.agents[id] = NewAgent(id, userID, profile, conn)
 	}
 
-	h.opMu.Lock()
-	old := h.byUser[userID]
 	h.mu.Lock()
 	h.byUser[userID] = state
 	h.conns[state.id] = state
+	var oldConn Conn
+	if old != nil {
+		oldConn = old.conn
+		if old.id != "" {
+			delete(h.conns, old.id)
+		}
+		if old.graceTimer != nil {
+			old.graceTimer.Stop()
+			old.graceTimer = nil
+		}
+	}
 	h.mu.Unlock()
 
 	// 先注销旧连接的 agent，再注册新连接的（同 profile 会得到相同 agentID）。
@@ -118,10 +192,23 @@ func (h *Hub) Attach(conn Conn, userID string, hello *protocol.Hello) (*protocol
 	ack := buildHelloAck(userID, state)
 	h.opMu.Unlock()
 
-	if old != nil && old.id != state.id && old.conn != nil {
-		old.conn.Close()
+	if oldConn != nil {
+		oldConn.Close()
 	}
 	return ack, nil
+}
+
+// sameProfiles 判断重连的 hello 与原连接的 profile 集合是否一致；变化时按新连接处理。
+func sameProfiles(state *connection, userID string, profiles []protocol.AgentProfile) bool {
+	if len(state.agents) != len(profiles) {
+		return false
+	}
+	for _, profile := range profiles {
+		if _, ok := state.agents[AgentID(userID, profile.Profile)]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func buildHelloAck(userID string, state *connection) *protocol.HelloAck {
@@ -142,7 +229,7 @@ func buildHelloAck(userID string, state *connection) *protocol.HelloAck {
 	return ack
 }
 
-// Detach 连接断开时注销该连接上的全部 agent，并让在途 turn 以错误收尾。
+// Detach 连接断开时注销该连接上的全部 agent，在途 turn 进入宽限期等待本机重连。
 func (h *Hub) Detach(connID string) {
 	if h == nil || connID == "" {
 		return
@@ -156,9 +243,6 @@ func (h *Hub) Detach(connID string) {
 		return
 	}
 	delete(h.conns, connID)
-	if h.byUser[state.userID] == state {
-		delete(h.byUser, state.userID)
-	}
 	for requestID, waiter := range state.pending {
 		select {
 		case waiter <- nil:
@@ -166,6 +250,34 @@ func (h *Hub) Detach(connID string) {
 		}
 		delete(state.pending, requestID)
 	}
+	state.conn = nil
+	if state.graceTimer != nil {
+		state.graceTimer.Stop()
+	}
+	state.graceTimer = time.AfterFunc(h.grace, func() { h.expire(state) })
+	h.mu.Unlock()
+	for _, agent := range state.agents {
+		agent.setConn(nil)
+	}
+	// 离线期间不路由新对话，agent 先从 Manager 注销；宽限期内重连会重新注册。
+	if h.registrar != nil {
+		for id := range state.agents {
+			h.registrar.UnregisterRemoteAgent(id)
+		}
+	}
+}
+
+// expire 宽限期过期仍未重连：结束在途 turn 并移除该用户的离线连接状态。
+func (h *Hub) expire(state *connection) {
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+	h.mu.Lock()
+	if h.byUser[state.userID] != state || state.conn != nil {
+		h.mu.Unlock()
+		return
+	}
+	delete(h.byUser, state.userID)
+	state.graceTimer = nil
 	h.mu.Unlock()
 	h.detachState(state, errAgentDisconnect)
 }
@@ -177,9 +289,23 @@ func (h *Hub) CloseAll() {
 	}
 	h.opMu.Lock()
 	h.mu.Lock()
-	states := make([]*connection, 0, len(h.conns))
+	seen := make(map[*connection]struct{}, len(h.conns)+len(h.byUser))
+	states := make([]*connection, 0, len(h.conns)+len(h.byUser))
 	for _, state := range h.conns {
-		states = append(states, state)
+		if _, ok := seen[state]; !ok {
+			seen[state] = struct{}{}
+			states = append(states, state)
+		}
+	}
+	for _, state := range h.byUser {
+		if _, ok := seen[state]; !ok {
+			seen[state] = struct{}{}
+			states = append(states, state)
+		}
+		if state.graceTimer != nil {
+			state.graceTimer.Stop()
+			state.graceTimer = nil
+		}
 	}
 	h.conns = make(map[string]*connection)
 	h.byUser = make(map[string]*connection)
@@ -354,7 +480,11 @@ func (h *Hub) connection(userID string) *connection {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.byUser[userID]
+	state := h.byUser[userID]
+	if state == nil || state.conn == nil {
+		return nil
+	}
+	return state
 }
 
 // normalizeHello 校验 hello 并返回规范化后的 profile、默认 profile 与数字分身 profile。

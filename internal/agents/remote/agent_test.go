@@ -337,3 +337,66 @@ func TestAgentToolCallExecutesRegisteredTool(t *testing.T) {
 	agent.onCompleted(completed)
 	<-done
 }
+
+func TestAgentSeqDedupAckAndAbortUnknownTurn(t *testing.T) {
+	conn := newFakeConn("conn-1")
+	agent := newTestRemoteAgent(conn)
+	state := newRemoteState("s-1", "req-1", "你好")
+	events := make(chan *messages.Event, 4)
+	state.EventHandler = func(ev *messages.Event) { events <- ev }
+	done := make(chan error, 1)
+	go func() { done <- agent.Prompt(context.Background(), state) }()
+	_ = conn.next(t)
+
+	ev := messages.NewEvent(messages.EventMessageDelta)
+	ev.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "在"}
+	frame := protocol.NewEnvelope(protocol.TypeTurnEvent)
+	frame.AgentID = "local:u1:codex"
+	frame.ReqID = "req-1"
+	frame.Seq = 1
+	frame.WithData(&protocol.TurnEvent{Event: ev})
+	agent.onEvent(frame)
+	agent.onEvent(frame) // 重投的重复帧
+	select {
+	case got := <-events:
+		if got.Message == nil || got.Message.Content != "在" {
+			t.Fatalf("事件 = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("未收到事件")
+	}
+	select {
+	case extra := <-events:
+		t.Fatalf("重复帧不应再次转发: %+v", extra)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	completed := protocol.NewEnvelope(protocol.TypeTurnCompleted)
+	completed.AgentID = "local:u1:codex"
+	completed.ReqID = "req-1"
+	completed.Seq = 2
+	agent.onCompleted(completed)
+	if err := <-done; err != nil {
+		t.Fatalf("Prompt error = %v", err)
+	}
+	ack := conn.next(t)
+	if ack.Type != protocol.TypeTurnAck || ack.ReqID != "req-1" {
+		t.Fatalf("turn.ack = %+v", ack)
+	}
+
+	unknown := protocol.NewEnvelope(protocol.TypeTurnEvent)
+	unknown.AgentID = "local:u1:codex"
+	unknown.ReqID = "req-old"
+	unknown.Seq = 1
+	agent.onEvent(unknown)
+	agent.onEvent(unknown)
+	abort := conn.next(t)
+	if abort.Type != protocol.TypeTurnAbort || abort.ReqID != "req-old" {
+		t.Fatalf("turn.abort = %+v", abort)
+	}
+	select {
+	case extra := <-conn.notify:
+		t.Fatalf("同一未知 reqID 只应回一次 turn.abort: %+v", extra)
+	case <-time.After(50 * time.Millisecond):
+	}
+}

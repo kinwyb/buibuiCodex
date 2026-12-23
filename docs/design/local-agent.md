@@ -49,7 +49,8 @@ Status: Final (已定稿)
 ## Non-Goals / 非目标
 
 - 不在服务器保留 twin-runner 兜底（已决定整套本机运行）。
-- 不做跨连接的在途 turn 续跑（重连后靠 `thread_id` 续下一轮）。
+- 不做本机进程重启后的在途 turn 续跑（进程退出即丢本地执行上下文，重连后靠 `thread_id` 续下一轮）；
+  短时网络断线由服务端 60s 宽限期 + 本机 outbox 重投续上，见下文「断线宽限期与 outbox 重投」。
 - 不做 Web 浏览/操作本机任意文件系统。
 - 不做同一用户多设备并存调度（后连顶前）。
 - 不为数字分身签发服务端 token。
@@ -117,13 +118,22 @@ Status: Final (已定稿)
 
 `internal/agents/remote` 为每个本地 profile 创建一个 `remote.Agent`（实现 `common.IAgent`），共用同一条连接：
 
-- `Prompt(ctx, state)`：发送 `turn.start`，阻塞到 `turn.completed`、上下文取消或连接断开；断线立即返回错误，由 Manager 发布 error 终态。
+- `Prompt(ctx, state)`：发送 `turn.start`，阻塞到 `turn.completed` 或上下文取消；连接断开后进入宽限期，宽限期内同 `ClientID` 重连继续收尾，过期或异客户端顶替才返回错误并由 Manager 发布 error 终态。
 - 并发：连接内维护 `agentID` + `reqID → state` 与 `requestID → state`，支持同一连接多会话、多 profile 并发。
 - `Approve / AnswerUserInput`：按 `approvalID / requestID` 找到发起请求的 state，回发对应帧。
 - `Steer / Cancel`：按 `sessionID` 找到当前运行 `reqID`，回发 `turn.steer / turn.cancel`；profile 未声明该能力时返回明确错误。
 - `Skills`：返回 `hello` 中该 profile 上报的本地技能列表。
 - `SetRawEventHandler`：可上报原始事件（供全量落库扩展使用），无原始协议时可不发。
 - 不实现 `InspectTurn / ReadTurnSnapshot`（`ext.TurnInspector` 为可选接口，恢复扫描自动跳过）；`WorkSpace()` 返回空串跳过服务端历史摘要。
+
+#### 断线宽限期与 outbox 重投
+
+- 本机 hello 携带 `clientID`（进程内生成，重连不变）。服务端连接断开后保留 `connection` 与 `remote.Agent` 60s：
+  宽限期内同 `clientID` 且 profile 集合一致的重连复用原 agent 与在途 turn；期间 `agent.list` / 默认 agent / 数字分身 runner 视为离线。
+- 同步新增 `turn.ack`（本轮收尾，本机释放缓存）与 `turn.abort`（服务端已无此轮，本机停止执行并释放缓存）；
+  `turn.event` / `turn.completed` 信封带 `seq`（从 1 递增），服务端只接受下一序号，重复/乱序帧忽略等本机重投。
+- 本机 `runtime` 在内存中为每轮保留 outbox：断线不取消在途 turn；等待中的 `tool.call` 仍立即失败（避免界面动作重复执行）；
+  重连 `hello.ack` 后从首帧重投，直到收到 `turn.ack` / `turn.abort`。进程退出不做 outbox 落盘。
 
 ### 服务端编排
 

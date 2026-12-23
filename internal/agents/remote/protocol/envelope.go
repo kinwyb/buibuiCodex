@@ -36,6 +36,10 @@ const (
 	// turn 生命周期（本机 → 服务端）
 	TypeTurnEvent     Type = "turn.event"
 	TypeTurnCompleted Type = "turn.completed"
+	// turn 重投确认（服务端 → 本机）：本轮已收尾，可丢弃本机 outbox；
+	// turn.abort 表示服务端已无此轮（宽限期过期/服务重启），本机应停止本地执行。
+	TypeTurnAck   Type = "turn.ack"
+	TypeTurnAbort Type = "turn.abort"
 
 	// 反向工具调用：本机调服务端 ui_* 工具
 	TypeToolCall   Type = "tool.call"
@@ -69,6 +73,8 @@ type Envelope struct {
 	AgentID string `json:"agentID,omitempty"`
 	// ReqID 一轮对话的唯一标识，对齐 AgentMessage.ReqID
 	ReqID string `json:"reqID,omitempty"`
+	// Seq 本轮出站帧序号（turn.event / turn.completed，从 1 递增），用于重连重投去重
+	Seq int64 `json:"seq,omitempty"`
 	// TS 毫秒时间戳
 	TS int64 `json:"ts,omitempty"`
 	// Data 具体载荷，按 Type 解释
@@ -105,6 +111,11 @@ func (e *Envelope) DecodeData(out any) error {
 		return nil
 	}
 	return json.Unmarshal(e.Data, out)
+}
+
+// NewClientID 生成本机实例标识：同进程重连保持不变，用于服务端识别同一客户端并复用连接状态。
+func NewClientID() string {
+	return uuid.NewString()
 }
 
 // Encode 序列化整条帧。

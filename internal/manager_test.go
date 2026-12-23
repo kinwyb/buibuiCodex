@@ -779,3 +779,25 @@ func TestManagerRegisterRemoteAgentAttachesUITools(t *testing.T) {
 		t.Fatal("远程 agent 注销后仍可查到")
 	}
 }
+
+func TestManagerRegisterRemoteAgentReattachDoesNotDuplicateUITools(t *testing.T) {
+	m, _ := newTestManager(t)
+	defer m.Stop()
+
+	agent := remote.NewAgent("local:u1:codex", "u1", agentprotocol.AgentProfile{
+		Profile: "codex",
+		Name:    "本机 Codex",
+	}, nopAgentConn{id: "conn-1"})
+	m.RegisterRemoteAgent(agent)
+	first := len(agent.ToolDefinitions())
+
+	// 断线宽限期重连：同一 Agent 注销后重新注册，界面工具不应重复追加
+	m.UnregisterRemoteAgent("local:u1:codex")
+	m.RegisterRemoteAgent(agent)
+	if got := len(agent.ToolDefinitions()); got != first {
+		t.Fatalf("重新注册后工具数量 = %d, want %d", got, first)
+	}
+	if _, ok := m.Agents().GetAgent("local:u1:codex"); !ok {
+		t.Fatal("重新注册后远程 agent 应可查到")
+	}
+}

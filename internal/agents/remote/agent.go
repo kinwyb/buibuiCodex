@@ -35,6 +35,19 @@ type activeTurn struct {
 	state     *common.AgentMessage
 	done      chan error
 	once      sync.Once
+	lastSeq   int64 // 已应用的最大出站帧序号，重连重投时用于去重
+}
+
+// acceptSeq 只接受紧接的下一帧（seq<=0 视为未携带序号的兼容帧），重复或乱序帧丢弃等本机重投。
+func (t *activeTurn) acceptSeq(seq int64) bool {
+	if seq <= 0 {
+		return true
+	}
+	if seq != t.lastSeq+1 {
+		return false
+	}
+	t.lastSeq = seq
+	return true
 }
 
 // Agent 是一条本机连接上的一个 agent profile，实现 common.IAgent。
@@ -53,6 +66,7 @@ type Agent struct {
 	sessions  map[string]string      // sessionID -> reqID
 	approvals map[string]*activeTurn // approvalID -> turn
 	inputs    map[string]*activeTurn // user_input requestID -> turn
+	aborted   map[string]struct{}    // 已回复过 turn.abort 的 reqID，避免重投帧反复回帧
 
 	toolsMu sync.RWMutex
 	tools   *tools.Registry
@@ -75,8 +89,18 @@ func NewAgent(id, userID string, profile protocol.AgentProfile, conn Conn) *Agen
 		sessions:  make(map[string]string),
 		approvals: make(map[string]*activeTurn),
 		inputs:    make(map[string]*activeTurn),
+		aborted:   make(map[string]struct{}),
 		tools:     tools.NewRegistry(),
 	}
+}
+
+// setConn 断线重连时把连接切到新 socket（在途 turn 保持不变）。
+func (a *Agent) setConn(conn Conn) {
+	a.mu.Lock()
+	if !a.closed {
+		a.conn = conn
+	}
+	a.mu.Unlock()
 }
 
 // Profile 返回该 agent 对应的本机 profile 标识。
@@ -170,14 +194,15 @@ func (a *Agent) send(env *protocol.Envelope) error {
 	}
 	a.mu.Lock()
 	closed := a.closed
+	conn := a.conn
 	a.mu.Unlock()
 	if closed {
 		return errAgentStopped
 	}
-	if a.conn == nil {
-		return errors.New("remote agent connection is nil")
+	if conn == nil {
+		return errAgentDisconnect
 	}
-	return a.conn.Send(env)
+	return conn.Send(env)
 }
 
 // Prompt 在本机执行一轮对话：下发 turn.start，等待 turn.completed。
@@ -398,10 +423,14 @@ func (t *activeTurn) finish(err error) {
 func (a *Agent) onEvent(env *protocol.Envelope) {
 	turn := a.turnByReq(env.ReqID)
 	if turn == nil {
+		a.abortUnknownTurn(env)
 		return
 	}
 	var data protocol.TurnEvent
 	if err := env.DecodeData(&data); err != nil || data.Event == nil {
+		return
+	}
+	if !turn.acceptSeq(env.Seq) {
 		return
 	}
 	in := data.Event
@@ -455,12 +484,17 @@ func (a *Agent) trackRequest(turn *activeTurn, ev *messages.Event) {
 func (a *Agent) onCompleted(env *protocol.Envelope) {
 	turn := a.turnByReq(env.ReqID)
 	if turn == nil {
+		a.abortUnknownTurn(env)
+		return
+	}
+	if !turn.acceptSeq(env.Seq) {
 		return
 	}
 	var data protocol.TurnCompleted
 	if err := env.DecodeData(&data); err != nil {
 		a.removeTurn(turn)
 		turn.finish(err)
+		a.sendTurnAck(env.ReqID)
 		return
 	}
 	var err error
@@ -469,6 +503,35 @@ func (a *Agent) onCompleted(env *protocol.Envelope) {
 	}
 	a.removeTurn(turn)
 	turn.finish(err)
+	a.sendTurnAck(env.ReqID)
+}
+
+// sendTurnAck 确认本轮已收尾，本机据此释放该轮 outbox。
+func (a *Agent) sendTurnAck(reqID string) {
+	env := protocol.NewEnvelope(protocol.TypeTurnAck)
+	env.AgentID = a.id
+	env.ReqID = reqID
+	_ = a.send(env)
+}
+
+// abortUnknownTurn 收到服务端已不存在的 reqID（宽限期过期或服务重启）时回 turn.abort，
+// 让本机停止继续执行并丢弃该轮 outbox。
+func (a *Agent) abortUnknownTurn(env *protocol.Envelope) {
+	if env == nil || env.ReqID == "" {
+		return
+	}
+	a.mu.Lock()
+	if _, seen := a.aborted[env.ReqID]; seen {
+		a.mu.Unlock()
+		return
+	}
+	a.aborted[env.ReqID] = struct{}{}
+	a.mu.Unlock()
+	reply := protocol.NewEnvelope(protocol.TypeTurnAbort)
+	reply.AgentID = a.id
+	reply.ReqID = env.ReqID
+	reply.WithData(&protocol.TurnAbort{Reason: "turn not found"})
+	_ = a.send(reply)
 }
 
 // onToolCall 执行本机发起的反向工具调用，并把结果回传。

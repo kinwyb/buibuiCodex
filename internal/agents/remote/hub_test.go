@@ -278,6 +278,145 @@ func TestHubDisconnectFailsPendingExecutorSessions(t *testing.T) {
 	}
 }
 
+func TestHubKeepsTurnInGraceAndResumesOnReconnect(t *testing.T) {
+	reg := &fakeRegistrar{}
+	hub := NewHub(reg, nil)
+	hub.grace = time.Minute
+	hello := testHello()
+	hello.ClientID = "client-1"
+	conn1 := newFakeConn("conn-1")
+	if _, err := hub.Attach(conn1, "u1", hello); err != nil {
+		t.Fatal(err)
+	}
+	agent := hub.connection("u1").agents["local:u1:codex"]
+	state := newRemoteState("s-1", "req-1", "你好")
+	events := make(chan *messages.Event, 4)
+	state.EventHandler = func(ev *messages.Event) { events <- ev }
+	done := make(chan error, 1)
+	go func() { done <- agent.Prompt(context.Background(), state) }()
+	_ = conn1.next(t) // turn.start
+
+	ev1 := messages.NewEvent(messages.EventMessageDelta)
+	ev1.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "在"}
+	first := protocol.NewEnvelope(protocol.TypeTurnEvent)
+	first.AgentID = "local:u1:codex"
+	first.ReqID = "req-1"
+	first.Seq = 1
+	first.WithData(&protocol.TurnEvent{Event: ev1})
+	hub.HandleFrame("conn-1", first)
+	if got := <-events; got.Message == nil || got.Message.Content != "在" {
+		t.Fatalf("事件 = %+v", got)
+	}
+
+	// 断线：宽限期内保留 turn，但不对外提供该 agent
+	hub.Detach("conn-1")
+	if hub.DefaultAgentID("u1") != "" || hub.RunnerAvailable("u1") {
+		t.Fatal("断线宽限期内不应继续对外提供本机 agent")
+	}
+
+	// 同 ClientID 重连：复用原 agent 实例，重投的重复帧被忽略，新帧继续转发
+	conn2 := newFakeConn("conn-2")
+	if _, err := hub.Attach(conn2, "u1", hello); err != nil {
+		t.Fatal(err)
+	}
+	if got := hub.connection("u1").agents["local:u1:codex"]; got != agent {
+		t.Fatal("同 ClientID 重连应复用原 remote.Agent 实例")
+	}
+	if hub.DefaultAgentID("u1") != "local:u1:codex" || !hub.RunnerAvailable("u1") {
+		t.Fatal("重连后本机 agent 应恢复可用")
+	}
+	hub.HandleFrame("conn-2", first) // 重投的重复帧
+	ev2 := messages.NewEvent(messages.EventMessageDelta)
+	ev2.Message = &messages.Message{Role: messages.RoleAssistant, IsDetla: true, Content: "线"}
+	second := protocol.NewEnvelope(protocol.TypeTurnEvent)
+	second.AgentID = "local:u1:codex"
+	second.ReqID = "req-1"
+	second.Seq = 2
+	second.WithData(&protocol.TurnEvent{Event: ev2})
+	hub.HandleFrame("conn-2", second)
+	if got := <-events; got.Message == nil || got.Message.Content != "线" {
+		t.Fatalf("重连后新事件 = %+v", got)
+	}
+	select {
+	case extra := <-events:
+		t.Fatalf("重复帧不应再次转发: %+v", extra)
+	default:
+	}
+
+	completed := protocol.NewEnvelope(protocol.TypeTurnCompleted)
+	completed.AgentID = "local:u1:codex"
+	completed.ReqID = "req-1"
+	completed.Seq = 3
+	hub.HandleFrame("conn-2", completed)
+	if err := <-done; err != nil {
+		t.Fatalf("Prompt error = %v", err)
+	}
+	ack := conn2.next(t)
+	if ack.Type != protocol.TypeTurnAck || ack.ReqID != "req-1" {
+		t.Fatalf("turn.ack = %+v", ack)
+	}
+}
+
+func TestHubExpiresTurnAfterGrace(t *testing.T) {
+	hub := NewHub(&fakeRegistrar{}, nil)
+	hub.grace = 30 * time.Millisecond
+	hello := testHello()
+	hello.ClientID = "client-1"
+	conn := newFakeConn("conn-1")
+	if _, err := hub.Attach(conn, "u1", hello); err != nil {
+		t.Fatal(err)
+	}
+	agent := hub.connection("u1").agents["local:u1:codex"]
+	state := newRemoteState("s-1", "req-1", "你好")
+	state.EventHandler = func(*messages.Event) {}
+	done := make(chan error, 1)
+	go func() { done <- agent.Prompt(context.Background(), state) }()
+	_ = conn.next(t)
+
+	hub.Detach("conn-1")
+	select {
+	case err := <-done:
+		if !errors.Is(err, errAgentDisconnect) {
+			t.Fatalf("宽限过期 Prompt error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("宽限过期后 Prompt 未结束")
+	}
+	if hub.DefaultAgentID("u1") != "" {
+		t.Fatal("宽限过期后不应保留连接状态")
+	}
+}
+
+func TestHubReplacesConnectionWithDifferentClientID(t *testing.T) {
+	hub := NewHub(&fakeRegistrar{}, nil)
+	hello1 := testHello()
+	hello1.ClientID = "client-1"
+	conn1 := newFakeConn("conn-1")
+	if _, err := hub.Attach(conn1, "u1", hello1); err != nil {
+		t.Fatal(err)
+	}
+	agent := hub.connection("u1").agents["local:u1:codex"]
+	state := newRemoteState("s-1", "req-1", "你好")
+	state.EventHandler = func(*messages.Event) {}
+	done := make(chan error, 1)
+	go func() { done <- agent.Prompt(context.Background(), state) }()
+	_ = conn1.next(t)
+
+	hello2 := testHello()
+	hello2.ClientID = "client-2"
+	if _, err := hub.Attach(newFakeConn("conn-2"), "u1", hello2); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errAgentReplaced) {
+			t.Fatalf("异 ClientID 顶替 Prompt error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("异 ClientID 顶替后旧 turn 未失败")
+	}
+}
+
 // managerRegistrar 把本机 agent 注册进真实的 agents.Manager，验证端到端调度。
 type managerRegistrar struct {
 	mgr *agents.Manager

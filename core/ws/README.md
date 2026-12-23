@@ -668,6 +668,8 @@ WebSocket 可作为 `internal/delegation.Bus` 的 `web` 执行器；总开关在
 - 鉴权与浏览器相同（`Authenticator`，token → userID）；一个用户只保留一条连接，新连接顶掉旧连接。
 - 连接建立后第一帧必须是 `hello`，上报 1..N 个 profile（codex / claude / 自定义）与 runner 开关；
   服务端为每个 profile 分配 `local:<userID>:<profile>`，并把可用的服务端工具定义随 `hello.ack` 下发。
+- 断线后在宽限期（60s）内保留在途 turn：hello 带 `clientID`，同 `clientID` 重连复用原 agent 并在 `hello.ack` 后继续收 `turn.event / turn.completed`；
+  信封 `seq` 从 1 递增用于重投去重，服务端收尾后回 `turn.ack`，宽限期过期或服务端已无该轮时回 `turn.abort`。
 - `turn.start / turn.steer / turn.cancel / approval.respond / user_input.respond` 下行，
   `turn.event / turn.completed / tool.call` 上行；语义对齐 `messages.Event`，不透传 codex JSON-RPC。
 - 本机 agent 通过 `tool.call` 调服务端 `ui_observe / ui_act / ui_navigate`，审批与页面桥仍在服务端。
