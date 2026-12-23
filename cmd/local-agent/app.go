@@ -394,7 +394,7 @@ func validateTwinSettings(cfg settings.Settings) error {
 	}
 	parsed, err := url.Parse(frontend)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return errors.New("数字分身前端地址需形如 http://127.0.0.1:5173")
+		return errors.New("数字分身前端地址需形如 http://localhost:5173")
 	}
 	return nil
 }

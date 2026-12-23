@@ -392,7 +392,7 @@ func configurePage(ctx context.Context, page *rod.Page, opts pageOptions) error 
 	navCtx, cancel := context.WithTimeout(ctx, navigateTimeout)
 	defer cancel()
 	if err := page.Context(navCtx).Navigate(opts.FrontendURL); err != nil {
-		return fmt.Errorf("打开数字分身前端失败: %w", err)
+		return fmt.Errorf("打开数字分身前端失败（%s）: %w", opts.FrontendURL, err)
 	}
 	return nil
 }

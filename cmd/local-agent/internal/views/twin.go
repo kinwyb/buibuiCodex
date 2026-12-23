@@ -39,7 +39,7 @@ func renderTwinPage(c *ui.Context, s MainState, actions MainActions) {
 				})
 				ui.Field(c, "前端地址", func() {
 					ui.TextInput(c, &cfg.FrontendURL).
-						Placeholder("bodaWay 页面地址，如 http://127.0.0.1:5173")
+						Placeholder("bodaWay 页面地址，如 http://localhost:5173")
 				})
 				ui.Field(c, "浏览器路径", func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
