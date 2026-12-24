@@ -45,6 +45,12 @@ type Handler interface {
 	OnExecutorClose(env *agentprotocol.Envelope, data agentprotocol.ExecutorClose)
 	// OnExecutorSessions 返回本机当前页面执行器列表（P2 阶段无 runner，返回空）。
 	OnExecutorSessions() []agentprotocol.ExecutorSession
+	// OnFilesList 列出本机工作区目录。
+	OnFilesList(env *agentprotocol.Envelope, data agentprotocol.FilesListRequest) agentprotocol.FilesListResult
+	// OnFilesStat 查询本机工作区路径元信息。
+	OnFilesStat(env *agentprotocol.Envelope, data agentprotocol.FilesStatRequest) agentprotocol.FilesStatResult
+	// OnFilesRead 读取本机工作区文件并上传到服务端 filestore。
+	OnFilesRead(env *agentprotocol.Envelope, data agentprotocol.FilesReadRequest) agentprotocol.FilesReadResult
 	// OnDisconnected 连接断开（将自动重连）。
 	OnDisconnected(err error)
 }
@@ -212,6 +218,42 @@ func (c *Client) dispatch(env *agentprotocol.Envelope) {
 		resp.ReplyTo = env.ID
 		resp.WithData(&agentprotocol.ExecutorSessionsResult{Sessions: c.handler.OnExecutorSessions()})
 		_ = c.writeEnvelope(resp)
+	case agentprotocol.TypeFilesList:
+		var data agentprotocol.FilesListRequest
+		if err := env.DecodeData(&data); err != nil {
+			c.replyFile(env, agentprotocol.TypeFilesListResult, &agentprotocol.FilesListResult{
+				Error: &agentprotocol.FileError{Code: agentprotocol.FileErrInternal, Message: err.Error()},
+			})
+			return
+		}
+		go func() {
+			res := c.handler.OnFilesList(env, data)
+			c.replyFile(env, agentprotocol.TypeFilesListResult, &res)
+		}()
+	case agentprotocol.TypeFilesStat:
+		var data agentprotocol.FilesStatRequest
+		if err := env.DecodeData(&data); err != nil {
+			c.replyFile(env, agentprotocol.TypeFilesStatResult, &agentprotocol.FilesStatResult{
+				Error: &agentprotocol.FileError{Code: agentprotocol.FileErrInternal, Message: err.Error()},
+			})
+			return
+		}
+		go func() {
+			res := c.handler.OnFilesStat(env, data)
+			c.replyFile(env, agentprotocol.TypeFilesStatResult, &res)
+		}()
+	case agentprotocol.TypeFilesRead:
+		var data agentprotocol.FilesReadRequest
+		if err := env.DecodeData(&data); err != nil {
+			c.replyFile(env, agentprotocol.TypeFilesReadResult, &agentprotocol.FilesReadResult{
+				Error: &agentprotocol.FileError{Code: agentprotocol.FileErrInternal, Message: err.Error()},
+			})
+			return
+		}
+		go func() {
+			res := c.handler.OnFilesRead(env, data)
+			c.replyFile(env, agentprotocol.TypeFilesReadResult, &res)
+		}()
 	case agentprotocol.TypePing:
 		pong := agentprotocol.NewEnvelope(agentprotocol.TypePong)
 		pong.ReplyTo = env.ID
@@ -222,6 +264,16 @@ func (c *Client) dispatch(env *agentprotocol.Envelope) {
 		c.logger.Warn("server rejected frame", "code", data.Code, "message", data.Message)
 	default:
 		c.logger.Debug("ignore unknown server frame", "type", env.Type)
+	}
+}
+
+func (c *Client) replyFile(req *agentprotocol.Envelope, typ agentprotocol.Type, data any) {
+	resp := agentprotocol.NewEnvelope(typ)
+	resp.ReplyTo = req.ID
+	resp.AgentID = req.AgentID
+	resp.WithData(data)
+	if err := c.writeEnvelope(resp); err != nil {
+		c.logger.Debug("send file result failed", "type", typ, "error", err)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 var (
@@ -359,7 +360,10 @@ func (h *Hub) HandleFrame(connID string, env *protocol.Envelope) {
 		if agent := state.agents[env.AgentID]; agent != nil {
 			agent.onToolCall(env)
 		}
-	case protocol.TypeExecutorSessionsResult:
+	case protocol.TypeExecutorSessionsResult,
+		protocol.TypeFilesListResult,
+		protocol.TypeFilesStatResult,
+		protocol.TypeFilesReadResult:
 		h.deliver(state, env)
 	case protocol.TypePing:
 		reply := protocol.NewEnvelope(protocol.TypePong)
@@ -486,6 +490,129 @@ func (h *Hub) ExecutorSessions(ctx context.Context, userID string) ([]protocol.E
 		h.mu.Unlock()
 		return nil, ctx.Err()
 	}
+}
+
+// AgentFileCapable 判断指定用户的本机 agent 是否在线且支持工作区文件浏览。
+func (h *Hub) AgentFileCapable(userID, agentID string) bool {
+	if h == nil || userID == "" || agentID == "" {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	state := h.byUser[userID]
+	if state == nil || state.conn == nil {
+		return false
+	}
+	agent := state.agents[agentID]
+	return agent != nil && agent.supports(protocol.CapFiles)
+}
+
+// AgentFileList 通过本机 agent 列出工作区目录。
+func (h *Hub) AgentFileList(ctx context.Context, userID, agentID, path string) ([]files.Root, []files.Entry, error) {
+	var res protocol.FilesListResult
+	if err := h.callFile(ctx, userID, agentID, protocol.TypeFilesList, &protocol.FilesListRequest{Path: path}, &res); err != nil {
+		return nil, nil, err
+	}
+	if res.Error != nil {
+		return res.Roots, nil, fileError(res.Error)
+	}
+	return res.Roots, res.Items, nil
+}
+
+// AgentFileStat 通过本机 agent 查询工作区路径元信息。
+func (h *Hub) AgentFileStat(ctx context.Context, userID, agentID, path string) (files.Entry, error) {
+	var res protocol.FilesStatResult
+	if err := h.callFile(ctx, userID, agentID, protocol.TypeFilesStat, &protocol.FilesStatRequest{Path: path}, &res); err != nil {
+		return files.Entry{}, err
+	}
+	if res.Error != nil {
+		return files.Entry{}, fileError(res.Error)
+	}
+	if res.Entry == nil {
+		return files.Entry{}, errors.New("remote agent 返回空文件元信息")
+	}
+	return *res.Entry, nil
+}
+
+// AgentFileRead 让本机 agent 读取文件并上传到服务端 filestore，返回元信息与 fileID。
+func (h *Hub) AgentFileRead(ctx context.Context, userID, agentID, path string) (files.Entry, string, error) {
+	var res protocol.FilesReadResult
+	if err := h.callFile(ctx, userID, agentID, protocol.TypeFilesRead, &protocol.FilesReadRequest{Path: path}, &res); err != nil {
+		return files.Entry{}, "", err
+	}
+	if res.Error != nil {
+		return files.Entry{}, "", fileError(res.Error)
+	}
+	if res.Entry == nil {
+		return files.Entry{}, "", errors.New("remote agent 返回空文件元信息")
+	}
+	return *res.Entry, res.FileID, nil
+}
+
+func (h *Hub) callFile(ctx context.Context, userID, agentID string, typ protocol.Type, req, out any) error {
+	h.mu.Lock()
+	state := h.byUser[userID]
+	if state == nil || state.conn == nil {
+		h.mu.Unlock()
+		return ErrNotConnected
+	}
+	agent := state.agents[agentID]
+	if agent == nil || !agent.supports(protocol.CapFiles) {
+		h.mu.Unlock()
+		return ErrNotConnected
+	}
+	env := protocol.NewEnvelope(typ)
+	env.AgentID = agentID
+	env.WithData(req)
+	waiter := make(chan *protocol.Envelope, 1)
+	state.pending[env.ID] = waiter
+	h.mu.Unlock()
+
+	if err := h.send(state, env); err != nil {
+		h.mu.Lock()
+		delete(state.pending, env.ID)
+		h.mu.Unlock()
+		return err
+	}
+
+	select {
+	case resp := <-waiter:
+		if resp == nil {
+			return ErrNotConnected
+		}
+		return resp.DecodeData(out)
+	case <-ctx.Done():
+		h.mu.Lock()
+		delete(state.pending, env.ID)
+		h.mu.Unlock()
+		return ctx.Err()
+	}
+}
+
+func fileError(err *protocol.FileError) error {
+	if err == nil {
+		return nil
+	}
+	switch err.Code {
+	case protocol.FileErrNotFound:
+		return files.ErrNotFound
+	case protocol.FileErrOutOfScope:
+		return files.ErrOutOfScope
+	case protocol.FileErrNotAbsolute:
+		return files.ErrNotAbsolute
+	case protocol.FileErrIsDirectory:
+		return files.ErrIsDir
+	case protocol.FileErrNotDirectory:
+		return files.ErrNotDir
+	case protocol.FileErrTooLarge:
+		return files.ErrTooLarge
+	case protocol.FileErrRootProtected:
+		return files.ErrRootProtected
+	}
+	if err.Message != "" {
+		return errors.New(err.Message)
+	}
+	return errors.New("remote agent 文件操作失败")
 }
 
 func (h *Hub) connection(userID string) *connection {

@@ -51,6 +51,15 @@ const (
 	TypeExecutorSessions       Type = "executor.sessions"
 	TypeExecutorSessionsResult Type = "executor.sessions.result"
 
+	// 本机工作区文件浏览（服务端 → 本机）
+	TypeFilesList Type = "files.list"
+	TypeFilesStat Type = "files.stat"
+	TypeFilesRead Type = "files.read"
+	// 本机工作区文件浏览结果（本机 → 服务端）
+	TypeFilesListResult Type = "files.list.result"
+	TypeFilesStatResult Type = "files.stat.result"
+	TypeFilesReadResult Type = "files.read.result"
+
 	// 心跳与错误
 	TypePing  Type = "ping"
 	TypePong  Type = "pong"

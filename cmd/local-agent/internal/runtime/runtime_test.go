@@ -2,10 +2,13 @@ package runtime
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -485,6 +488,100 @@ func TestRuntimeRunsTwinExecutorFrames(t *testing.T) {
 		defer fake.mu.Unlock()
 		return fake.closes >= 1
 	})
+}
+
+func TestRuntimeLocalFilesBrowseAndRead(t *testing.T) {
+	workDir := t.TempDir()
+	filesDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(workDir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "empty.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var uploadedName, uploadedContent string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws/agent/files" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		file, header, err := r.FormFile("file")
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		defer file.Close()
+		data, _ := io.ReadAll(file)
+		uploadedName = header.Filename
+		uploadedContent = string(data)
+		_, _ = fmt.Fprintf(w, `{"items":[{"id":"file-1","name":%q,"size":%d,"url":"/ws/files/file-1"}]}`, header.Filename, len(data))
+	}))
+	defer server.Close()
+
+	p := settings.Profile{ID: "codex", Name: "本机 Codex", Driver: "codex", Enabled: true, WorkDir: workDir}
+	rt := New(Options{
+		BaseURL:  server.URL,
+		Token:    "tk-1",
+		UserID:   "u1",
+		Settings: settings.Settings{DefaultProfile: "codex", Profiles: []settings.Profile{p}},
+		FilesDir: filesDir,
+	})
+	rt.profiles["codex"] = driverEntry{profile: p, drv: &fakeDriver{}}
+	rt.OnHelloAck(&agentprotocol.HelloAck{Agents: []agentprotocol.AgentBinding{{Profile: "codex", AgentID: "local:u1:codex"}}})
+	env := &agentprotocol.Envelope{AgentID: "local:u1:codex"}
+
+	list := rt.OnFilesList(env, agentprotocol.FilesListRequest{Path: "/workspace"})
+	if list.Error != nil || list.Path != "/workspace" || len(list.Roots) != 2 {
+		t.Fatalf("FilesList = %+v", list)
+	}
+	foundFile, foundDir := false, false
+	for _, item := range list.Items {
+		switch item.Name {
+		case "a.txt":
+			foundFile = true
+		case "docs":
+			foundDir = item.IsDir
+		}
+	}
+	if !foundFile || !foundDir {
+		t.Fatalf("目录项 = %+v", list.Items)
+	}
+
+	tmpEmpty := rt.OnFilesList(env, agentprotocol.FilesListRequest{Path: "/tmp"})
+	if tmpEmpty.Error != nil || len(tmpEmpty.Roots) != 2 || tmpEmpty.Items == nil || len(tmpEmpty.Items) != 0 {
+		t.Fatalf("空 tmp 目录应返回非 nil 空数组，实际 %+v", tmpEmpty)
+	}
+
+	stat := rt.OnFilesStat(env, agentprotocol.FilesStatRequest{Path: "/workspace/a.txt"})
+	if stat.Error != nil || stat.Entry == nil || stat.Entry.Size != 5 {
+		t.Fatalf("FilesStat = %+v", stat)
+	}
+
+	read := rt.OnFilesRead(env, agentprotocol.FilesReadRequest{Path: "/workspace/a.txt"})
+	if read.Error != nil || read.FileID != "file-1" || read.Entry == nil || read.Entry.Name != "a.txt" {
+		t.Fatalf("FilesRead = %+v", read)
+	}
+	if uploadedName != "a.txt" || uploadedContent != "hello" {
+		t.Fatalf("上传内容 = name %q content %q", uploadedName, uploadedContent)
+	}
+
+	empty := rt.OnFilesRead(env, agentprotocol.FilesReadRequest{Path: "/workspace/empty.txt"})
+	if empty.Error != nil || empty.FileID != "" || empty.Entry == nil || empty.Entry.Size != 0 {
+		t.Fatalf("空文件读取 = %+v", empty)
+	}
+
+	outside := rt.OnFilesList(env, agentprotocol.FilesListRequest{Path: "/etc"})
+	if outside.Error == nil || outside.Error.Code != agentprotocol.FileErrOutOfScope {
+		t.Fatalf("越界访问应拒绝，实际 %+v", outside)
+	}
 }
 
 func TestConnectRequiresFrontendURLWhenRunnerEnabled(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/cmd/local-agent/internal/settings"
 	agentprotocol "github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 const (
@@ -645,6 +647,110 @@ func (r *Runtime) OnExecutorSessions() []agentprotocol.ExecutorSession {
 		})
 	}
 	return out
+}
+
+// OnFilesList 列出本机 profile 工作目录（容器路径 /workspace、/tmp）。
+func (r *Runtime) OnFilesList(env *agentprotocol.Envelope, data agentprotocol.FilesListRequest) agentprotocol.FilesListResult {
+	fs, err := r.agentFileFS(env)
+	if err != nil {
+		return agentprotocol.FilesListResult{Error: fileWireError(err)}
+	}
+	roots := fs.Roots()
+	dir := strings.TrimSpace(data.Path)
+	if dir == "" && len(roots) > 0 {
+		dir = roots[0].Container
+	}
+	cleaned := path.Clean(dir)
+	items, err := fs.List(cleaned)
+	if err != nil {
+		return agentprotocol.FilesListResult{Roots: roots, Path: cleaned, Error: fileWireError(err)}
+	}
+	return agentprotocol.FilesListResult{Roots: roots, Path: cleaned, Items: items}
+}
+
+// OnFilesStat 查询本机 profile 工作目录中的路径元信息。
+func (r *Runtime) OnFilesStat(env *agentprotocol.Envelope, data agentprotocol.FilesStatRequest) agentprotocol.FilesStatResult {
+	fs, err := r.agentFileFS(env)
+	if err != nil {
+		return agentprotocol.FilesStatResult{Error: fileWireError(err)}
+	}
+	entry, err := fs.Stat(data.Path)
+	if err != nil {
+		return agentprotocol.FilesStatResult{Error: fileWireError(err)}
+	}
+	return agentprotocol.FilesStatResult{Entry: &entry}
+}
+
+// OnFilesRead 打开本机文件并上传到服务端 filestore，只回传 fileID。
+func (r *Runtime) OnFilesRead(env *agentprotocol.Envelope, data agentprotocol.FilesReadRequest) agentprotocol.FilesReadResult {
+	fs, err := r.agentFileFS(env)
+	if err != nil {
+		return agentprotocol.FilesReadResult{Error: fileWireError(err)}
+	}
+	file, entry, err := fs.Open(data.Path)
+	if err != nil {
+		return agentprotocol.FilesReadResult{Error: fileWireError(err)}
+	}
+	defer file.Close()
+
+	// 空文件无法上传到 filestore（它会拒绝 0 字节），服务端会按空内容返回。
+	if entry.Size == 0 {
+		return agentprotocol.FilesReadResult{Entry: &entry}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), fileTimeout)
+	defer cancel()
+	uploaded, err := r.api.UploadFile(ctx, r.opts.Token, entry.Name, file)
+	if err != nil {
+		return agentprotocol.FilesReadResult{Entry: &entry, Error: fileWireError(err)}
+	}
+	return agentprotocol.FilesReadResult{Entry: &entry, FileID: uploaded.ID}
+}
+
+func (r *Runtime) agentFileFS(env *agentprotocol.Envelope) (*files.AgentFS, error) {
+	if env == nil || env.AgentID == "" {
+		return nil, errors.New("缺少 agentID")
+	}
+	r.mu.Lock()
+	entry := r.byAgent[env.AgentID]
+	r.mu.Unlock()
+	if entry == nil {
+		return nil, fmt.Errorf("未知 agent: %s", env.AgentID)
+	}
+	mappings := make([]files.PathMapping, 0, 2)
+	if dir := strings.TrimSpace(entry.profile.WorkDir); dir != "" {
+		mappings = append(mappings, files.PathMapping{Host: dir, Container: "/workspace"})
+	}
+	if dir := strings.TrimSpace(r.opts.FilesDir); dir != "" {
+		mappings = append(mappings, files.PathMapping{Host: dir, Container: "/tmp"})
+	}
+	if len(mappings) == 0 {
+		return nil, errors.New("未配置工作目录")
+	}
+	return files.NewAgentFS(mappings), nil
+}
+
+func fileWireError(err error) *agentprotocol.FileError {
+	if err == nil {
+		return nil
+	}
+	code := agentprotocol.FileErrInternal
+	switch {
+	case errors.Is(err, files.ErrNotFound):
+		code = agentprotocol.FileErrNotFound
+	case errors.Is(err, files.ErrOutOfScope):
+		code = agentprotocol.FileErrOutOfScope
+	case errors.Is(err, files.ErrNotAbsolute):
+		code = agentprotocol.FileErrNotAbsolute
+	case errors.Is(err, files.ErrIsDir):
+		code = agentprotocol.FileErrIsDirectory
+	case errors.Is(err, files.ErrNotDir):
+		code = agentprotocol.FileErrNotDirectory
+	case errors.Is(err, files.ErrTooLarge):
+		code = agentprotocol.FileErrTooLarge
+	case errors.Is(err, files.ErrRootProtected):
+		code = agentprotocol.FileErrRootProtected
+	}
+	return &agentprotocol.FileError{Code: code, Message: err.Error()}
 }
 
 // OnDisconnected 断线：等待中的工具调用直接失败；在途 turn 不取消，

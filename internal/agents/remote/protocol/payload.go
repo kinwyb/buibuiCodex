@@ -3,6 +3,7 @@ package protocol
 import (
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 // 能力常量：profile 在 hello 中声明，服务端据此决定是否下发对应帧。
@@ -14,6 +15,7 @@ const (
 	CapUserInput   = "user_input"
 	CapTool        = "tool.remote"
 	CapThreadResum = "thread_resume"
+	CapFiles       = "files.browse"
 )
 
 // Hello 本机 → 服务端：连接建立后的第一帧。
@@ -175,6 +177,62 @@ type ExecutorSession struct {
 	OpenedAt     int64  `json:"openedAt,omitempty"`
 	LastActiveAt int64  `json:"lastActiveAt,omitempty"`
 }
+
+// FilesListRequest 服务端 → 本机：列出工作区目录。
+type FilesListRequest struct {
+	Path string `json:"path,omitempty"`
+}
+
+// FilesListResult 本机 → 服务端：工作区根与目录项。
+type FilesListResult struct {
+	Roots []files.Root  `json:"roots"`
+	Path  string        `json:"path,omitempty"`
+	Items []files.Entry `json:"items"`
+	Error *FileError    `json:"error,omitempty"`
+}
+
+// FilesStatRequest 服务端 → 本机：查询单个路径的元信息。
+type FilesStatRequest struct {
+	Path string `json:"path"`
+}
+
+// FilesStatResult 本机 → 服务端：路径元信息。
+type FilesStatResult struct {
+	Entry *files.Entry `json:"entry,omitempty"`
+	Error *FileError   `json:"error,omitempty"`
+}
+
+// FilesReadRequest 服务端 → 本机：读取文件内容。
+//
+// 字节不塞进 WS 帧：本机读取后上传到服务端 /ws/agent/files filestore，
+// 结果里只回 fileID，服务端再按 fileID 返回给浏览器。
+type FilesReadRequest struct {
+	Path string `json:"path"`
+}
+
+// FilesReadResult 本机 → 服务端：文件元信息与服务端 filestore fileID。
+type FilesReadResult struct {
+	Entry  *files.Entry `json:"entry,omitempty"`
+	FileID string       `json:"fileID,omitempty"`
+	Error  *FileError   `json:"error,omitempty"`
+}
+
+// FileError 工作区文件操作错误。
+type FileError struct {
+	Code    string `json:"code"`
+	Message string `json:"message,omitempty"`
+}
+
+const (
+	FileErrNotFound      = "not_found"
+	FileErrOutOfScope    = "out_of_scope"
+	FileErrNotAbsolute   = "not_absolute"
+	FileErrIsDirectory   = "is_directory"
+	FileErrNotDirectory  = "not_directory"
+	FileErrTooLarge      = "file_too_large"
+	FileErrRootProtected = "root_protected"
+	FileErrInternal      = "internal"
+)
 
 // Ping 应用层心跳。
 type Ping struct {

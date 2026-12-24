@@ -11,6 +11,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 type fakeRegistrar struct {
@@ -99,6 +100,70 @@ func TestHubAttachCreatesAgentsAndAck(t *testing.T) {
 	}
 	if hub.RunnerAvailable("u1") || hub.DefaultAgentID("u1") != "" {
 		t.Fatal("Detach 后不应再可用")
+	}
+}
+
+func TestHubFileRPC(t *testing.T) {
+	hub := NewHub(&fakeRegistrar{}, nil)
+	conn := newFakeConn("conn-1")
+	hello := &protocol.Hello{
+		Version: protocol.Version,
+		Agents: []protocol.AgentProfile{{
+			Profile:      "codex",
+			Name:         "本机 Codex",
+			Capabilities: []string{protocol.CapTurn, protocol.CapFiles},
+			Default:      true,
+		}},
+	}
+	if _, err := hub.Attach(conn, "u1", hello); err != nil {
+		t.Fatal(err)
+	}
+	if !hub.AgentFileCapable("u1", "local:u1:codex") {
+		t.Fatal("声明 files.browse 的本机 agent 应支持文件浏览")
+	}
+	if hub.AgentFileCapable("u2", "local:u1:codex") {
+		t.Fatal("其他用户不应能浏览本机 agent")
+	}
+
+	type listResult struct {
+		roots []files.Root
+		items []files.Entry
+		err   error
+	}
+	done := make(chan listResult, 1)
+	go func() {
+		roots, items, err := hub.AgentFileList(context.Background(), "u1", "local:u1:codex", "/workspace")
+		done <- listResult{roots: roots, items: items, err: err}
+	}()
+	req := conn.next(t)
+	if req.Type != protocol.TypeFilesList || req.AgentID != "local:u1:codex" {
+		t.Fatalf("files.list 请求 = %+v", req)
+	}
+	var reqData protocol.FilesListRequest
+	if err := req.DecodeData(&reqData); err != nil || reqData.Path != "/workspace" {
+		t.Fatalf("files.list payload = %+v err=%v", reqData, err)
+	}
+	resp := protocol.NewEnvelope(protocol.TypeFilesListResult)
+	resp.ReplyTo = req.ID
+	resp.AgentID = req.AgentID
+	resp.WithData(&protocol.FilesListResult{
+		Roots: []files.Root{{Container: "/workspace", Exists: true}},
+		Path:  "/workspace",
+		Items: []files.Entry{{Name: "a.txt", Path: "/workspace/a.txt"}},
+	})
+	hub.HandleFrame("conn-1", resp)
+	got := <-done
+	if got.err != nil || len(got.roots) != 1 || len(got.items) != 1 || got.items[0].Name != "a.txt" {
+		t.Fatalf("AgentFileList = roots=%+v items=%+v err=%v", got.roots, got.items, got.err)
+	}
+
+	// 未声明 files.browse 的旧客户端不暴露文件浏览。
+	legacy := NewHub(&fakeRegistrar{}, nil)
+	if _, err := legacy.Attach(newFakeConn("conn-2"), "u1", testHello()); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.AgentFileCapable("u1", "local:u1:codex") {
+		t.Fatal("旧客户端不应支持文件浏览")
 	}
 }
 

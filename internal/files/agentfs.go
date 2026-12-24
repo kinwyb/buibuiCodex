@@ -70,6 +70,22 @@ type Entry struct {
 	Mode string `json:"mode,omitempty"`
 }
 
+// AgentFileView 是只读的工作区文件视图。
+// 本地 AgentFS 与远程（local-agent）代理视图都实现它，前端不必区分 agent 类型。
+type AgentFileView interface {
+	Roots() []Root
+	List(containerPath string) ([]Entry, error)
+	Stat(containerPath string) (Entry, error)
+	Open(containerPath string) (io.ReadSeekCloser, Entry, error)
+}
+
+// AgentFileWriter 是可写的工作区文件视图；远程只读视图不实现它。
+type AgentFileWriter interface {
+	Save(containerPath string, r io.Reader, limit int64) (Entry, error)
+	Mkdir(containerPath string) (Entry, error)
+	Remove(containerPath string, recursive bool) error
+}
+
 // AgentFS 某个 agent 的工作区视图。
 type AgentFS struct {
 	roots []Root
@@ -160,7 +176,7 @@ func (f *AgentFS) Stat(containerPath string) (Entry, error) {
 }
 
 // Open 打开文件供下载/内联。返回的文件句柄由调用方关闭。
-func (f *AgentFS) Open(containerPath string) (*os.File, Entry, error) {
+func (f *AgentFS) Open(containerPath string) (io.ReadSeekCloser, Entry, error) {
 	host, root, err := f.resolve(containerPath)
 	if err != nil {
 		return nil, Entry{}, err

@@ -15,6 +15,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"path"
@@ -91,48 +92,65 @@ func (s *Server) handleAgentRoots(w http.ResponseWriter, r *http.Request) {
 
 	out := agentRootsData{Agents: make([]agentRoots, 0, len(names))}
 	for _, name := range names {
-		fs, err := s.agentFS(name)
+		view, err := s.agentFileView(r.Context(), userID, name)
 		if err != nil {
-			// 没有映射的 agent（理论上不该出现）跳过，不影响其它 agent 展示
+			// 没有映射或本机 agent 未开启文件浏览时跳过，不影响其它 agent 展示
 			continue
 		}
-		out.Agents = append(out.Agents, agentRoots{Name: name, Roots: fs.Roots()})
+		roots := view.Roots()
+		if len(roots) == 0 {
+			continue
+		}
+		out.Agents = append(out.Agents, agentRoots{Name: name, Roots: roots})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 // handleAgentFileList 列目录。path 为空时用第一个根。
 func (s *Server) handleAgentFileList(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authUser(w, r); !ok {
+	userID, ok := s.authUser(w, r)
+	if !ok {
 		return
 	}
 	agent := r.PathValue("agent")
-	fs, err := s.agentFS(agent)
+	view, err := s.agentFileView(r.Context(), userID, agent)
 	if err != nil {
 		writeAgentFSError(w, err)
 		return
 	}
 
+	roots := view.Roots()
 	dir := strings.TrimSpace(r.URL.Query().Get("path"))
-	if dir == "" && len(fs.Roots()) > 0 {
-		dir = fs.Roots()[0].Container
+	if dir == "" {
+		if len(roots) == 0 {
+			writeAgentFSError(w, errAgentNotFound)
+			return
+		}
+		dir = roots[0].Container
 	}
 	cleaned := path.Clean(dir)
 
-	items, err := fs.List(cleaned)
+	items, err := view.List(cleaned)
 	if err != nil {
 		writeAgentFSError(w, err)
 		return
+	}
+	if items == nil {
+		items = []files.Entry{}
+	}
+	roots = view.Roots()
+	if roots == nil {
+		roots = []files.Root{}
 	}
 
 	out := agentDirData{
 		Agent: agent,
 		Path:  cleaned,
-		Roots: fs.Roots(),
+		Roots: roots,
 		Items: items,
 	}
 	// 已经在根上就没有上级（避免 /workspace 的父目录 / 被当成可浏览路径）
-	for _, root := range fs.Roots() {
+	for _, root := range roots {
 		if root.Container == cleaned {
 			out.Parent = ""
 			break
@@ -144,10 +162,11 @@ func (s *Server) handleAgentFileList(w http.ResponseWriter, r *http.Request) {
 
 // handleAgentFileGet 读取文件内容。默认内联，?download=1 另存，?meta=1 只给元信息。
 func (s *Server) handleAgentFileGet(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authUser(w, r); !ok {
+	userID, ok := s.authUser(w, r)
+	if !ok {
 		return
 	}
-	fs, err := s.agentFS(r.PathValue("agent"))
+	view, err := s.agentFileView(r.Context(), userID, r.PathValue("agent"))
 	if err != nil {
 		writeAgentFSError(w, err)
 		return
@@ -160,7 +179,7 @@ func (s *Server) handleAgentFileGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Query().Get("meta") == "1" {
-		entry, err := fs.Stat(target)
+		entry, err := view.Stat(target)
 		if err != nil {
 			writeAgentFSError(w, err)
 			return
@@ -169,7 +188,7 @@ func (s *Server) handleAgentFileGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	file, entry, err := fs.Open(target)
+	file, entry, err := view.Open(target)
 	if err != nil {
 		writeAgentFSError(w, err)
 		return
@@ -204,13 +223,19 @@ func (s *Server) handleAgentFileGet(w http.ResponseWriter, r *http.Request) {
 // 适合前端编辑器保存：请求体就是文件内容，配合 fetch + ReadableStream
 // 可以直接把 File 对象流上来，不必构造 multipart。
 func (s *Server) handleAgentFilePut(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authUser(w, r); !ok {
+	userID, ok := s.authUser(w, r)
+	if !ok {
 		return
 	}
 	agent := r.PathValue("agent")
-	fs, err := s.agentFS(agent)
+	view, err := s.agentFileView(r.Context(), userID, agent)
 	if err != nil {
 		writeAgentFSError(w, err)
+		return
+	}
+	writer, ok := view.(files.AgentFileWriter)
+	if !ok {
+		writeAgentFilesReadOnly(w)
 		return
 	}
 	target := strings.TrimSpace(r.URL.Query().Get("path"))
@@ -221,7 +246,7 @@ func (s *Server) handleAgentFilePut(w http.ResponseWriter, r *http.Request) {
 
 	limit := s.uploadLimit()
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	entry, err := fs.Save(target, r.Body, limit)
+	entry, err := writer.Save(target, r.Body, limit)
 	if err != nil {
 		writeAgentFSError(w, err)
 		return
@@ -232,13 +257,19 @@ func (s *Server) handleAgentFilePut(w http.ResponseWriter, r *http.Request) {
 // handleAgentFileUpload 表单上传（multipart），目标目录用 ?path 指定，
 // 文件名取自表单；也可以直接在 ?path 里给完整路径覆盖同名文件。
 func (s *Server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authUser(w, r); !ok {
+	userID, ok := s.authUser(w, r)
+	if !ok {
 		return
 	}
 	agent := r.PathValue("agent")
-	fs, err := s.agentFS(agent)
+	view, err := s.agentFileView(r.Context(), userID, agent)
 	if err != nil {
 		writeAgentFSError(w, err)
+		return
+	}
+	writer, ok := view.(files.AgentFileWriter)
+	if !ok {
+		writeAgentFilesReadOnly(w)
 		return
 	}
 
@@ -251,8 +282,11 @@ func (s *Server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := strings.TrimSpace(r.URL.Query().Get("path"))
-	if base == "" && len(fs.Roots()) > 0 {
-		base = fs.Roots()[0].Container
+	if base == "" {
+		roots := view.Roots()
+		if len(roots) > 0 {
+			base = roots[0].Container
+		}
 	}
 
 	var entry files.Entry
@@ -267,7 +301,7 @@ func (s *Server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		target := joinContainerPath(base, part.FileName())
-		entry, err = fs.Save(target, part, limit)
+		entry, err = writer.Save(target, part, limit)
 		_ = part.Close()
 		if err != nil {
 			writeAgentFSError(w, err)
@@ -285,12 +319,18 @@ func (s *Server) handleAgentFileUpload(w http.ResponseWriter, r *http.Request) {
 
 // handleAgentFileDelete 删除文件；目录需要 ?recursive=1。
 func (s *Server) handleAgentFileDelete(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authUser(w, r); !ok {
+	userID, ok := s.authUser(w, r)
+	if !ok {
 		return
 	}
-	fs, err := s.agentFS(r.PathValue("agent"))
+	view, err := s.agentFileView(r.Context(), userID, r.PathValue("agent"))
 	if err != nil {
 		writeAgentFSError(w, err)
+		return
+	}
+	writer, ok := view.(files.AgentFileWriter)
+	if !ok {
+		writeAgentFilesReadOnly(w)
 		return
 	}
 	target := strings.TrimSpace(r.URL.Query().Get("path"))
@@ -299,7 +339,7 @@ func (s *Server) handleAgentFileDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	recursive := r.URL.Query().Get("recursive") == "1"
-	if err := fs.Remove(target, recursive); err != nil {
+	if err := writer.Remove(target, recursive); err != nil {
 		writeAgentFSError(w, err)
 		return
 	}
@@ -308,13 +348,19 @@ func (s *Server) handleAgentFileDelete(w http.ResponseWriter, r *http.Request) {
 
 // handleAgentMkdir 创建目录（含父目录）
 func (s *Server) handleAgentMkdir(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authUser(w, r); !ok {
+	userID, ok := s.authUser(w, r)
+	if !ok {
 		return
 	}
 	agent := r.PathValue("agent")
-	fs, err := s.agentFS(agent)
+	view, err := s.agentFileView(r.Context(), userID, agent)
 	if err != nil {
 		writeAgentFSError(w, err)
+		return
+	}
+	writer, ok := view.(files.AgentFileWriter)
+	if !ok {
+		writeAgentFilesReadOnly(w)
 		return
 	}
 	target := strings.TrimSpace(r.URL.Query().Get("path"))
@@ -322,7 +368,7 @@ func (s *Server) handleAgentMkdir(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "path_required", "缺少 path 参数")
 		return
 	}
-	entry, err := fs.Mkdir(target)
+	entry, err := writer.Mkdir(target)
 	if err != nil {
 		writeAgentFSError(w, err)
 		return
@@ -334,17 +380,33 @@ func (s *Server) handleAgentMkdir(w http.ResponseWriter, r *http.Request) {
 
 var errAgentFilesDisabled = errors.New("agent 文件接口未启用")
 
-// agentFS 取某 agent 的文件视图。未启用与 agent 不存在要分开报，
-// 否则前端只会看到一个笼统的 404，分不清是没开功能还是名字写错。
-func (s *Server) agentFS(name string) (*files.AgentFS, error) {
-	if s.opts.AgentFiles == nil {
+// agentFileView 取某 agent 的文件视图：服务端 agent 用本地 AgentFS，
+// 本机 agent 走 remote.Hub 代理。未启用与 agent 不存在要分开报。
+func (s *Server) agentFileView(ctx context.Context, userID, name string) (files.AgentFileView, error) {
+	hub, hasRemote := s.opts.AgentHub.(RemoteFileHub)
+	if s.opts.AgentFiles == nil && !hasRemote {
 		return nil, errAgentFilesDisabled
 	}
-	fs, ok := s.opts.AgentFiles.AgentFS(name)
-	if !ok {
-		return nil, errAgentNotFound
+	if s.opts.AgentFiles != nil {
+		if fs, ok := s.opts.AgentFiles.AgentFS(name); ok {
+			return fs, nil
+		}
 	}
-	return fs, nil
+	if hasRemote && hub.AgentFileCapable(userID, name) {
+		return &remoteAgentFileView{
+			ctx:     ctx,
+			hub:     hub,
+			store:   s.files(),
+			userID:  userID,
+			agentID: name,
+		}, nil
+	}
+	return nil, errAgentNotFound
+}
+
+func writeAgentFilesReadOnly(w http.ResponseWriter) {
+	writeJSONError(w, http.StatusNotImplemented, "agent_files_readonly",
+		"本地 agent 工作区当前仅支持浏览，不支持写入")
 }
 
 var errAgentNotFound = errors.New("指定的 agent 不存在或未配置工作区")

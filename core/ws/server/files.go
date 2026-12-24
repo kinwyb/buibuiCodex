@@ -476,7 +476,7 @@ func canInline(mimeType, name string) bool {
 }
 
 // sniffMime 读前 512 字节判断类型，随后把读指针复位
-func sniffMime(file *os.File) string {
+func sniffMime(file io.ReadSeeker) string {
 	var head [512]byte
 	n, err := file.Read(head[:])
 	if err != nil && err != io.EOF {

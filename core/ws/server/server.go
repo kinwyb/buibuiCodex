@@ -106,6 +106,15 @@ type AgentFileSource interface {
 	AgentFS(agent string) (*files.AgentFS, bool)
 }
 
+// RemoteFileHub 提供本机 agent（local-agent）的工作区文件浏览代理。
+// 由 remote.Hub 实现；文件字节经本机 agent 上传到服务端 filestore，再由 HTTP 返回。
+type RemoteFileHub interface {
+	AgentFileCapable(userID, agentID string) bool
+	AgentFileList(ctx context.Context, userID, agentID, path string) ([]files.Root, []files.Entry, error)
+	AgentFileStat(ctx context.Context, userID, agentID, path string) (files.Entry, error)
+	AgentFileRead(ctx context.Context, userID, agentID, path string) (files.Entry, string, error)
+}
+
 // Server WebSocket 服务
 type Server struct {
 	opts Options
@@ -302,7 +311,8 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	// agent 工作区浏览：默认关闭，配置 agent_files 才注册（见 agentfiles.go）
 	if s.cfg.AgentFiles {
-		if s.opts.AgentFiles == nil {
+		_, remoteFiles := s.opts.AgentHub.(RemoteFileHub)
+		if s.opts.AgentFiles == nil && !remoteFiles {
 			s.log.Warn("websocket agent_files 已开启，但没有注入 AgentFileSource，端点不生效")
 		} else {
 			s.registerAgentFileRoutes(mux)

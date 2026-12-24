@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -15,9 +16,12 @@ import (
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/core/config"
+	"github.com/kinwyb/buibuiCodex/internal/agents/remote"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/files"
 )
+
+var _ RemoteFileHub = (*remote.Hub)(nil)
 
 // fakeAgentFS 顶替 core.Manager：测试不需要拉起整个 agent 栈
 type fakeAgentFS struct {
@@ -39,6 +43,11 @@ type agentEnv struct {
 // newAgentEnv 起一个带 agent 文件端点的测试服务。enabled=false 时不注册路由，
 // 对应配置里 agent_files 关着的情况。
 func newAgentEnv(t *testing.T, enabled bool) *agentEnv {
+	t.Helper()
+	return newAgentEnvWithHub(t, enabled, nil)
+}
+
+func newAgentEnvWithHub(t *testing.T, enabled bool, hub AgentHub) *agentEnv {
 	t.Helper()
 	msgBus := common.NewMessageBus(8)
 	t.Cleanup(func() { _ = msgBus.Close() })
@@ -70,6 +79,7 @@ func newAgentEnv(t *testing.T, enabled bool) *agentEnv {
 		Bus:        msgBus,
 		Agents:     fakeAgents{"codex"},
 		AgentFiles: agentFS,
+		AgentHub:   hub,
 		Authenticator: func(token string) (string, string, bool) {
 			if token == "" {
 				return "", "", false
@@ -350,6 +360,126 @@ func TestAgentFileAuthRequired(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("无 token 应 401，实际 %d", resp.StatusCode)
+	}
+}
+
+type fakeRemoteFileHub struct {
+	AgentHub
+	fileID string
+	entry  files.Entry
+	roots  []files.Root
+	items  []files.Entry
+}
+
+func (f *fakeRemoteFileHub) AgentFileCapable(userID, agentID string) bool {
+	return userID == "alice" && agentID == "local:alice:codex"
+}
+
+func (f *fakeRemoteFileHub) AgentFileList(_ context.Context, userID, agentID, _ string) ([]files.Root, []files.Entry, error) {
+	if !f.AgentFileCapable(userID, agentID) {
+		return nil, nil, files.ErrOutOfScope
+	}
+	return f.roots, f.items, nil
+}
+
+func (f *fakeRemoteFileHub) AgentFileStat(_ context.Context, userID, agentID, _ string) (files.Entry, error) {
+	if !f.AgentFileCapable(userID, agentID) {
+		return files.Entry{}, files.ErrOutOfScope
+	}
+	return f.entry, nil
+}
+
+func (f *fakeRemoteFileHub) AgentFileRead(_ context.Context, userID, agentID, _ string) (files.Entry, string, error) {
+	if !f.AgentFileCapable(userID, agentID) {
+		return files.Entry{}, "", files.ErrOutOfScope
+	}
+	return f.entry, f.fileID, nil
+}
+
+func TestAgentFilesIncludeRemoteAgent(t *testing.T) {
+	hub := &fakeRemoteFileHub{
+		roots: []files.Root{{Container: "/workspace", Exists: true}},
+		items: []files.Entry{{Name: "local.txt", Path: "/workspace/local.txt", IsDir: false, Size: 5, Mime: "text/plain"}},
+		entry: files.Entry{Name: "local.txt", Path: "/workspace/local.txt", IsDir: false, Size: 5, Mime: "text/plain"},
+	}
+	env := newAgentEnvWithHub(t, true, hub)
+	env.server.opts.Agents = fakeAgents{"codex", "local:alice:codex"}
+
+	hub.fileID = ""
+	// 先准备一份服务端 filestore 临时文件，模拟本机 agent 读取后上传。
+	item, err := env.server.files().Save("alice", "local.txt", strings.NewReader("hello"), 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.fileID = item.ID
+
+	resp, body := doJSON(t, http.MethodGet, env.ts.URL+"/ws/agents?token=alice", nil, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("agents 应 200，实际 %d: %s", resp.StatusCode, body)
+	}
+	var rootsOut agentRootsData
+	if err := json.Unmarshal(body, &rootsOut); err != nil {
+		t.Fatal(err)
+	}
+	foundLocal := false
+	for _, a := range rootsOut.Agents {
+		if a.Name == "local:alice:codex" {
+			foundLocal = true
+			if len(a.Roots) != 1 || a.Roots[0].Container != "/workspace" {
+				t.Fatalf("本机 agent roots = %+v", a.Roots)
+			}
+		}
+	}
+	if !foundLocal {
+		t.Fatalf("GET /ws/agents 应包含本机 agent: %+v", rootsOut.Agents)
+	}
+
+	resp, body = doJSON(t, http.MethodGet,
+		env.ts.URL+"/ws/agents/local:alice:codex/files?token=alice&path=/workspace", nil, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("本机目录应 200，实际 %d: %s", resp.StatusCode, body)
+	}
+	var dirOut agentDirData
+	if err := json.Unmarshal(body, &dirOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(dirOut.Items) != 1 || dirOut.Items[0].Name != "local.txt" {
+		t.Fatalf("本机目录项 = %+v", dirOut.Items)
+	}
+
+	hub.items = nil
+	resp, body = doJSON(t, http.MethodGet,
+		env.ts.URL+"/ws/agents/local:alice:codex/files?token=alice&path=/workspace/empty", nil, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("本机空目录应 200，实际 %d: %s", resp.StatusCode, body)
+	}
+	var emptyRaw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &emptyRaw); err != nil {
+		t.Fatal(err)
+	}
+	if string(emptyRaw["items"]) != "[]" {
+		t.Fatalf("空目录 items 应为 []，实际 %s", emptyRaw["items"])
+	}
+	hub.items = []files.Entry{{Name: "local.txt", Path: "/workspace/local.txt", IsDir: false, Size: 5, Mime: "text/plain"}}
+
+	resp, body = doJSON(t, http.MethodGet,
+		env.ts.URL+"/ws/agents/local:alice:codex/file?token=alice&path=/workspace/local.txt", nil, "")
+	if resp.StatusCode != http.StatusOK || string(body) != "hello" {
+		t.Fatalf("本机文件应返回 hello，实际 %d: %q", resp.StatusCode, body)
+	}
+	if _, ok := env.server.files().Get(item.ID); ok {
+		t.Fatal("读取完成后应回收服务端 filestore 临时文件")
+	}
+
+	resp, body = doJSON(t, http.MethodPut,
+		env.ts.URL+"/ws/agents/local:alice:codex/file?token=alice&path=/workspace/x.txt", strings.NewReader("x"), "")
+	if resp.StatusCode != http.StatusNotImplemented {
+		t.Fatalf("本机写文件应 501，实际 %d: %s", resp.StatusCode, body)
+	}
+	errBody := map[string]string{}
+	_ = json.Unmarshal(body, &errBody)
+	if errBody["code"] != "agent_files_readonly" {
+		t.Fatalf("错误码应为 agent_files_readonly，实际 %s", errBody["code"])
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/websocket"
 	agentprotocol "github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 type testHandler struct {
@@ -26,6 +27,9 @@ type testHandler struct {
 	toolResultCh chan agentprotocol.ToolResult
 	discCh       chan error
 	sessions     []agentprotocol.ExecutorSession
+	filesList    agentprotocol.FilesListResult
+	filesStat    agentprotocol.FilesStatResult
+	filesRead    agentprotocol.FilesReadResult
 }
 
 func newTestHandler() *testHandler {
@@ -76,6 +80,15 @@ func (h *testHandler) OnExecutorOpen(*agentprotocol.Envelope, agentprotocol.Exec
 func (h *testHandler) OnExecutorClose(*agentprotocol.Envelope, agentprotocol.ExecutorClose) {}
 func (h *testHandler) OnExecutorSessions() []agentprotocol.ExecutorSession {
 	return h.sessions
+}
+func (h *testHandler) OnFilesList(*agentprotocol.Envelope, agentprotocol.FilesListRequest) agentprotocol.FilesListResult {
+	return h.filesList
+}
+func (h *testHandler) OnFilesStat(*agentprotocol.Envelope, agentprotocol.FilesStatRequest) agentprotocol.FilesStatResult {
+	return h.filesStat
+}
+func (h *testHandler) OnFilesRead(*agentprotocol.Envelope, agentprotocol.FilesReadRequest) agentprotocol.FilesReadResult {
+	return h.filesRead
 }
 func (h *testHandler) OnDisconnected(err error) { h.discCh <- err }
 
@@ -176,6 +189,70 @@ func TestClientHelloTurnToolsAndControlFrames(t *testing.T) {
 	_ = sessionsResp.DecodeData(&sessionData)
 	if len(sessionData.Sessions) != 1 || sessionData.Sessions[0].ViewerID != "twin-u1" {
 		t.Fatalf("sessions = %+v", sessionData.Sessions)
+	}
+
+	// 3.1) files.list / files.stat / files.read 回执
+	handler.filesList = agentprotocol.FilesListResult{
+		Roots: []files.Root{{Container: "/workspace", Exists: true}},
+		Path:  "/workspace",
+		Items: []files.Entry{{Name: "a.txt", Path: "/workspace/a.txt", Size: 3}},
+	}
+	filesListReq := agentprotocol.NewEnvelope(agentprotocol.TypeFilesList)
+	filesListReq.AgentID = "local:u1:codex"
+	filesListReq.WithData(&agentprotocol.FilesListRequest{Path: "/workspace"})
+	writeServerFrame(t, serverConn, filesListReq)
+	filesListResp := readServerFrame(t, serverConn)
+	if filesListResp.Type != agentprotocol.TypeFilesListResult ||
+		filesListResp.ReplyTo != filesListReq.ID ||
+		filesListResp.AgentID != "local:u1:codex" {
+		t.Fatalf("files.list 回执 = %+v", filesListResp)
+	}
+	var listData agentprotocol.FilesListResult
+	_ = filesListResp.DecodeData(&listData)
+	if len(listData.Roots) != 1 || len(listData.Items) != 1 || listData.Items[0].Name != "a.txt" {
+		t.Fatalf("files.list data = %+v", listData)
+	}
+
+	// 空目录必须编码成 []，不能省略成 null（前端会直接把 null 当数组展开）。
+	handler.filesList = agentprotocol.FilesListResult{Roots: []files.Root{}, Items: []files.Entry{}}
+	emptyListReq := agentprotocol.NewEnvelope(agentprotocol.TypeFilesList)
+	emptyListReq.AgentID = "local:u1:codex"
+	emptyListReq.WithData(&agentprotocol.FilesListRequest{Path: "/tmp"})
+	writeServerFrame(t, serverConn, emptyListReq)
+	emptyListResp := readServerFrame(t, serverConn)
+	if !strings.Contains(string(emptyListResp.Data), `"roots":[]`) ||
+		!strings.Contains(string(emptyListResp.Data), `"items":[]`) {
+		t.Fatalf("空目录应编码为 []，实际 %s", emptyListResp.Data)
+	}
+
+	handler.filesStat = agentprotocol.FilesStatResult{Entry: &files.Entry{Name: "a.txt", Size: 3}}
+	filesStatReq := agentprotocol.NewEnvelope(agentprotocol.TypeFilesStat)
+	filesStatReq.AgentID = "local:u1:codex"
+	filesStatReq.WithData(&agentprotocol.FilesStatRequest{Path: "/workspace/a.txt"})
+	writeServerFrame(t, serverConn, filesStatReq)
+	filesStatResp := readServerFrame(t, serverConn)
+	if filesStatResp.Type != agentprotocol.TypeFilesStatResult || filesStatResp.ReplyTo != filesStatReq.ID {
+		t.Fatalf("files.stat 回执 = %+v", filesStatResp)
+	}
+	var statData agentprotocol.FilesStatResult
+	_ = filesStatResp.DecodeData(&statData)
+	if statData.Entry == nil || statData.Entry.Name != "a.txt" {
+		t.Fatalf("files.stat data = %+v", statData)
+	}
+
+	handler.filesRead = agentprotocol.FilesReadResult{Entry: &files.Entry{Name: "a.txt", Size: 3}, FileID: "file-1"}
+	filesReadReq := agentprotocol.NewEnvelope(agentprotocol.TypeFilesRead)
+	filesReadReq.AgentID = "local:u1:codex"
+	filesReadReq.WithData(&agentprotocol.FilesReadRequest{Path: "/workspace/a.txt"})
+	writeServerFrame(t, serverConn, filesReadReq)
+	filesReadResp := readServerFrame(t, serverConn)
+	if filesReadResp.Type != agentprotocol.TypeFilesReadResult || filesReadResp.ReplyTo != filesReadReq.ID {
+		t.Fatalf("files.read 回执 = %+v", filesReadResp)
+	}
+	var readData agentprotocol.FilesReadResult
+	_ = filesReadResp.DecodeData(&readData)
+	if readData.FileID != "file-1" || readData.Entry == nil || readData.Entry.Name != "a.txt" {
+		t.Fatalf("files.read data = %+v", readData)
 	}
 
 	// 4) turn.start / steer / cancel / approval / user_input 分发

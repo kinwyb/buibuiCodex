@@ -75,6 +75,7 @@ func CapabilitiesFor(driverName string) []string {
 			protocol.CapUserInput,
 			protocol.CapTool,
 			protocol.CapThreadResum,
+			protocol.CapFiles,
 		}
 	default:
 		return []string{protocol.CapTurn}
