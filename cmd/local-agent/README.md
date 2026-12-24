@@ -30,6 +30,7 @@ internal/runtime         连接/执行编排：turn、媒体拉取、工具调�
 internal/runner          数字分身页面执行器（rod 拉起浏览器、注入 token/viewerID、开关页面）
 internal/skill           随 app 分发的内置技能（digital-twin-response）
 internal/views           登录页与主页面视图
+resources                应用图标（icon.svg 源文件与 icon.png）
 ```
 
 ## 构建 / 测试

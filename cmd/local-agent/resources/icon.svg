@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="base" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="1024">
+      <stop offset="0" stop-color="#071022"/>
+      <stop offset="0.55" stop-color="#102f76"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="256" cy="205" r="696">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.28"/>
+      <stop offset="0.4" stop-color="#22d3ee" stop-opacity="0.112"/>
+      <stop offset="0.75" stop-color="#22d3ee" stop-opacity="0.023"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" gradientUnits="userSpaceOnUse" cx="922" cy="973" r="717">
+      <stop offset="0" stop-color="#60a5fa" stop-opacity="0.18"/>
+      <stop offset="0.5" stop-color="#60a5fa" stop-opacity="0.045"/>
+      <stop offset="1" stop-color="#60a5fa" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#eef3fb"/>
+    </linearGradient>
+    <linearGradient id="screen" gradientUnits="userSpaceOnUse" x1="334" y1="400" x2="690" y2="658">
+      <stop offset="0" stop-color="#061225"/>
+      <stop offset="1" stop-color="#0b2756"/>
+    </linearGradient>
+    <clipPath id="squircle">
+      <rect x="76.8" y="76.8" width="870.4" height="870.4" rx="204.8"/>
+    </clipPath>
+    <filter id="blur26" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+    <filter id="blur18" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <filter id="blur14" x="-120%" y="-120%" width="340%" height="340%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#squircle)">
+    <rect x="76.8" y="76.8" width="870.4" height="870.4" fill="url(#base)"/>
+    <rect x="76.8" y="76.8" width="870.4" height="870.4" fill="url(#glow)"/>
+    <rect x="76.8" y="76.8" width="870.4" height="870.4" fill="url(#glow2)"/>
+
+    <circle cx="512" cy="512" r="356" fill="none" stroke="#93c5fd" stroke-opacity="0.102" stroke-width="4"/>
+    <circle cx="512" cy="512" r="430" fill="none" stroke="#22d3ee" stroke-opacity="0.078" stroke-width="3"/>
+
+    <rect x="81.5" y="81.5" width="861" height="861" rx="200.2" fill="none" stroke="#ffffff" stroke-opacity="0.071" stroke-width="3.2"/>
+
+    <!-- 机器人投影 -->
+    <g transform="translate(0 18)" fill="#020617" opacity="0.38" filter="url(#blur26)">
+      <circle cx="512" cy="232" r="40"/>
+      <rect x="493" y="254" width="38" height="114" rx="19"/>
+      <rect x="272" y="342" width="480" height="384" rx="118"/>
+    </g>
+
+    <!-- 天线 -->
+    <rect x="493" y="254" width="38" height="114" rx="19" fill="#f8fafc"/>
+    <circle cx="512" cy="232" r="40" fill="#22d3ee" opacity="0.6" filter="url(#blur18)"/>
+    <circle cx="512" cy="232" r="40" fill="#22d3ee"/>
+
+    <!-- 耳侧结构 -->
+    <rect x="238" y="486" width="44" height="96" rx="22" fill="#e2e8f0"/>
+    <rect x="742" y="486" width="44" height="96" rx="22" fill="#e2e8f0"/>
+
+    <!-- 头部 -->
+    <rect x="272" y="342" width="480" height="384" rx="118" fill="url(#head)"/>
+
+    <!-- 屏幕面部 -->
+    <rect x="334" y="400" width="356" height="258" rx="78" fill="url(#screen)"/>
+    <rect x="337" y="403" width="350" height="252" rx="76" fill="none" stroke="#ffffff" stroke-opacity="0.086" stroke-width="2.5"/>
+
+    <!-- LED 眼睛 -->
+    <circle cx="432" cy="512" r="30" fill="#22d3ee" opacity="0.65" filter="url(#blur14)"/>
+    <circle cx="592" cy="512" r="30" fill="#22d3ee" opacity="0.65" filter="url(#blur14)"/>
+    <circle cx="432" cy="512" r="30" fill="#22d3ee"/>
+    <circle cx="592" cy="512" r="30" fill="#22d3ee"/>
+
+    <!-- 微笑 -->
+    <path d="M462 582 Q512 614 562 582" fill="none" stroke="#f8fafc" stroke-opacity="0.93" stroke-width="22" stroke-linecap="round"/>
+  </g>
+</svg>
