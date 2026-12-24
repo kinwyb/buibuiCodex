@@ -20,6 +20,7 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/mcp"
+	"github.com/kinwyb/buibuiCodex/mcp/edp"
 )
 
 func main() {
@@ -144,6 +145,7 @@ func main() {
 			Logger:     slog.Default(),
 			// 人工浏览器接管后关闭本机 runner 页面
 			DelegationObserver: runnerObserver,
+			LoginVerifier:      &edp.LoginVerifier{},
 		}
 		wsServer = ws.New(wsOpts)
 	}
