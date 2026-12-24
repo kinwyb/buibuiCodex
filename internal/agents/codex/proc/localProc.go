@@ -9,8 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -55,14 +55,10 @@ func (l *localProcessManager) Start(ctx context.Context) (*ProcessResult, error)
 	l.cmd = exec.CommandContext(procCtx, bin, args...)
 	l.cmd.Stdout = l.cfg.Stdout
 	l.cmd.Stderr = l.cfg.Stderr
-	// 当 Context 被 cancel 时，自动向整个进程组发送 SIGTERM
-	l.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// 当 Context 被 cancel 时，停止整个进程组（Windows 直接结束进程）
+	configureProcessGroup(l.cmd)
 	l.cmd.Cancel = func() error {
-		pgid, err := syscall.Getpgid(l.cmd.Process.Pid)
-		if err == nil {
-			return syscall.Kill(-pgid, syscall.SIGTERM)
-		}
-		return l.cmd.Process.Signal(syscall.SIGTERM)
+		return terminateProcess(l.cmd)
 	}
 	l.cmd.Env = l.buildEnv(bin)
 
@@ -116,10 +112,19 @@ func (l *localProcessManager) buildEnv(bin string) []string {
 		}
 		merged[key] = value
 	}
-	_, hadPath := merged["PATH"]
-	merged["PATH"] = augmentPath(merged["PATH"], bin)
+	pathKey := "PATH"
+	if runtime.GOOS == "windows" {
+		for key := range merged {
+			if strings.EqualFold(key, "PATH") {
+				pathKey = key
+				break
+			}
+		}
+	}
+	_, hadPath := merged[pathKey]
+	merged[pathKey] = augmentPath(merged[pathKey], bin)
 	if !hadPath {
-		order = append(order, "PATH")
+		order = append(order, pathKey)
 	}
 	env := make([]string, 0, len(order))
 	for _, key := range order {
@@ -175,29 +180,20 @@ func (l *localProcessManager) Stop() error {
 	if l.cmd == nil || l.cmd.Process == nil {
 		return nil
 	}
-	// 1. 先尝试平滑关闭 (SIGTERM)
-	pgid, err := syscall.Getpgid(l.cmd.Process.Pid)
-	if err == nil {
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	} else {
-		_ = l.cmd.Process.Signal(syscall.SIGTERM)
-	}
+	// 1. 先尝试平滑关闭
+	_ = terminateProcess(l.cmd)
 
-	// 2. 等待进程优雅退出（超时限制 2 秒）
+	// 2. 等待进程退出（超时限制 2 秒）
 	select {
 	case <-l.done:
 		l.cmd = nil
 		return nil
 	case <-time.After(2 * time.Second):
-		// 3. 超时依然未退出，强制 Kill 进程组
-		if err == nil {
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		} else {
-			_ = l.cmd.Process.Kill()
-		}
+		// 3. 超时依然未退出，强制结束
+		_ = killProcess(l.cmd)
 		<-l.done
 		l.cmd = nil
-		return fmt.Errorf("app-server 响应 SIGTERM 超时，已强制 Kill")
+		return fmt.Errorf("app-server 未在 2 秒内退出，已强制结束")
 	}
 }
 
@@ -286,6 +282,9 @@ func candidateExecDirs() []string {
 
 // shellLookPath 兜底读取用户登录 shell 的 PATH（nvm / 自定义 PATH 等）。
 func shellLookPath(bin string) string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
 	for _, args := range [][]string{
 		{"-lc", "command -v " + shellQuote(bin)},
 		{"-lic", "command -v " + shellQuote(bin)},
@@ -319,6 +318,9 @@ func isExecutableFile(path string) bool {
 	if err != nil || info.IsDir() {
 		return false
 	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
 	return info.Mode().Perm()&0o111 != 0
 }
 
@@ -333,7 +335,7 @@ func augmentPath(existing, bin string) string {
 		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"))
 	}
 	if existing != "" {
-		dirs = append(dirs, strings.Split(existing, ":")...)
+		dirs = append(dirs, filepath.SplitList(existing)...)
 	}
 	seen := make(map[string]struct{}, len(dirs))
 	out := make([]string, 0, len(dirs))
@@ -348,5 +350,5 @@ func augmentPath(existing, bin string) string {
 		seen[dir] = struct{}{}
 		out = append(out, dir)
 	}
-	return strings.Join(out, ":")
+	return strings.Join(out, string(os.PathListSeparator))
 }

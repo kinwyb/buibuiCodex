@@ -38,7 +38,8 @@ resources                应用图标（icon.svg 源文件与 icon.png）
 ```bash
 go test ./...
 go build ./...
-./build.sh            # go tool mygo build（需本机 MyGo 工具链）
+./build.sh            # 构建 macOS（darwin/arm64）
+./build.sh windows    # 构建 Windows（windows/amd64）
 ```
 
 ## 依赖说明
