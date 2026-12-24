@@ -6,7 +6,8 @@
 
 1. 启动进入登录窗口：服务端地址、账号、密码 → `POST /ws/login` 换取 token（开发期服务端用 `mcp/edp` 按用户名签发）。
 2. 登录成功后进入主页面：
-   - 管理本机 Agent Profile（当前仅 codex）：模型、codex 路径、工作目录、说明等，保存到 `<用户配置目录>/buibui-local-agent/settings.json`。
+   - 管理本机 Agent Profile（当前仅 codex）：模型、codex 路径、工作目录、额外技能目录、说明等，保存到 `<用户配置目录>/buibui-local-agent/settings.json`。
+   - 额外技能目录下每个子目录是一个技能（内含 `SKILL.md`），与内置技能目录一起通过 `skills/extraRoots/set` 注入本机 codex。
    - 点击「连接服务端」：按 profile 启动本机 codex app-server，连接 `/ws/agent`，上报 `hello` 并接收 `turn.start`。
    - 普通对话由本机 codex 执行：事件回传 `turn.event`、结束回传 `turn.completed`；支持 steer / cancel / approval / user_input。
    - 入站附件通过 `/ws/agent/files` 下载到本机暂存后交给 codex；反向 `tool.call` 复用服务端 `ui_*` 工具；本地 `send_file` 上传文件后回传附件卡片。

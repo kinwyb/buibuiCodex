@@ -186,18 +186,19 @@ func (a *app) view(c *ui.Context) {
 		Notice:         notice,
 		EditingEnabled: !conn.Connecting && !conn.Connected,
 	}, views.MainActions{
-		SetPage:       a.setPage,
-		Logout:        a.logout,
-		SelectProfile: a.selectProfile,
-		AddProfile:    a.addProfile,
-		DeleteProfile: a.deleteProfile,
-		SaveSettings:  func() { a.saveSettings() },
-		BrowseCodex:   a.browseCodexBin,
-		BrowseWorkDir: a.browseWorkDir,
-		BrowseBrowser: a.browseBrowser,
-		Connect:       a.connect,
-		Disconnect:    a.disconnect,
-		ClearLogs:     a.clearLogs,
+		SetPage:        a.setPage,
+		Logout:         a.logout,
+		SelectProfile:  a.selectProfile,
+		AddProfile:     a.addProfile,
+		DeleteProfile:  a.deleteProfile,
+		SaveSettings:   func() { a.saveSettings() },
+		BrowseCodex:    a.browseCodexBin,
+		BrowseWorkDir:  a.browseWorkDir,
+		BrowseSkillDir: a.browseSkillDir,
+		BrowseBrowser:  a.browseBrowser,
+		Connect:        a.connect,
+		Disconnect:     a.disconnect,
+		ClearLogs:      a.clearLogs,
 	})
 }
 
@@ -396,6 +397,17 @@ func (a *app) browseCodexBin() {
 func (a *app) browseWorkDir() {
 	a.pickFile("选择 Agent 工作目录", a.draft.WorkDir, true, func(path string) {
 		a.draft.WorkDir = path
+	})
+}
+
+// browseSkillDir 打开系统目录选择器选择额外技能根目录。
+func (a *app) browseSkillDir() {
+	defaultPath := strings.TrimSpace(a.draft.SkillDir)
+	if defaultPath == "" {
+		defaultPath = a.draft.WorkDir
+	}
+	a.pickFile("选择额外技能目录", defaultPath, true, func(path string) {
+		a.draft.SkillDir = path
 	})
 }
 

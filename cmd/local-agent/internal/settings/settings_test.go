@@ -25,7 +25,7 @@ func TestFileStoreDefaultsAndRoundTrip(t *testing.T) {
 		TwinProfile:    "work",
 		Profiles: []Profile{
 			{ID: "codex", Name: "本机 Codex", Driver: "codex", Enabled: true, CodexBin: "codex", WorkDir: "/tmp"},
-			{ID: "work", Name: "工作 Codex", Driver: "codex", Enabled: true, Model: "gpt-5", CodexBin: "/usr/local/bin/codex", WorkDir: "/Users/me/work"},
+			{ID: "work", Name: "工作 Codex", Driver: "codex", Enabled: true, Model: "gpt-5", CodexBin: "/usr/local/bin/codex", WorkDir: "/Users/me/work", SkillDir: "/Users/me/skills"},
 		},
 	}
 	if err := store.Save(want); err != nil {
@@ -43,7 +43,7 @@ func TestFileStoreDefaultsAndRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.DefaultProfile != "work" || got.TwinProfile != "work" || !got.RunnerEnabled ||
-		len(got.Profiles) != 2 || got.Profiles[1].Model != "gpt-5" {
+		len(got.Profiles) != 2 || got.Profiles[1].Model != "gpt-5" || got.Profiles[1].SkillDir != "/Users/me/skills" {
 		t.Fatalf("读取配置 = %+v", got)
 	}
 }
@@ -57,11 +57,12 @@ func TestSettingsNormalize(t *testing.T) {
 			{ID: "bad id"},
 			{ID: "codex", Driver: ""},
 			{ID: "codex"},
-			{ID: "claude", Name: "Claude", Driver: "claude", Enabled: true},
+			{ID: "claude", Name: "Claude", Driver: "claude", Enabled: true, SkillDir: "  /Users/me/skills  "},
 		},
 	}
 	got := cfg.Normalize()
-	if len(got.Profiles) != 2 || got.Profiles[0].Name != "codex" || got.Profiles[0].Driver != "codex" {
+	if len(got.Profiles) != 2 || got.Profiles[0].Name != "codex" || got.Profiles[0].Driver != "codex" ||
+		got.Profiles[1].SkillDir != "/Users/me/skills" {
 		t.Fatalf("规范化 profiles = %+v", got.Profiles)
 	}
 	if got.DefaultProfile != "codex" || got.TwinProfile != "" || got.RunnerEnabled {

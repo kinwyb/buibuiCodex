@@ -76,6 +76,14 @@ func renderAgentPage(c *ui.Context, s MainState, actions MainActions) {
 						}
 					})
 				})
+				ui.Field(c, "额外技能目录", func() {
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c, &s.Profile.SkillDir).Grow(1).Placeholder("可选，每个子目录包含 SKILL.md")
+						if ui.Button(c, "选择技能目录").Clicked() && actions.BrowseSkillDir != nil {
+							actions.BrowseSkillDir()
+						}
+					})
+				})
 				ui.Field(c, "说明（baseInstructions）", func() {
 					ui.TextInput(c, &s.Profile.Description).Placeholder("可选")
 				})

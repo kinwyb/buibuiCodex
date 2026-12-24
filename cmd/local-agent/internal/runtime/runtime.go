@@ -159,11 +159,15 @@ func New(opts Options) *Runtime {
 }
 
 func defaultNewDriver(skillDir string) func(settings.Profile, driver.UploadFunc) (driver.Driver, error) {
-	var extraSkillRoots []string
-	if strings.TrimSpace(skillDir) != "" {
-		extraSkillRoots = []string{skillDir}
-	}
+	skillDir = strings.TrimSpace(skillDir)
 	return func(p settings.Profile, upload driver.UploadFunc) (driver.Driver, error) {
+		extraSkillRoots := make([]string, 0, 2)
+		if skillDir != "" {
+			extraSkillRoots = append(extraSkillRoots, skillDir)
+		}
+		if p.SkillDir != "" && p.SkillDir != skillDir {
+			extraSkillRoots = append(extraSkillRoots, p.SkillDir)
+		}
 		switch p.Driver {
 		case settings.DriverCodex, "":
 			return driver.NewCodex(driver.CodexConfig{

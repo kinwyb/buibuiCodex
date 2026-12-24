@@ -361,12 +361,14 @@ func TestProfileEditingAndSaving(t *testing.T) {
 		t.Fatalf("新增 profile 后配置 = %+v draft=%+v", a.cfg.Profiles, a.draft)
 	}
 	a.draft.Name = "工作 Codex"
+	a.draft.SkillDir = "/Users/me/skills"
 	tt.Frame()
 	if err := tt.Click("保存配置"); err != nil {
 		t.Fatal(err)
 	}
 	saved, ok := settingsStore.snapshot()
-	if !ok || len(saved.Profiles) != 2 || saved.Profiles[1].ID != "profile-2" || saved.Profiles[1].Name != "工作 Codex" {
+	if !ok || len(saved.Profiles) != 2 || saved.Profiles[1].ID != "profile-2" || saved.Profiles[1].Name != "工作 Codex" ||
+		saved.Profiles[1].SkillDir != "/Users/me/skills" {
 		t.Fatalf("保存的配置 = %+v ok=%v", saved, ok)
 	}
 
@@ -428,6 +430,21 @@ func TestProfileBrowseFileAndDirectory(t *testing.T) {
 	}
 	if !gotDirectory || a.draft.WorkDir != "/Users/me/work" {
 		t.Fatalf("选择目录后 draft=%+v directory=%v", a.draft, gotDirectory)
+	}
+
+	gotDirectory = false
+	a.pickFile = func(_, _ string, directory bool, onPick func(string)) {
+		gotDirectory = directory
+		if directory {
+			onPick("/Users/me/skills")
+		}
+	}
+	tt.Frame()
+	if err := tt.Click("选择技能目录"); err != nil {
+		t.Fatal(err)
+	}
+	if !gotDirectory || a.draft.SkillDir != "/Users/me/skills" {
+		t.Fatalf("选择技能目录后 draft=%+v directory=%v", a.draft, gotDirectory)
 	}
 
 	// 取消选择不修改原值

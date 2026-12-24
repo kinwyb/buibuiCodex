@@ -26,6 +26,8 @@ type Profile struct {
 	CodexBin string `json:"codexBin,omitempty"`
 	// WorkDir 本机工作目录（agent 读写本地文件的根）；为空时用用户 home
 	WorkDir string `json:"workDir,omitempty"`
+	// SkillDir 可选：额外技能根目录（每个子目录一个技能，内含 SKILL.md）
+	SkillDir string `json:"skillDir,omitempty"`
 	// Description 传给执行后端的说明（codex 作为 baseInstructions）
 	Description string `json:"description,omitempty"`
 	// Env 追加给子进程的环境变量（如供应商 key 的环境变量）
@@ -100,6 +102,7 @@ func (s Settings) Normalize() Settings {
 		if strings.TrimSpace(p.WorkDir) == "" {
 			p.WorkDir = homeDir()
 		}
+		p.SkillDir = strings.TrimSpace(p.SkillDir)
 		out.Profiles = append(out.Profiles, p)
 	}
 	if len(out.Profiles) == 0 {

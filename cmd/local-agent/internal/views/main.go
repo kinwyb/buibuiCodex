@@ -34,18 +34,19 @@ type MainState struct {
 
 // MainActions 主界面动作回调。
 type MainActions struct {
-	SetPage       func(Page)
-	Logout        func()
-	SelectProfile func(index int)
-	AddProfile    func()
-	DeleteProfile func()
-	SaveSettings  func()
-	BrowseCodex   func()
-	BrowseWorkDir func()
-	BrowseBrowser func()
-	Connect       func()
-	Disconnect    func()
-	ClearLogs     func()
+	SetPage        func(Page)
+	Logout         func()
+	SelectProfile  func(index int)
+	AddProfile     func()
+	DeleteProfile  func()
+	SaveSettings   func()
+	BrowseCodex    func()
+	BrowseWorkDir  func()
+	BrowseSkillDir func()
+	BrowseBrowser  func()
+	Connect        func()
+	Disconnect     func()
+	ClearLogs      func()
 }
 
 // RenderMain 渲染登录后的主界面：左侧导航 + 右侧配置页。
