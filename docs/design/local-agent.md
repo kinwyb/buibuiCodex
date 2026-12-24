@@ -74,7 +74,7 @@ Status: Final (已定稿)
 | 数字分身执行器判定 | Web 在线优先；无 Web 时才要求本机 agent + runner | 服务端 agent + Web 页面已可完成数字分身 |
 | UI 工具 | 反向 `tool.call` 调服务端 `ui_*` 工具 | 审批、审计、read/action 档位唯一实现 |
 | 文件传输 | WS 只放 `fileID`，字节走 HTTP（`/ws/agent/files`） | 沿用单帧 1MB 限制的既有结论 |
-| 路径映射 | 远程 agent 不建 workspace、不设 `PathMapper` | 现有 `mapInputMedia` / `mapEventMedia` / `AgentFS` 自动跳过 |
+| 路径映射 | 远程 agent 不建 workspace、不设 `PathMapper` | 现有 `mapInputMedia` / `mapEventMedia` 自动跳过；工作区浏览走远程 `files.*` 代理 |
 | 数字分身开关 | 本机 app 独立开关，关闭时 `hello` 不声明 `runner` 能力 | 本地 agent 与数字分身功能解耦 |
 | 窗口显示 | 用户可配置显示 runner 页面或无头运行 | 本机场景可让用户看到数字分身操作 |
 | 本机后端适配 | app 内统一 `Driver` 接口；codex 复用 `proc` 本地进程，claude 独立实现，其他按同一接口 | 避免每个后端各写一套协议对接 |
@@ -230,8 +230,8 @@ Status: Final (已定稿)
 
 1. 文件仍上传到服务端 filestore（`fileID + owner + TTL`），`chat.send` 只保留 `fileID / name / size / mime`。
 2. 远程 agent 不建 `PathMapper`/工作区，`mapInputMedia` 自动跳过，不移动文件、不改写路径。
-3. `turn.start` 带附件引用与下载地址 `GET /ws/agent/files/{fileID}`（agent token 鉴权 + 归属校验）；本机下载到临时目录 `<staging>/<reqID>/<name>` 后交给对应的 agent profile。
-4. 字节走 HTTP 不走 WS；下载幂等，可重试/续传；turn 结束清理本机暂存，服务端维持 24h TTL。
+3. `turn.start` 带附件引用与下载地址 `GET /ws/agent/files/{fileID}`（agent token 鉴权 + 归属校验）；本机按会话下载到 `<staging>/sessions/<sessionID>/<fileID>/<name>` 后交给对应的 agent profile，同一会话后续 turn 复用。
+4. 字节走 HTTP 不走 WS；下载幂等，可重试/续传；本机复用 `internal/files.RunCleanup` 清理会话暂存（与服务端 agent 临时目录一致，默认 7 天 TTL）；服务端 filestore 维持 24h TTL。
 
 ### 出站（本机 agent → 浏览器/企微）
 
@@ -241,7 +241,7 @@ Status: Final (已定稿)
 ### 本机文件
 
 - 本机 agent 直接在用户授权的工作根目录内读写本机文件，不经过服务端。
-- v1 不做 Web 浏览本机文件系统；远程无映射时 `AgentFS` 自然不可用，`core/ws/server/agentfiles.go` 跳过远程 agent。
+- 前端统一通过 `/ws/agents` 浏览工作区：服务端 agent 走本地 `AgentFS`，本机 agent 经 `/ws/agent` 的 `files.*` 帧代理只读浏览；`/workspace` 映射到 profile 工作目录，`/tmp` 映射到 app 暂存目录。本机 agent 写入能力暂不支持。
 
 ## 本机可执行文件（`cmd/local-agent`）
 
@@ -345,7 +345,7 @@ Driver
 | `internal/agents/manager.go` | 动态 `UnregisterAgent`；`resolveAgent` 按 `Sender.SenderID` 取用户级默认（本地优先）；审批/取消按 session 路由不变 |
 | `internal/manager.go` | 远程 agent 不建 workspace/不设 `PathMapper`；`AttachTools` 对远程 agent 改为经工具宿主暴露 `ui_*`；接入远程 Hub |
 | `core/ws/command/{command,agent_list,agent_skills,chat_send}.go` | `AgentSource` 用户维度；`agent.list` 返回 `kind/online/description`；`chat.send` 校验归属与在线 |
-| `core/ws/server/agentfiles.go` | 远程 agent 无 `AgentFS`，跳过工作区浏览 |
+| `core/ws/server/agentfiles.go` | 统一 `/ws/agents`：服务端 agent 走 `AgentFS`，本机 agent 经 `files.*` 代理只读浏览 |
 | `core/twinrunner/executor.go` | `*Client` 换成 `LocalRunner` 接口（走连接帧）；按数字分身路由表调整 `Delegate` 顺序；新增 `ErrTwinOffline` |
 | `core/twinrunner/observer.go` | 逻辑不变（空闲/撤销关闭经连接下发） |
 | `core/twinrunner/{client,token}.go` | 删除（HTTP 客户端、EDP token provider） |

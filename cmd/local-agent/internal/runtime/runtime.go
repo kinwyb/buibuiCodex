@@ -215,6 +215,9 @@ func (r *Runtime) Connect(parent context.Context) error {
 	r.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(parent)
+	if strings.TrimSpace(r.opts.FilesDir) != "" {
+		go files.RunCleanup(ctx, r.opts.FilesDir)
+	}
 	var helloAgents []agentprotocol.AgentProfile
 	profiles := make(map[string]driverEntry)
 	upload := func(ctx context.Context, name string, reader io.Reader) (*api.UploadedFile, error) {
@@ -830,10 +833,7 @@ func (r *Runtime) runTurn(entry *driverEntry, env *agentprotocol.Envelope, data 
 		r.runMu.Unlock()
 	}()
 
-	media, cleanup, err := r.downloadMedia(turnCtx, env.ReqID, data.Media)
-	if cleanup != nil {
-		defer cleanup()
-	}
+	media, err := r.downloadMedia(turnCtx, data.SessionID, env.ReqID, data.Media)
 	if err != nil {
 		r.log.Warn("turn.failed", "reqID", env.ReqID, "error", fmt.Errorf("下载附件失败: %w", err))
 		done := agentprotocol.NewEnvelope(agentprotocol.TypeTurnCompleted)
@@ -883,28 +883,33 @@ func (r *Runtime) runTurn(entry *driverEntry, env *agentprotocol.Envelope, data 
 	r.enqueueTurnFrame(env.AgentID, env.ReqID, done)
 }
 
-func (r *Runtime) downloadMedia(ctx context.Context, reqID string, refs []agentprotocol.MediaRef) ([]messages.Media, func(), error) {
+func (r *Runtime) downloadMedia(ctx context.Context, sessionID, reqID string, refs []agentprotocol.MediaRef) ([]messages.Media, error) {
 	if len(refs) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
-	dir := filepath.Join(r.opts.FilesDir, safeSegment(reqID))
-	cleanup := func() { _ = os.RemoveAll(dir) }
+	sessionKey := strings.TrimSpace(sessionID)
+	if sessionKey == "" {
+		sessionKey = reqID
+	}
+	sessionDir := filepath.Join(r.opts.FilesDir, "sessions", safeSegment(sessionKey))
 	out := make([]messages.Media, 0, len(refs))
 	for _, ref := range refs {
 		if ref.FileID == "" {
 			continue
 		}
 		name := filepath.Base(strings.TrimSpace(ref.Name))
-		if name == "" || name == "." || name == string(filepath.Separator) {
+		if name == "" || name == "." || name == ".." || name == string(filepath.Separator) {
 			name = ref.FileID
 		}
+		dir := filepath.Join(sessionDir, safeSegment(ref.FileID))
 		dst := filepath.Join(dir, name)
-		dlCtx, cancel := context.WithTimeout(ctx, fileTimeout)
-		err := r.api.DownloadFile(dlCtx, r.opts.Token, ref.FileID, dst)
-		cancel()
-		if err != nil {
-			cleanup()
-			return nil, nil, err
+		if info, err := os.Stat(dst); err != nil || info.IsDir() || (ref.Size > 0 && info.Size() != ref.Size) {
+			dlCtx, cancel := context.WithTimeout(ctx, fileTimeout)
+			err := r.api.DownloadFile(dlCtx, r.opts.Token, ref.FileID, dst)
+			cancel()
+			if err != nil {
+				return nil, err
+			}
 		}
 		meta := messages.NewMediaMetaData()
 		meta.SetFileName(name)
@@ -917,7 +922,7 @@ func (r *Runtime) downloadMedia(ctx context.Context, reqID string, refs []agentp
 			Metadata: meta,
 		})
 	}
-	return out, cleanup, nil
+	return out, nil
 }
 
 // CallTool 实现 driver.ToolInvoker：调用服务端动态工具并等待 tool.result。

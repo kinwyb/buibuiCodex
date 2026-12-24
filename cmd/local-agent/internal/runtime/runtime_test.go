@@ -21,6 +21,7 @@ import (
 	agentprotocol "github.com/kinwyb/buibuiCodex/internal/agents/remote/protocol"
 	"github.com/kinwyb/buibuiCodex/internal/common"
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
+	"github.com/kinwyb/buibuiCodex/internal/files"
 )
 
 type logBuffer struct {
@@ -488,6 +489,73 @@ func TestRuntimeRunsTwinExecutorFrames(t *testing.T) {
 		defer fake.mu.Unlock()
 		return fake.closes >= 1
 	})
+}
+
+func TestRuntimeStagesMediaBySessionAndReusesAcrossTurns(t *testing.T) {
+	var downloads int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws/agent/files/file-1" {
+			http.NotFound(w, r)
+			return
+		}
+		downloads++
+		_, _ = w.Write([]byte("hello-file"))
+	}))
+	defer server.Close()
+
+	filesDir := t.TempDir()
+	rt := New(Options{BaseURL: server.URL, Token: "tk-1", FilesDir: filesDir})
+	refs := []agentprotocol.MediaRef{{
+		FileID: "file-1", Name: "a.txt", Size: int64(len("hello-file")), Mime: "text/plain", Type: messages.MediaTypeFile,
+	}}
+
+	media1, err := rt.downloadMedia(context.Background(), "session-1", "req-1", refs)
+	if err != nil {
+		t.Fatalf("第一轮下载失败: %v", err)
+	}
+	wantPath := filepath.Join(filesDir, "sessions", "session-1", "file-1", "a.txt")
+	if len(media1) != 1 || media1[0].URL != wantPath {
+		t.Fatalf("第一轮媒体 = %+v，want path %s", media1, wantPath)
+	}
+	data, err := os.ReadFile(wantPath)
+	if err != nil || string(data) != "hello-file" {
+		t.Fatalf("第一轮文件内容 = %q err=%v", data, err)
+	}
+
+	// 下一轮同一个 session 继续使用同一个 fileID：路径稳定且不重复下载。
+	media2, err := rt.downloadMedia(context.Background(), "session-1", "req-2", refs)
+	if err != nil {
+		t.Fatalf("第二轮下载失败: %v", err)
+	}
+	if len(media2) != 1 || media2[0].URL != wantPath {
+		t.Fatalf("第二轮媒体 = %+v，应复用 %s", media2, wantPath)
+	}
+	if downloads != 1 {
+		t.Fatalf("同一会话同一文件不应重复下载，downloads=%d", downloads)
+	}
+
+	// 复用服务端 agent 的 files.Clean：超过 TTL 的暂存文件和空目录会被回收。
+	oldDir := filepath.Join(filesDir, "sessions", "old-session")
+	if err := os.MkdirAll(oldDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldFile := filepath.Join(oldDir, "old.txt")
+	if err := os.WriteFile(oldFile, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-files.DefaultTTL - time.Minute)
+	if err := os.Chtimes(oldFile, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if removed := files.Clean(filesDir, files.DefaultTTL, time.Now()); removed != 1 {
+		t.Fatalf("files.Clean 应删除 1 个过期文件，实际 %d", removed)
+	}
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Fatalf("过期 session 暂存应被清理: %v", err)
+	}
+	if _, err := os.Stat(wantPath); err != nil {
+		t.Fatalf("当前 session 暂存不应被清理: %v", err)
+	}
 }
 
 func TestRuntimeLocalFilesBrowseAndRead(t *testing.T) {

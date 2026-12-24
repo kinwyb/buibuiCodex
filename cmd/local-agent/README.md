@@ -10,7 +10,7 @@
    - 额外技能目录下每个子目录是一个技能（内含 `SKILL.md`），与内置技能目录一起通过 `skills/extraRoots/set` 注入本机 codex。
    - 点击「连接服务端」：按 profile 启动本机 codex app-server，连接 `/ws/agent`，上报 `hello` 并接收 `turn.start`。
    - 普通对话由本机 codex 执行：事件回传 `turn.event`、结束回传 `turn.completed`；支持 steer / cancel / approval / user_input。
-   - 入站附件通过 `/ws/agent/files` 下载到本机暂存后交给 codex；反向 `tool.call` 复用服务端 `ui_*` 工具；本地 `send_file` 上传文件后回传附件卡片。
+   - 入站附件通过 `/ws/agent/files` 下载到本机会话暂存目录后交给 codex，同一会话后续 turn 复用；暂存复用 `internal/files.RunCleanup` 定期清理；反向 `tool.call` 复用服务端 `ui_*` 工具；本地 `send_file` 上传文件后回传附件卡片。
 3. 数字分身 runner（连接级开关）：主页面可配置数字分身 Profile、前端地址（bodaWay 页面）、浏览器路径与是否显示窗口。
    - 收到服务端 `executor.open` 时，用独立浏览器上下文（rod `Incognito()`）打开前端，注入登录 token、`buibui.agent.executor-enabled` 与 `buibui.agent.viewer-id`（`twin-<userID>`），页面经 `/ws` 以 `executor.ready` 注册为数字分身执行器；
    - 收到 `executor.close` 关闭页面与浏览器；`executor.sessions` 返回当前页面摘要；
