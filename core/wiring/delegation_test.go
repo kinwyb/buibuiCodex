@@ -32,17 +32,17 @@ func discardSlog() *slog.Logger {
 }
 
 type fakeLocalRunner struct {
-	mu        sync.Mutex
-	available bool
-	twinAgent string
-	openErr   error
-	openCalls int
-	openUser  string
-	openMode  string
+	mu         sync.Mutex
+	available  bool
+	localAgent string
+	openErr    error
+	openCalls  int
+	openUser   string
+	openMode   string
 }
 
-func (f *fakeLocalRunner) Available(string) bool     { return f.available }
-func (f *fakeLocalRunner) TwinAgentID(string) string { return f.twinAgent }
+func (f *fakeLocalRunner) Available(string) bool      { return f.available }
+func (f *fakeLocalRunner) LocalAgentID(string) string { return f.localAgent }
 func (f *fakeLocalRunner) Open(_ context.Context, userID, mode string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -96,9 +96,9 @@ func TestRegisterWebDelegationOpensRunnerWhenAvailable(t *testing.T) {
 	web := newWiringWebServer(t)
 	bus := delegation.NewBus()
 	runner := &fakeLocalRunner{
-		available: true,
-		twinAgent: "local:u1:twin",
-		openErr:   twinrunner.ErrRunnerOpenFailed,
+		available:  true,
+		localAgent: "local:u1:twin",
+		openErr:    twinrunner.ErrRunnerOpenFailed,
 	}
 	cfg := &config.TwinRunnerConfig{ReadyTimeoutSeconds: 1, RequestTimeoutSeconds: 1}
 	if _, err := RegisterWebDelegation(bus, web, cfg, runner, discardSlog()); err != nil {

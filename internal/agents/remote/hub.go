@@ -417,13 +417,18 @@ func (h *Hub) DefaultAgentID(userID string) string {
 	return state.defaultAgent
 }
 
-// TwinAgentID 返回数字分身使用的本机 agent；本机未启用数字分身时返回空。
-func (h *Hub) TwinAgentID(userID string) string {
+// LocalAgentID 返回本机优先执行的 agent（数字分身委派也用它）：
+// 连接在线即返回——配置了数字分身 profile 用它，否则用本机默认 profile；
+// 与是否启用 runner 无关，runner 只决定能否由本机拉起数字分身页面。
+func (h *Hub) LocalAgentID(userID string) string {
 	state := h.connection(userID)
-	if state == nil || !state.runnerEnabled {
+	if state == nil {
 		return ""
 	}
-	return state.twinAgent
+	if state.twinAgent != "" {
+		return state.twinAgent
+	}
+	return state.defaultAgent
 }
 
 // RunnerAvailable 返回本机是否具备数字分身服务能力：连接在线、启用 runner、twin profile 存在。

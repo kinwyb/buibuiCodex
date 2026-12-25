@@ -23,7 +23,7 @@ import (
 type fakeRunner struct {
 	mu         sync.Mutex
 	available  bool
-	twinAgent  string
+	localAgent string
 	sessions   []SessionInfo
 	openFn     func(userID, mode string) error
 	closeFn    func(userID, reason string)
@@ -37,8 +37,8 @@ type closeCall struct {
 }
 
 func (f *fakeRunner) Available(string) bool { return f.available }
-func (f *fakeRunner) TwinAgentID(string) string {
-	return f.twinAgent
+func (f *fakeRunner) LocalAgentID(string) string {
+	return f.localAgent
 }
 func (f *fakeRunner) Open(_ context.Context, userID, mode string) error {
 	f.mu.Lock()
@@ -85,7 +85,7 @@ func TestExecutorUsesActiveExecutorWithoutCallingRunner(t *testing.T) {
 	wsServer, port, msgBus := startTwinRunnerWSServer(t, true)
 	dialExecutorPage(t, port, "viewer-employee", "read")
 
-	runner := &fakeRunner{available: true, twinAgent: "local:u1:twin"}
+	runner := &fakeRunner{available: true, localAgent: "local:u1:twin"}
 	sub, err := msgBus.SubInputMessage()
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +128,82 @@ func TestExecutorUsesActiveExecutorWithoutCallingRunner(t *testing.T) {
 	}
 }
 
+// TestExecutorLocalAgentOverridesChannelDefault 本地 agent 在线即优先本地执行：
+// 渠道账号的 default_agent 会随消息带进来，不能挡住本地 agent；与是否启用 runner 无关。
+func TestExecutorLocalAgentOverridesChannelDefault(t *testing.T) {
+	wsServer, port, msgBus := startTwinRunnerWSServer(t, true)
+	dialExecutorPage(t, port, "viewer-employee", "read")
+
+	sub, err := msgBus.SubInputMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	exec := NewExecutor(ExecutorOptions{
+		Web:            wsServer,
+		Runner:         &fakeRunner{available: false, localAgent: "local:u1:codex"},
+		ReadyTimeout:   time.Second,
+		RequestTimeout: time.Second,
+	})
+	if _, err := exec.Delegate(context.Background(), &messages.DelegationRequest{
+		UserID:    "u1",
+		Content:   "我桌面有哪些文件",
+		Mode:      messages.DelegationModeRead,
+		AgentName: "codex",
+		Origin:    messages.DelegationOrigin{Channel: "wxcom:work", ChatID: "1", SenderID: "wx-u1"},
+	}); err != nil {
+		t.Fatalf("Delegate error = %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	msg, ok := sub.Consume(ctx)
+	if !ok || msg == nil {
+		t.Fatal("未发布委派任务")
+	}
+	if msg.AgentName != "local:u1:codex" {
+		t.Fatalf("本地 agent 在线时应覆盖渠道默认 agent，实际 %q", msg.AgentName)
+	}
+}
+
+// TestExecutorKeepsChannelDefaultWhenLocalOffline 本地 agent 不在线时保留渠道默认 agent 走服务端。
+func TestExecutorKeepsChannelDefaultWhenLocalOffline(t *testing.T) {
+	wsServer, port, msgBus := startTwinRunnerWSServer(t, true)
+	dialExecutorPage(t, port, "viewer-employee", "read")
+
+	sub, err := msgBus.SubInputMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	exec := NewExecutor(ExecutorOptions{
+		Web:            wsServer,
+		Runner:         &fakeRunner{available: false},
+		ReadyTimeout:   time.Second,
+		RequestTimeout: time.Second,
+	})
+	if _, err := exec.Delegate(context.Background(), &messages.DelegationRequest{
+		UserID:    "u1",
+		Content:   "查询今天的订单",
+		Mode:      messages.DelegationModeRead,
+		AgentName: "codex",
+	}); err != nil {
+		t.Fatalf("Delegate error = %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	msg, ok := sub.Consume(ctx)
+	if !ok || msg == nil {
+		t.Fatal("未发布委派任务")
+	}
+	if msg.AgentName != "codex" {
+		t.Fatalf("本地 agent 不在线时应保留渠道默认 agent，实际 %q", msg.AgentName)
+	}
+}
+
 func TestExecutorOpensRunnerAndDelegates(t *testing.T) {
 	wsServer, port, msgBus := startTwinRunnerWSServer(t, true)
 	sub, err := msgBus.SubInputMessage()
@@ -139,8 +215,8 @@ func TestExecutorOpensRunnerAndDelegates(t *testing.T) {
 	openCalled := make(chan string, 1)
 	dialDone := make(chan struct{})
 	runner := &fakeRunner{
-		available: true,
-		twinAgent: "local:u1:twin",
+		available:  true,
+		localAgent: "local:u1:twin",
 		openFn: func(_, mode string) error {
 			openCalled <- mode
 			go func() {
@@ -268,7 +344,7 @@ func TestExecutorRejectsDisabledAndInvalidRequests(t *testing.T) {
 
 func TestExecutorReadyTimeoutClosesRunnerPage(t *testing.T) {
 	wsServer, _, _ := startTwinRunnerWSServer(t, true)
-	runner := &fakeRunner{available: true, twinAgent: "local:u1:twin"}
+	runner := &fakeRunner{available: true, localAgent: "local:u1:twin"}
 	exec := NewExecutor(ExecutorOptions{
 		Web:            wsServer,
 		Runner:         runner,
@@ -301,8 +377,8 @@ func TestExecutorSingleFlightForSameUser(t *testing.T) {
 	releaseOpen := make(chan struct{})
 	openStarted := make(chan struct{}, 2)
 	runner := &fakeRunner{
-		available: true,
-		twinAgent: "local:u1:twin",
+		available:  true,
+		localAgent: "local:u1:twin",
 		openFn: func(_, _ string) error {
 			openCalls.Add(1)
 			openStarted <- struct{}{}
@@ -361,8 +437,8 @@ func TestExecutorSupersededByEmployeeBrowser(t *testing.T) {
 	wsServer, port, _ := startTwinRunnerWSServer(t, true)
 	openCalled := make(chan struct{}, 1)
 	runner := &fakeRunner{
-		available: true,
-		twinAgent: "local:u1:twin",
+		available:  true,
+		localAgent: "local:u1:twin",
 		openFn: func(_, _ string) error {
 			openCalled <- struct{}{}
 			return nil
@@ -409,9 +485,9 @@ func TestExecutorSupersededByEmployeeBrowser(t *testing.T) {
 func TestResumeDelegationReusesRunnerSession(t *testing.T) {
 	wsServer, port, _ := startTwinRunnerWSServer(t, true)
 	runner := &fakeRunner{
-		available: true,
-		twinAgent: "local:u1:twin",
-		sessions:  []SessionInfo{{UserID: "u1", ViewerID: common.ViewerID("u1"), State: "open"}},
+		available:  true,
+		localAgent: "local:u1:twin",
+		sessions:   []SessionInfo{{UserID: "u1", ViewerID: common.ViewerID("u1"), State: "open"}},
 	}
 	exec := NewExecutor(ExecutorOptions{
 		Web:            wsServer,
@@ -445,7 +521,7 @@ func TestEnsureReusesActiveExecutorInsideSingleflight(t *testing.T) {
 	wsServer, port, _ := startTwinRunnerWSServer(t, true)
 	dialExecutorPage(t, port, "viewer-employee", "read")
 
-	runner := &fakeRunner{available: true, twinAgent: "local:u1:twin"}
+	runner := &fakeRunner{available: true, localAgent: "local:u1:twin"}
 	exec := NewExecutor(ExecutorOptions{
 		Web:            wsServer,
 		Runner:         runner,

@@ -59,10 +59,10 @@ func NewExecutor(opts ExecutorOptions) *Executor {
 
 // Delegate 数字分身委派入口：
 //
-//  1. 有在线 Web 执行器：直接复用（服务端 agent 也能完成数字分身，不要求本机 agent），
-//     本机 twin profile 在线时优先用它执行。
-//  2. 无 Web 执行器：必须本机在线且启用数字分身，否则返回 ErrTwinOffline；
-//     由本机 runner 启动页面，再由本机 twin profile 执行。
+//  1. agent 选择：本地 agent 在线即优先本地（数字分身 profile 优先，缺省本机默认 profile），
+//     与是否启用 runner 无关；本地不在线时保留请求携带的通道默认 agent（空则服务端默认）。
+//  2. 页面执行器：有在线 Web 执行器直接复用；没有则要求本机在线且启用 runner，
+//     由本机 runner 启动页面，否则返回 ErrTwinOffline。
 func (e *Executor) Delegate(ctx context.Context, req *messages.DelegationRequest) (*messages.DelegationResult, error) {
 	if !e.opts.Web.DelegationEnabled() {
 		return nil, messages.ErrDelegationDisabled
@@ -70,9 +70,12 @@ func (e *Executor) Delegate(ctx context.Context, req *messages.DelegationRequest
 	if err := server.ValidateDelegationRequest(req); err != nil {
 		return nil, err
 	}
-	// 未显式指定 agent 时，本机数字分身 profile 在线则优先使用；否则留空走服务端默认 agent。
-	if req.AgentName == "" && e.opts.Runner != nil {
-		req.AgentName = e.opts.Runner.TwinAgentID(req.UserID)
+	// 本地 agent 在线即优先本地执行（与数字分身 runner 无关）；
+	// req.AgentName 通常来自渠道账号默认 agent，仅在本地不在线时作为服务端 agent 回退。
+	if e.opts.Runner != nil {
+		if localAgent := e.opts.Runner.LocalAgentID(req.UserID); localAgent != "" {
+			req.AgentName = localAgent
+		}
 	}
 
 	if !e.opts.Web.HasActiveExecutor(req.UserID) {

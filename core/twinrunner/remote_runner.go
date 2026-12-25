@@ -26,12 +26,12 @@ func (r *RemoteRunner) Available(userID string) bool {
 	return r != nil && r.hub != nil && r.hub.RunnerAvailable(userID)
 }
 
-// TwinAgentID 返回数字分身使用的本机 agent。
-func (r *RemoteRunner) TwinAgentID(userID string) string {
+// LocalAgentID 返回本机优先执行的 agent。
+func (r *RemoteRunner) LocalAgentID(userID string) string {
 	if r == nil || r.hub == nil {
 		return ""
 	}
-	return r.hub.TwinAgentID(userID)
+	return r.hub.LocalAgentID(userID)
 }
 
 // Open 通知本机 runner 启动页面执行器（页面就绪由 ws.Server.WaitExecutor 等待）。

@@ -73,8 +73,8 @@ func TestHubAttachCreatesAgentsAndAck(t *testing.T) {
 	if hub.DefaultAgentID("u1") != "local:u1:codex" {
 		t.Fatalf("default agent = %q", hub.DefaultAgentID("u1"))
 	}
-	if hub.TwinAgentID("u1") != "local:u1:claude" {
-		t.Fatalf("twin agent = %q", hub.TwinAgentID("u1"))
+	if hub.LocalAgentID("u1") != "local:u1:claude" {
+		t.Fatalf("local agent = %q", hub.LocalAgentID("u1"))
 	}
 	if !hub.RunnerAvailable("u1") {
 		t.Fatal("启用 runner 且有 twin profile 时应可用")
@@ -98,7 +98,7 @@ func TestHubAttachCreatesAgentsAndAck(t *testing.T) {
 	if len(unregistered) != 2 {
 		t.Fatalf("unregistered = %v", unregistered)
 	}
-	if hub.RunnerAvailable("u1") || hub.DefaultAgentID("u1") != "" {
+	if hub.RunnerAvailable("u1") || hub.DefaultAgentID("u1") != "" || hub.LocalAgentID("u1") != "" {
 		t.Fatal("Detach 后不应再可用")
 	}
 }
@@ -167,15 +167,19 @@ func TestHubFileRPC(t *testing.T) {
 	}
 }
 
-func TestHubRunnerDisabledHidesTwinAgent(t *testing.T) {
+func TestHubRunnerDisabledKeepsLocalAgent(t *testing.T) {
 	hub := NewHub(&fakeRegistrar{}, nil)
 	hello := testHello()
 	hello.Runner = &protocol.RunnerState{Enabled: false}
 	if _, err := hub.Attach(newFakeConn("conn-1"), "u1", hello); err != nil {
 		t.Fatal(err)
 	}
-	if hub.TwinAgentID("u1") != "" || hub.RunnerAvailable("u1") {
-		t.Fatalf("未启用数字分身时不应有 twin agent: %q", hub.TwinAgentID("u1"))
+	// 关闭数字分身只影响 runner 起页面，本地 agent 在线仍优先本地执行。
+	if hub.LocalAgentID("u1") != "local:u1:codex" {
+		t.Fatalf("runner 关闭时本地 agent 仍应优先执行，实际 %q", hub.LocalAgentID("u1"))
+	}
+	if hub.RunnerAvailable("u1") {
+		t.Fatal("未启用 runner 时不应具备数字分身起页面能力")
 	}
 }
 

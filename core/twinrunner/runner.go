@@ -15,16 +15,14 @@ type SessionInfo struct {
 	LastActiveAt time.Time
 }
 
-// LocalRunner 是服务端对“本机 runner”的控制面。
-//
-// 通过该用户的本机 agent 连接（/ws/agent）下发 executor.open / executor.close /
-// executor.sessions 帧；不再有 HTTP 控制面，也不再由服务端签发页面 token——
-// 本机 app 用自己登录得到的 token 注入页面。
+// LocalRunner 是服务端对本机连接的控制面：读取本机优先执行的 agent，
+// 并通过该连接（/ws/agent）下发 executor.open / executor.close / executor.sessions 帧。
+// 不再有 HTTP 控制面，也不再由服务端签发页面 token——本机 app 用自己登录得到的 token 注入页面。
 type LocalRunner interface {
 	// Available 本机连接是否在线、已启用数字分身且存在数字分身 profile。
 	Available(userID string) bool
-	// TwinAgentID 数字分身使用的本机 agent（local:<userID>:<profile>）；不可用时返回空。
-	TwinAgentID(userID string) string
+	// LocalAgentID 本机优先执行的 agent（local:<userID>:<profile>）；本机不在线时返回空。
+	LocalAgentID(userID string) string
 	// Open 让本机 runner 按 mode 启动页面执行器。
 	Open(ctx context.Context, userID, mode string) error
 	// Close 让本机关闭页面执行器。

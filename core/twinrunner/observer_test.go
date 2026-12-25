@@ -15,7 +15,7 @@ type observingRunner struct {
 }
 
 func (r *observingRunner) Available(string) bool                      { return true }
-func (r *observingRunner) TwinAgentID(string) string                  { return "" }
+func (r *observingRunner) LocalAgentID(string) string                 { return "" }
 func (r *observingRunner) Open(context.Context, string, string) error { return nil }
 func (r *observingRunner) Sessions(context.Context, string) ([]SessionInfo, error) {
 	return nil, nil

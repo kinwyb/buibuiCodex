@@ -40,7 +40,7 @@ Status: Final (已定稿)
 
 - 服务端先开放一套稳定接口：`/ws/agent` 协议、`/ws/agent/files`、用户级 agent 注册/路由、`LocalRunner` 接口、反向 `tool.call` 契约，并可用 fake 本机 agent 离线验证。
 - 本机 app 支持多 agent profile（codex / claude / 自定义），有一套统一的执行后端适配层；用户可配置默认 agent、数字分身使用的 agent、模型与工作目录。
-- 数字分身：Web 执行器在线时服务端 agent 即可完成，不要求本机 agent；Web 执行器不在线时由本机 runner 启动本机页面，要求本机连接在线、启用数字分身且数字分身 profile 在线，否则提示「分身不在线」。
+- 数字分身：agent 始终「本地 agent 在线优先本地，否则服务端」；页面执行器 Web 在线优先用 Web，不在线时由本机 runner 启动本机页面（要求本机连接在线且启用 runner，否则提示「分身不在线」）。
 - 本机 app 登录一次即持有 token，不再由服务端签发数字分身 token；服务端根据 token 解析用户并绑定本机连接。
 - 文件在浏览器/企微、服务端、本机 agent 之间可靠流转，不把字节塞进 WebSocket 帧。
 - 数字分身的 UI 操作与审批继续复用服务端 `ui_*` 工具与 `UIActionApprovalGate`，不重复实现。
@@ -165,25 +165,28 @@ Status: Final (已定稿)
 
 ### 数字分身
 
-| Web 执行器在线 | 本地 twin profile 在线 | 行为 |
-| --- | --- | --- |
-| 是 | 否 | 服务端 agent + Web 页面（现状不变） |
-| 是 | 是 | 本地 twin profile + Web 页面（本地 agent 优先） |
-| 否 | 是且启用 runner | 本机 runner 起页面 + 本地 twin profile |
-| 否 | 否 / 未启用 runner | 返回 `ErrTwinOffline` → 「分身不在线」 |
+数字分身的 agent 选择与普通对话一致：本地 agent 在线即优先本地执行（与是否启用 runner 无关）；数字分身只决定页面执行器。
+
+| Web 执行器在线 | 本地 agent 在线 | runner | 行为 |
+| --- | --- | --- | --- |
+| 是 | 是 | 任意 | 本地 agent + Web 页面 |
+| 是 | 否 | 任意 | 请求携带的通道默认 agent（空则服务端默认）+ Web 页面 |
+| 否 | 是 | 启用 | 本机 runner 起页面 + 本地 agent |
+| 否 | 是 | 未启用 | 返回 `ErrTwinOffline` → 「分身不在线」 |
+| 否 | 否 | 任意 | 返回 `ErrTwinOffline` → 「分身不在线」 |
 
 判定顺序（`twinrunner.Executor.Delegate`）：
 
 ```text
 1) 数字分身总开关 / 参数校验
-2) HasActiveExecutor(userID) == true
-     → 不要求本机 agent 在线
-     → agent = 本地 twin profile 在线 ? 它 : 服务端默认 agent
+2) agent = 本地 agent 在线 ? 本机优先 profile（数字分身 profile 优先，缺省本机默认 profile）
+                : 请求携带的通道默认 agent（空则服务端默认）
+3) HasActiveExecutor(userID) == true
      → ws.Server.Delegate
-3) 否则
-     → 本机连接在线 && runner 已启用 && twin profile 在线？
+4) 否则
+     → 本机连接在线 && runner 已启用？
          否 → ErrTwinOffline（"分身不在线"）
-         是 → executor.open → WaitExecutor → ws.Server.Delegate（AgentName = local:<userID>:<twin>）
+         是 → executor.open → WaitExecutor → ws.Server.Delegate
 ```
 
 错误文案（`internal/delegation/delegation.go digitalTwinErrorText`）：新增 `ErrTwinOffline → 「分身不在线，请打开本机助手并启用数字分身」`；`ErrRunnerReadyTimeout / ErrRunnerOpenFailed` 仍为「启动失败，请稍后再试」，区分「不在线」与「在线但起不来」。
@@ -309,7 +312,7 @@ Driver
 
 - profile 管理：新增/删除/启用/禁用，选择 driver、模型、API key/base URL（存钥匙串）、工作目录与允许访问的工作根、本地技能目录。
 - 默认 profile：普通对话「本地优先」使用的 profile。
-- 数字分身 profile：数字分身使用的 profile，缺省跟随默认；未配置/离线时按「分身不在线」处理。
+- 数字分身 profile：数字分身委派时优先选用的本机 profile，缺省跟随本地默认 profile；本机在线即优先本地执行（与 runner 开关无关）。
 - 数字分身开关：连接级开关，控制 hello 是否声明 `runner`。
 - 页面显示：`show_window` 控制 runner 起本地页面时是否显示窗口。
 
@@ -318,17 +321,17 @@ Driver
 ### 无 Web 执行器
 
 1. 企微消息 → `delegation.Bus` → `twinrunner.Executor.Delegate`。
-2. 无在线执行器 → 校验本机连接在线、runner 已启用、twin profile 在线；不满足 → 回复「分身不在线」。
+2. 无在线执行器 → 校验本机连接在线、runner 已启用；不满足 → 回复「分身不在线」（agent 仍优先本机 profile）。
 3. single-flight → 经连接发 `executor.open`。
 4. 本机 runner 起页面 → 页面连 `/ws` → `executor.ready`。
-5. 服务端 `WaitExecutor` → `ws.Server.Delegate`（`AgentName=local:<userID>:<twin>`，附带 `digital-twin-response`）。
+5. 服务端 `WaitExecutor` → `ws.Server.Delegate`（`AgentName` 为本机优先 profile，附带 `digital-twin-response`）。
 6. 本机 agent 执行 turn；界面操作走反向 `tool.call` → 服务端 `ui_*` 工具 → `ui.request` → 本机页面；审批仍走企微。
 7. 事件经 Manager 落库、回传企业微信（`internal/delegation` 不改）。
 8. 任务终态 → 空闲超时 → `Observer` 发 `executor.close` → 本机关页面。
 
 ### 有 Web 执行器
 
-跳过 2-5，直接委派到在线页面；agent 按「数字分身」路由表选择（twin profile 在线优先，否则服务端默认 agent）。
+跳过 2-5，直接委派到在线页面；agent 选择同上：本地 agent 在线优先本地，否则用请求携带的通道默认 agent（空则服务端默认 agent）。
 
 ### 服务重启恢复（`ResumeDelegation`）
 
@@ -383,7 +386,7 @@ Driver
 
 ## 默认假设
 
-1. Web 执行器在线且本地 twin profile 也在线时，按「本地 agent 优先」执行（本地 agent 经反向 `ui_*` 驱动 Web 页面）；若要固定用服务端 agent，只需改 `Delegate` 一处选择逻辑。
+1. 本地 agent 在线即按「本地 agent 优先」执行（数字分身委派同样如此，本地 agent 经反向 `ui_*` 驱动 Web 页面），与是否启用数字分身 runner 无关；本地不在线时才用请求携带的服务端 agent / 服务端默认 agent。若要固定用服务端 agent，只需改 `Delegate` 一处选择逻辑。
 2. 显式选择的服务端 agent 优先于「本地优先」默认；已绑定 thread 的 agent 不因上线/下线自动切换。
 3. 本机 app「启用数字分身」关闭时，本地 agent 仍可服务普通对话，只是不具备 runner 能力。
 4. 默认本地 profile 与数字分身 profile 由本机 app 配置；未配置时取第一个启用的 profile。
