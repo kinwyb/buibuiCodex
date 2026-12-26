@@ -579,3 +579,57 @@ func TestSessionExtensionFlushesPersistBeforeFinished(t *testing.T) {
 		t.Fatalf("收尾帧返回时应已落库 2 条事件，实际 %d", len(rows))
 	}
 }
+
+func TestSessionExtensionScopesDelegatedThreadsByOrigin(t *testing.T) {
+	ctx := context.Background()
+	store := newTestSessionDB(t)
+	ext := NewSessionExtension(store)
+	agent := &fakeAgent{id: "codex"}
+
+	fromA := newDelegatedState("req-a1", "twin-s", "查订单", "acc-a")
+	fromB := newDelegatedState("req-b1", "twin-s", "查物流", "acc-b")
+
+	// 首次委派都不应命中任何 thread。
+	if err := ext.BeforePrompt(ctx, fromA, agent); err != nil {
+		t.Fatalf("BeforePrompt A 失败: %v", err)
+	}
+	if got := fromA.Input.ThreadID(); got != "" {
+		t.Fatalf("来源 A 首轮不应命中 thread，实际 %q", got)
+	}
+	fromA.Input.Metadata.SetThreadID("th-a")
+	ext.AfterPrompt(ctx, fromA, agent, nil)
+
+	if err := ext.BeforePrompt(ctx, fromB, agent); err != nil {
+		t.Fatalf("BeforePrompt B 失败: %v", err)
+	}
+	if got := fromB.Input.ThreadID(); got != "" {
+		t.Fatalf("来源 B 不应命中来源 A 的 thread，实际 %q", got)
+	}
+	fromB.Input.Metadata.SetThreadID("th-b")
+	ext.AfterPrompt(ctx, fromB, agent, nil)
+
+	// 同来源第二轮复用各自 thread。
+	fromA2 := newDelegatedState("req-a2", "twin-s", "继续", "acc-a")
+	if err := ext.BeforePrompt(ctx, fromA2, agent); err != nil {
+		t.Fatalf("BeforePrompt A2 失败: %v", err)
+	}
+	if got := fromA2.Input.ThreadID(); got != "th-a" {
+		t.Fatalf("来源 A 第二轮应复用 th-a，实际 %q", got)
+	}
+	fromB2 := newDelegatedState("req-b2", "twin-s", "继续", "acc-b")
+	if err := ext.BeforePrompt(ctx, fromB2, agent); err != nil {
+		t.Fatalf("BeforePrompt B2 失败: %v", err)
+	}
+	if got := fromB2.Input.ThreadID(); got != "th-b" {
+		t.Fatalf("来源 B 第二轮应复用 th-b，实际 %q", got)
+	}
+
+	// 同 session 的普通消息使用 session 级作用域，不复用委派 thread。
+	plain := newTestState("req-p", "twin-s", "普通消息")
+	if err := ext.BeforePrompt(ctx, plain, agent); err != nil {
+		t.Fatalf("BeforePrompt 普通消息失败: %v", err)
+	}
+	if got := plain.Input.ThreadID(); got != "" {
+		t.Fatalf("普通消息不应复用委派 thread，实际 %q", got)
+	}
+}

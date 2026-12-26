@@ -13,6 +13,7 @@ import (
 type SessionThread struct {
 	ThreadID   string     `json:"thread_id" gorm:"primaryKey;type:varchar(128)"`
 	SessionID  string     `json:"session_id" gorm:"index;type:varchar(128)"`
+	ThreadKey  string     `json:"thread_key,omitempty" gorm:"index;type:varchar(128)"` // 线程作用域：普通会话=session_id，数字分身按来源派生
 	Agent      string     `json:"agent" gorm:"index;type:varchar(64)"`
 	CreateTime time.Time  `json:"create_time" gorm:"index;not null"` // 创建时间
 	LastUpdate time.Time  `json:"last_update" gorm:"index;not null"` // 最后更新时间
@@ -88,6 +89,9 @@ func (s *sessionStorage) ThreadSave(ctx context.Context, thread *SessionThread) 
 	if thread.LastUpdate.IsZero() {
 		thread.LastUpdate = time.Now()
 	}
+	if thread.ThreadKey == "" {
+		thread.ThreadKey = thread.SessionID
+	}
 	// thread_id 已存在时只更新 last_update，不存在则插入。
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "thread_id"}},
@@ -104,10 +108,12 @@ func (s *sessionStorage) ThreadDelete(ctx context.Context, sessionID, threadID s
 		Update("isdel", true).Error
 }
 
-func (s *sessionStorage) LastThread(ctx context.Context, sessionID, agent string) *SessionThread {
+// LastThread 查询指定线程作用域下指定 agent 最近使用的线程。
+// threadKey 普通会话等于 sessionID；数字分身委派为按来源派生的作用域键。
+func (s *sessionStorage) LastThread(ctx context.Context, threadKey, agent string) *SessionThread {
 	var thread SessionThread
 	err := s.db.WithContext(ctx).
-		Where("session_id = ? AND agent = ? AND isdel = ?", sessionID, agent, false).
+		Where("thread_key = ? AND agent = ? AND isdel = ?", threadKey, agent, false).
 		Order("last_update desc").
 		First(&thread).Error
 	if err != nil {

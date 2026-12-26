@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
@@ -129,5 +130,56 @@ func TestHistoryExtensionSkipsWhenThreadBoundOrNoHistory(t *testing.T) {
 	}
 	if noHistory.Input.Content != "继续" {
 		t.Fatalf("no_history 不应注入历史: %q", noHistory.Input.Content)
+	}
+}
+
+func TestHistoryExtensionScopesDelegatedHistoryByOrigin(t *testing.T) {
+	ctx := context.Background()
+	store := newTestSessionDB(t)
+	root := t.TempDir()
+	now := time.Now()
+	sessionDir := filepath.Join(root, "sessions",
+		fmt.Sprintf("%d/%02d/%02d", now.Year(), int(now.Month()), now.Day()))
+	if err := os.MkdirAll(sessionDir, 0755); err != nil {
+		t.Fatalf("创建 session 目录失败: %v", err)
+	}
+	lines := []string{
+		`{"type":"response_item","payload":{"type":"message","role":"user","turn_id":"turn-1","content":[{"type":"input_text","text":"来源A的问题"}]}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","turn_id":"turn-1","content":[{"type":"output_text","text":"来源A的回答"}]}}`,
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "rollout-th-a.jsonl"), []byte(strings.Join(lines, "\n")), 0644); err != nil {
+		t.Fatalf("写入会话文件失败: %v", err)
+	}
+	originA := newDelegatedState("req-a0", "twin-s", "先前问题", "acc-a")
+	if err := store.ThreadSave(ctx, &db.SessionThread{
+		ThreadID:   "th-a",
+		SessionID:  "twin-s",
+		ThreadKey:  messages.ThreadKey(originA.SessionID, originA.Input),
+		Agent:      "codex",
+		CreateTime: now,
+		LastUpdate: now,
+	}); err != nil {
+		t.Fatalf("保存 thread 失败: %v", err)
+	}
+
+	ext := NewHistoryExtension(root, store, 5)
+	agent := &fakeAgent{id: "codex"}
+
+	// 来源 A 新 thread 首轮应注入自己的历史。
+	stateA := newDelegatedState("req-a1", "twin-s", "继续", "acc-a")
+	if err := ext.BeforePrompt(ctx, stateA, agent); err != nil {
+		t.Fatalf("BeforePrompt A 失败: %v", err)
+	}
+	if !strings.Contains(stateA.Input.Content, "来源A的问题") {
+		t.Fatalf("来源 A 应注入自己的历史: %q", stateA.Input.Content)
+	}
+
+	// 同 session 的来源 B 不应注入来源 A 的历史。
+	stateB := newDelegatedState("req-b1", "twin-s", "继续", "acc-b")
+	if err := ext.BeforePrompt(ctx, stateB, agent); err != nil {
+		t.Fatalf("BeforePrompt B 失败: %v", err)
+	}
+	if stateB.Input.Content != "继续" {
+		t.Fatalf("来源 B 不应注入来源 A 的历史: %q", stateB.Input.Content)
 	}
 }

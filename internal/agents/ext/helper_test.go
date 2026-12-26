@@ -38,6 +38,24 @@ func newTestState(id, sessionID, content string) *common.AgentMessage {
 	return common.NewAgentMessage(input)
 }
 
+// newDelegatedState 构造一条数字分身委派消息（同一执行器 session 下按来源区分 thread）。
+func newDelegatedState(id, sessionID, content, account string) *common.AgentMessage {
+	state := newTestState(id, sessionID, content)
+	state.Input.Delegation = &messages.DelegationContext{
+		TaskID:   id,
+		Executor: messages.ExecutorWeb,
+		TargetID: "twin-user",
+		Mode:     messages.DelegationModeRead,
+		Origin: &messages.DelegationOrigin{
+			Channel:   "wxcom:" + account,
+			AccountID: account,
+			ChatID:    "chat-" + account,
+			SenderID:  "sender-" + account,
+		},
+	}
+	return state
+}
+
 type fakeAnswer struct {
 	id      any
 	answers map[string][]string

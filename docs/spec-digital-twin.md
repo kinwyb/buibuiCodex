@@ -23,7 +23,7 @@
 | FR-1 | 数字分身总线与企业微信两端配置默认关闭，双开关同时开启才允许委派 |
 | FR-2 | 浏览器通过界面开关发送 `executor.ready` / `executor.unready`，连接本身不等于执行器 |
 | FR-3 | 一个用户最多一个活动执行器，新执行器只能在当前执行器空闲时接管 |
-| FR-4 | 数字分身使用独立执行会话，普通 Web 聊天行为保持不变 |
+| FR-4 | 数字分身使用独立执行会话，同一执行会话下按来源隔离 thread；普通 Web 聊天行为保持不变 |
 | FR-5 | `ui.request` 对委派任务必须精确投递到目标标签页，并校验回执连接 |
 | FR-6 | 企业微信私聊可按白名单和身份映射委派到在线执行器 |
 | FR-7 | 无执行器、身份失败、群聊、白名单失败时不触发页面操作 |
@@ -41,6 +41,7 @@
 | 通用委派总线 | `core/delegation.Bus`，WS 只是 `web` 类型执行器 | 后续桌面、RPA 等执行器可注册同一总线，渠道不反向依赖 WS |
 | 执行器目标 ID | 直接使用已有 `viewerID`，ready 时必须等于连接 `ViewerID()` | 避免新增第二套标签页标识 |
 | 执行会话 | `ws_<userID>_twin_<viewerID>` | 与普通聊天解耦，浏览器仍可按 session 收到 UI RPC |
+| 线程作用域 | `SessionThread.ThreadKey`：普通会话= `sessionID`，委派按来源派生 | 多个渠道账户映射到同一用户时，同一执行会话下各自独立 Codex thread，上下文不串 |
 | 任务来源 | `{channel, accountID}` | 实时帧与历史轮次都携带来源，后续接入渠道可动态展示 |
 | 待执行会话 ID | `twin_<viewerID>` | 满足现有 `Channel_UserID_ChatID` 规则 |
 | 多标签策略 | 单用户单活动执行器；有空闲时新标签接管，旧标签撤销 | 避免广播后先回执者操作 |
@@ -251,16 +252,15 @@ digital-twin UI/
 
 ### 3.1 Schema Changes
 
-无数据库 schema 变更。
+不新增执行器表、委派任务表、用户映射表、审计表；运行期任务与执行器状态仍在内存中。
 
-不新增：
+已有表仅新增一列：
 
-- 执行器表
-- 委派任务表
-- 用户映射表
-- 审计表
+| Table | Column | Change |
+| --- | --- | --- |
+| `session_threads` | `thread_key` varchar(128), index | 线程作用域键：普通会话= `session_id`；数字分身委派按来源派生（见 5.3「线程作用域」） |
 
-运行期状态均在内存中，服务重启后全部丢失。
+迁移：`Init()` 中 `AutoMigrate` 加列后回填 `thread_key = session_id`。普通会话升级后仍续用原 thread；旧版共享的 twin thread 归为 session 级，委派任务不再命中它（各来源首次各自新开 thread）。
 
 ### 3.2 Entity Definitions
 
@@ -340,6 +340,17 @@ Delegation *DelegationContext
 | `AgentName` | 通道默认 agent，可为空 |
 | `Delegation` | 企业微信来源、targetID、channel mode |
 
+#### SessionThread
+
+`session_threads` 新增线程作用域列（线程的选取/保存与按线程停止共用）：
+
+| Field | Value |
+| --- | --- |
+| `ThreadID` | Codex thread id |
+| `SessionID` | 执行会话 `ws_<userID>_twin_<viewerID>`（普通会话为 `ws_<userID>_<chatID>`） |
+| `ThreadKey` | 线程作用域：普通会话= `SessionID`；数字分身委派= `messages.ThreadKey(sessionID, input)`（见 5.3「线程作用域」） |
+| `Agent` | 使用的 agent id |
+
 #### Event Terminal
 
 `types.Event` 新增内部字段：
@@ -412,8 +423,8 @@ delegatedTask 1 ─── 1 DelegationOrigin
 
 - 新增配置字段为可选字段，旧配置文件解析后默认关闭。
 - 新增协议字段全部为 additive，不提升协议版本。
-- 新增 `Event.Terminal` 不持久化，无 DB migration。
-- 回滚只需关闭配置并回退代码，不涉及数据清理。
+- 新增 `Event.Terminal` 不持久化；`session_threads.thread_key` 由 `AutoMigrate` 自动加列并回填 `thread_key = session_id`，无需手工 SQL。
+- 回滚只需关闭配置并回退代码，旧代码忽略 `thread_key` 列，不涉及数据清理。
 
 ## 4. API Design
 
@@ -572,6 +583,8 @@ type Delegator interface {
 ```
 
 `core/delegation.Bus` 实现该接口，并按 `types.ExecutorType` 路由到已注册执行器。未指定执行器类型时默认 `web`。
+
+`CancelLatest(ctx, executor, origin)` 的语义是“停止该来源（thread 作用域）的全部活动任务”：运行中的 turn 中断，排队中的同来源任务移出队列，不影响同一执行会话下其他来源；方法名仅为兼容既有接口保留。
 
 #### DelegationReplySink
 
@@ -769,6 +782,24 @@ Delegate(req):
 
 不执行 `preflow`。Agent 在任务中自行调用 `ui_observe` / `ui_navigate`。
 
+#### 线程作用域（ThreadKey）
+
+同一执行器会话（`ws_<userID>_twin_<viewerID>`）下按来源隔离 Codex thread，避免多个渠道账户映射到同一 Web 用户时上下文互串：
+
+```text
+threadKey(sessionID, input):
+  if input.Delegation == nil or input.Delegation.Origin == nil:
+    return sessionID
+  o = input.Delegation.Origin
+  return "delegation:" + hex(sha256(sessionID \x00 o.Channel \x00 o.AccountID \x00 o.ChatID \x00 o.SenderID)[:16])
+```
+
+- `SessionExtension` 选取/保存 thread 使用 `threadKey`：`SessionThread{SessionID: 执行会话, ThreadKey: threadKey}`；`LastThread` 按 `thread_key + agent` 查最近 thread（沿用 1 小时 TTL）。
+- 同一来源复用同一 thread；来源不同（即使映射到同一用户、同一执行会话）thread 不同，上下文互不继承。
+- 新开 thread 时的历史注入（`HistoryExtension`）同样按 `threadKey` 取最近 thread，不会注入其他来源的 `<history>`。
+- `SessionTurn.ThreadID` 与重启恢复续跑仍按原 thread，不受 `threadKey` 影响。
+- 执行会话本身不变：同一执行会话下的消息仍由 Manager 串行处理。
+
 #### 内部触发来源（定时任务）
 
 定时任务只作为触发来源，不复制渠道逻辑：
@@ -838,10 +869,12 @@ Human-in-the-loop fallback:
 企业微信收到 `停止` / `stop` / `/stop`：
 
 ```text
-if digital twin enabled and origin has active delegated task:
-  task = latest nonterminal task for origin
-  Canceller.Cancel(task.SessionID)
-  remove task
+if digital twin enabled and origin has active delegated tasks:
+  tasks = all nonterminal tasks for origin (thread 作用域)
+  remove all matched tasks
+  for each task:
+    threadKey = task.Origin.ThreadKey(task.SessionID)
+    Canceller.CancelThread(task.SessionID, threadKey)
   send "已停止当前数字分身任务"
   return
 
@@ -849,11 +882,22 @@ else:
   existing wxcom cancel behavior
 ```
 
+语义：
+
+- 停止维度是来源（`threadKey`）：同一执行会话下每个来源（Channel + AccountID + ChatID + SenderID）对应一条独立 thread。
+- `Canceller.CancelThread(sessionID, threadKey)` 只处理该 thread：
+  - 正在运行的 turn 属于该 thread → 中断它；
+  - 会话队列中属于该 thread 的排队消息 → 移出队列，不再执行；
+  - 非 Worker 入口（重启恢复续跑）登记的同 thread turn → 同样中断；
+  - 同执行会话下其他来源的 thread 不受影响。
+- 同一来源同时存在“运行中 + 排队中”多条活动任务时，停止会一并处理（不再只取最近一条）。
+- 来源没有活动委派任务时，回退为既有 wxcom 会话取消行为。
+- 产品文案不得声称“清空所有排队任务”（只清该来源 thread 的排队消息）。
+
 限制：
 
-- 只取消目标执行会话当前运行的 turn。
-- 同一 session 已排队的后续消息仍可能继续执行；第一阶段不实现按 reqID 清空队列表。
-- 产品文案不得声称“清空所有排队任务”。
+- 仅对已进入 agent 队列或正在运行的 turn 生效；委派受理到入队之间的极短窗口内发停止无法拦截。
+- `user_input` / `approval` 的 HITL fallback 仍只取消当前运行 turn（该事件必来自当前运行 turn，不会跨来源）。
 
 ### 5.6 Validation Rules
 
@@ -919,6 +963,8 @@ accepted
 | 执行器任务中关闭开关 | 返回 executor_busy，保持在线 |
 | 执行器任务中断线 | Hub 清理，当前 UI 请求失败，结果 relay 发最终错误 |
 | 企业微信重复消息 | 第一阶段不去重，每条生成独立 task |
+| 多来源账户映射到同一用户 | 同一执行会话内按 `threadKey` 分 thread，上下文互不继承 |
+| 来源 A 停止、来源 B 在跑 | 只处理来源 A 的任务；B 的运行 turn 与排队任务不受影响 |
 | queued busy event | 不结束任务 |
 | agent 提问/审批 | 终止为 needs_human 并提示 Web 处理 |
 | 最后回答为空 | 发送空结果兜底文案 |
@@ -1031,7 +1077,7 @@ digital_twin_reject task_id reason
 
 - 单进程部署。
 - 单用户一个执行器。
-- 单个执行会话由现有 Manager 串行处理，队列上限沿用 32。
+- 单个执行会话由现有 Manager 串行处理，队列上限沿用 32；同一执行会话下按来源（threadKey）隔离 Codex thread。
 - 委派频率为人工消息级别，不是批量自动化。
 
 ### 8.2 Optimization Strategy
@@ -1088,6 +1134,8 @@ digital_twin_reject task_id reason
 - queued busy EventError 不结束任务。
 - terminal EventError 立即结束任务。
 - user_input/approval 触发 needs_human 并取消目标 session。
+- 同一执行会话下多来源委派：各自命中独立 thread，上下文与历史注入不串。
+- 来源停止只命中自己的 thread：运行中中断、同来源排队任务移除，其他来源不受影响。
 
 ### 9.3 Frontend Tests
 
@@ -1107,7 +1155,7 @@ digital_twin_reject task_id reason
 | FR-1 | config tests | unit | 任一开关关闭时保持普通流程 |
 | FR-2 | WS ready tests | integration | 仅连接不等于执行器 |
 | FR-3 | takeover/busy tests | integration | 单用户单执行器 |
-| FR-4 | delegated InputMessage test | unit | 使用独立 twin session |
+| FR-4 | delegated InputMessage test | unit | 使用独立 twin session，同一 session 下按来源 threadKey 隔离 thread |
 | FR-5 | target UI test | integration | 精确投递与回执校验 |
 | FR-6 | wx split tests | unit | 私聊/白名单/映射成功 |
 | FR-7 | rejection tests | unit | 群聊/无执行器/映射失败不投递 |

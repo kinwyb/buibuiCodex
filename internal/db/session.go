@@ -55,8 +55,8 @@ type ISession interface {
 	ThreadSave(ctx context.Context, thread *SessionThread) error
 	// ThreadDelete 软删除指定会话下的线程，只标记 isdel，不物理删除历史数据。
 	ThreadDelete(ctx context.Context, sessionID, threadID string) error
-	// LastThread 查询会话下指定 agent 最近使用的线程。
-	LastThread(ctx context.Context, sessionID, agent string) *SessionThread
+	// LastThread 查询指定线程作用域（普通会话即 sessionID）下指定 agent 最近使用的线程。
+	LastThread(ctx context.Context, threadKey, agent string) *SessionThread
 	// ThreadList 查询会话下的所有未删除线程，按创建时间升序。
 	ThreadList(ctx context.Context, sessionID string) ([]SessionThread, error)
 	// ThreadPage 按用户分页查询线程，按最后更新时间倒序。
@@ -108,6 +108,17 @@ func (s *sessionStorage) Init() {
 		slog.Warn("迁移会话表失败", "error", err)
 	}
 	s.backfillRunTurnID()
+	s.backfillThreadKey()
+}
+
+// backfillThreadKey 兼容升级前的数据：旧版本没有线程作用域列，按会话 id 回填。
+// 普通会话升级后仍续用原 thread；旧的共享 twin thread 归为 session 级，委派任务不再命中它。
+func (s *sessionStorage) backfillThreadKey() {
+	if err := s.db.Model(&SessionThread{}).
+		Where("thread_key IS NULL OR thread_key = ''").
+		Update("thread_key", gorm.Expr("session_id")).Error; err != nil {
+		slog.Warn("回填 session_threads.thread_key 失败", "error", err.Error())
+	}
 }
 
 // backfillRunTurnID 兼容升级前的数据：旧版本 TurnID 同时就是实际运行的 turn ID，

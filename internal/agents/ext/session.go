@@ -221,8 +221,8 @@ func (e *SessionExtension) BeforePrompt(ctx context.Context, state *common.Agent
 		meta.SetThreadID("")
 		meta.SetNoHistory(true)
 	} else if input.ThreadID() == "" {
-		// 没有显式指定 thread 时复用最近的有效 thread；显式指定时不再覆盖。
-		if thread := e.store.LastThread(ctx, state.SessionID, agent.AgentID()); thread != nil &&
+		// 没有显式指定 thread 时复用当前作用域最近的有效 thread；显式指定时不再覆盖。
+		if thread := e.store.LastThread(ctx, messages.ThreadKey(state.SessionID, input), agent.AgentID()); thread != nil &&
 			!thread.IsDel && e.now().Sub(thread.LastUpdate) <= e.threadTTL {
 			meta := ensureMeta(input)
 			meta.SetThreadID(thread.ThreadID)
@@ -478,6 +478,7 @@ func (e *SessionExtension) AfterPrompt(ctx context.Context, state *common.AgentM
 		if saveErr := e.store.ThreadSave(dbCtx, &db.SessionThread{
 			ThreadID:   threadID,
 			SessionID:  state.SessionID,
+			ThreadKey:  messages.ThreadKey(state.SessionID, state.Input),
 			Agent:      agent.AgentID(),
 			CreateTime: now,
 			LastUpdate: now,

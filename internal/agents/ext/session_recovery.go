@@ -38,8 +38,9 @@ type RecoveryHost interface {
 	Agents() []common.IAgent
 	// EmitEvent 走 manager 的统一事件链路（路径转换、事件补充、发布）。
 	EmitEvent(ctx context.Context, state *common.AgentMessage, agent common.IAgent, event *messages.Event)
-	// TrackSessionAgent 在恢复续跑期间登记 session→agent，供审批/取消/steer 路由使用。
-	TrackSessionAgent(sessionID string, agent common.IAgent)
+	// TrackSessionTurn 在恢复续跑期间登记 session 当前 turn 的 agent 与线程作用域；
+	// agent 为 nil 时清除，供审批/取消/steer 路由与按线程取消使用。
+	TrackSessionTurn(sessionID string, agent common.IAgent, threadKey string)
 }
 
 // TurnInspector 由支持回读历史 turn 状态的 agent 实现（如 codex.Agent）。
@@ -402,11 +403,11 @@ func (e *SessionRecoveryExtension) continueTurn(row db.SessionTurn, agent common
 	if e.ctx == nil || e.ctx.Err() != nil {
 		return
 	}
-	if e.host != nil {
-		e.host.TrackSessionAgent(row.SessionID, agent)
-		defer e.host.TrackSessionAgent(row.SessionID, nil)
-	}
 	state := e.buildState(row, agent)
+	if e.host != nil {
+		e.host.TrackSessionTurn(row.SessionID, agent, messages.ThreadKey(state.SessionID, state.Input))
+		defer e.host.TrackSessionTurn(row.SessionID, nil, "")
+	}
 	if err := e.resumeDelegation(state, row); err != nil {
 		e.failRecovery(row, fmt.Errorf("恢复数字分身执行器失败: %w", err), attempt)
 		return

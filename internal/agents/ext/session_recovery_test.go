@@ -15,6 +15,7 @@ import (
 type trackCall struct {
 	sessionID string
 	agentID   string
+	threadKey string
 }
 
 type recoveryHost struct {
@@ -33,13 +34,13 @@ func (h *recoveryHost) EmitEvent(_ context.Context, _ *common.AgentMessage, _ co
 	h.mu.Unlock()
 }
 
-func (h *recoveryHost) TrackSessionAgent(sessionID string, agent common.IAgent) {
+func (h *recoveryHost) TrackSessionTurn(sessionID string, agent common.IAgent, threadKey string) {
 	agentID := ""
 	if agent != nil {
 		agentID = agent.AgentID()
 	}
 	h.mu.Lock()
-	h.tracked = append(h.tracked, trackCall{sessionID: sessionID, agentID: agentID})
+	h.tracked = append(h.tracked, trackCall{sessionID: sessionID, agentID: agentID, threadKey: threadKey})
 	h.mu.Unlock()
 }
 

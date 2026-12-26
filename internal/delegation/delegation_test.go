@@ -29,10 +29,16 @@ func (f *fakeExecutor) CancelLatest(ctx context.Context, executor messages.Execu
 
 type fakeCanceler struct {
 	sessions []string
+	threads  []string // sessionID|threadKey
 }
 
 func (f *fakeCanceler) Cancel(sessionID string) {
 	f.sessions = append(f.sessions, sessionID)
+}
+
+func (f *fakeCanceler) CancelThread(sessionID, threadKey string) bool {
+	f.threads = append(f.threads, sessionID+"|"+threadKey)
+	return true
 }
 
 type fakeTextSender struct {

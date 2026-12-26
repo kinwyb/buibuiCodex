@@ -878,7 +878,7 @@ func TestManagerStartFailsWhenAgentInitFails(t *testing.T) {
 	}
 }
 
-func TestManagerTrackSessionAgentRoutesControlToTrackedAgent(t *testing.T) {
+func TestManagerTrackSessionTurnRoutesControlToTrackedAgent(t *testing.T) {
 	bus := common.NewMessageBus(32)
 	defer bus.Close()
 
@@ -888,7 +888,7 @@ func TestManagerTrackSessionAgentRoutesControlToTrackedAgent(t *testing.T) {
 	mgr.RegisterAgent(defaultAgent, true)
 	mgr.RegisterAgent(trackedAgent, false)
 
-	mgr.TrackSessionAgent("s-1", trackedAgent)
+	mgr.TrackSessionTurn("s-1", trackedAgent, "s-1")
 	if err := mgr.Approve("s-1", 1, messages.ApprovalAccept); err != nil {
 		t.Fatalf("Approve 失败: %v", err)
 	}
@@ -914,7 +914,7 @@ func TestManagerTrackSessionAgentRoutesControlToTrackedAgent(t *testing.T) {
 		t.Fatalf("取消未路由到登记的 agent: %v", got)
 	}
 
-	mgr.TrackSessionAgent("s-1", nil)
+	mgr.TrackSessionTurn("s-1", nil, "")
 	if err := mgr.Approve("s-1", 3, messages.ApprovalReject); err != nil {
 		t.Fatalf("清理后 Approve 失败: %v", err)
 	}
@@ -1172,5 +1172,146 @@ func TestManagerSlowInputHandlingDoesNotBlockOtherSessions(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("慢入站处理阻塞了其他会话")
+	}
+}
+
+func TestManagerCancelThreadInterruptsOnlyMatchingThread(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+
+	agent := newFakeAgent("codex")
+	startedA := make(chan struct{})
+	releaseA := make(chan struct{})
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		if state.ReqID == "req-a1" {
+			close(startedA)
+			<-releaseA
+		}
+		return nil
+	}
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	const session = "twin-s"
+	_ = bus.PushInptMessage(context.Background(), newDelegatedTestInput("req-a1", session, "A1", "acc-a"))
+	select {
+	case <-startedA:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待 A1 开始执行超时")
+	}
+	_ = bus.PushInptMessage(context.Background(), newDelegatedTestInput("req-a2", session, "A2", "acc-a"))
+	_ = bus.PushInptMessage(context.Background(), newDelegatedTestInput("req-b1", session, "B1", "acc-b"))
+	waitFor(t, func() bool { return mgr.SessionStatus(session).Pending == 2 })
+
+	if !mgr.CancelThread(session, delegatedThreadKey(session, "acc-a")) {
+		t.Fatal("CancelThread 应命中排队与运行中的同 thread 任务")
+	}
+	waitFor(t, func() bool { return len(agent.cancelledSessions()) == 1 })
+	close(releaseA)
+	waitFor(t, func() bool { return !mgr.SessionStatus(session).Busy() })
+
+	var prompted []string
+	for {
+		select {
+		case st := <-agent.prompted:
+			prompted = append(prompted, st.ReqID)
+			continue
+		default:
+		}
+		break
+	}
+	if len(prompted) != 2 || prompted[0] != "req-a1" || prompted[1] != "req-b1" {
+		t.Fatalf("应只执行 A1 与 B1，实际 %v", prompted)
+	}
+}
+
+func TestManagerCancelThreadKeepsRunningOtherThread(t *testing.T) {
+	bus := common.NewMessageBus(32)
+	defer bus.Close()
+
+	agent := newFakeAgent("codex")
+	startedB := make(chan struct{})
+	releaseB := make(chan struct{})
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		if state.ReqID == "req-b1" {
+			close(startedB)
+			<-releaseB
+		}
+		return nil
+	}
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	const session = "twin-s"
+	_ = bus.PushInptMessage(context.Background(), newDelegatedTestInput("req-b1", session, "B1", "acc-b"))
+	select {
+	case <-startedB:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待 B1 开始执行超时")
+	}
+	_ = bus.PushInptMessage(context.Background(), newDelegatedTestInput("req-a1", session, "A1", "acc-a"))
+	waitFor(t, func() bool { return mgr.SessionStatus(session).Pending == 1 })
+
+	if !mgr.CancelThread(session, delegatedThreadKey(session, "acc-a")) {
+		t.Fatal("CancelThread 应命中排队的 A1")
+	}
+	waitFor(t, func() bool { return mgr.SessionStatus(session).Pending == 0 })
+	if got := agent.cancelledSessions(); len(got) != 0 {
+		t.Fatalf("不应中断其他 thread 的运行 turn: %v", got)
+	}
+	if !mgr.IsSessionRunning(session) {
+		t.Fatal("B1 应仍在运行")
+	}
+	close(releaseB)
+	waitFor(t, func() bool { return !mgr.SessionStatus(session).Busy() })
+
+	var prompted []string
+	for {
+		select {
+		case st := <-agent.prompted:
+			prompted = append(prompted, st.ReqID)
+			continue
+		default:
+		}
+		break
+	}
+	if len(prompted) != 1 || prompted[0] != "req-b1" {
+		t.Fatalf("应只执行 B1，实际 %v", prompted)
+	}
+}
+
+func TestManagerCancelThreadHitsTrackedSessionTurn(t *testing.T) {
+	bus := common.NewMessageBus(8)
+	defer bus.Close()
+	agent := newFakeAgent("codex")
+	mgr := NewManager(bus)
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	keyA := delegatedThreadKey("s-1", "acc-a")
+	keyB := delegatedThreadKey("s-1", "acc-b")
+	mgr.TrackSessionTurn("s-1", agent, keyA)
+
+	if mgr.CancelThread("s-1", keyB) {
+		t.Fatal("不同 threadKey 不应命中")
+	}
+	if !mgr.CancelThread("s-1", keyA) {
+		t.Fatal("应按登记的 threadKey 命中恢复续跑 turn")
+	}
+	waitFor(t, func() bool { return len(agent.cancelledSessions()) == 1 })
+	mgr.TrackSessionTurn("s-1", nil, "")
+	if mgr.CancelThread("s-1", keyA) {
+		t.Fatal("清除登记后不应再命中")
 	}
 }

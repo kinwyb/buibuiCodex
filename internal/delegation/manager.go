@@ -162,36 +162,36 @@ func (m *Manager) HasActiveTask(userID string) bool {
 	return false
 }
 
-// CancelLatest 取消来源会话最近创建的活动委派任务。
+// CancelLatest 停止来源会话（thread 作用域）对应的全部活动委派任务：
+// 正在运行的 turn 被中断，排队中的同来源任务直接从队列移除；不影响同 session 下其他来源。
+// 方法名保留以兼容 ws/runner 的 DelegationTasks 接口。
 func (m *Manager) CancelLatest(ctx context.Context, origin messages.DelegationOrigin) (bool, error) {
 	if m == nil {
 		return false, nil
 	}
 	m.mu.Lock()
-	var latest *Task
-	for _, task := range m.tasks {
-		if !sameDelegationOrigin(task.Origin, origin) {
-			continue
-		}
-		if latest == nil || task.CreatedAt.After(latest.CreatedAt) {
-			latest = task
+	var matched []*Task
+	for reqID, task := range m.tasks {
+		if sameDelegationOrigin(task.Origin, origin) {
+			matched = append(matched, task)
+			delete(m.tasks, reqID)
 		}
 	}
-	if latest == nil {
-		m.mu.Unlock()
-		return false, nil
-	}
-	delete(m.tasks, latest.ReqID)
 	observer := m.observer
 	canceler := m.canceler
 	m.mu.Unlock()
-	if observer != nil {
-		observer.TaskEnded(latest.UserID)
+	if len(matched) == 0 {
+		return false, nil
 	}
-	if canceler != nil {
-		canceler.Cancel(latest.SessionID)
-	} else {
-		m.logger.Warn("delegation canceller unavailable", "task", latest.ReqID, "session", latest.SessionID)
+	for _, task := range matched {
+		if observer != nil {
+			observer.TaskEnded(task.UserID)
+		}
+		if canceler != nil {
+			canceler.CancelThread(task.SessionID, task.Origin.ThreadKey(task.SessionID))
+		} else {
+			m.logger.Warn("delegation canceller unavailable", "task", task.ReqID, "session", task.SessionID)
+		}
 	}
 	return true, nil
 }

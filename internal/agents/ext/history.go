@@ -13,6 +13,7 @@ import (
 
 	"github.com/kinwyb/buibuiCodex/internal/agents"
 	"github.com/kinwyb/buibuiCodex/internal/common"
+	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
@@ -66,7 +67,7 @@ func (e *HistoryExtension) BeforePrompt(ctx context.Context, state *common.Agent
 	if root == "" {
 		return nil
 	}
-	history := e.history(ctx, root, state.SessionID, agent.AgentID())
+	history := e.history(ctx, root, messages.ThreadKey(state.SessionID, state.Input), agent.AgentID())
 	if history == "" {
 		return nil
 	}
@@ -94,11 +95,11 @@ func (e *HistoryExtension) resolveRoot(agent common.IAgent) string {
 	return filepath.Join(workspace, "root")
 }
 
-func (e *HistoryExtension) history(ctx context.Context, codexRoot, sessionID string, agent string) string {
+func (e *HistoryExtension) history(ctx context.Context, codexRoot, threadKey string, agent string) string {
 	if e == nil || e.store == nil || codexRoot == "" {
 		return ""
 	}
-	sessionFilePath := e.sessionFilePath(ctx, codexRoot, sessionID, agent)
+	sessionFilePath := e.sessionFilePath(ctx, codexRoot, threadKey, agent)
 	if sessionFilePath == "" {
 		return ""
 	}
@@ -120,8 +121,8 @@ func (e *HistoryExtension) history(ctx context.Context, codexRoot, sessionID str
 	return builder.String()
 }
 
-func (e *HistoryExtension) sessionFilePath(ctx context.Context, codexRoot, sessionID string, agent string) string {
-	dbThread := e.store.LastThread(ctx, sessionID, agent)
+func (e *HistoryExtension) sessionFilePath(ctx context.Context, codexRoot, threadKey string, agent string) string {
+	dbThread := e.store.LastThread(ctx, threadKey, agent)
 	if dbThread == nil || dbThread.IsDel {
 		return ""
 	}

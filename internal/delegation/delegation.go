@@ -23,9 +23,11 @@ type Executor interface {
 	CancelLatest(ctx context.Context, executor messages.ExecutorType, origin messages.DelegationOrigin) (bool, error)
 }
 
-// Canceler 取消常规 agent 会话正在进行的处理。
+// Canceler 取消常规 agent 会话处理；数字分身停止按线程作用域收窄取消范围。
 type Canceler interface {
 	Cancel(sessionID string)
+	// CancelThread 只取消会话内属于 threadKey 的正在运行或排队中的任务。
+	CancelThread(sessionID, threadKey string) bool
 }
 
 // TextSender 把提示/回执发回来源会话。

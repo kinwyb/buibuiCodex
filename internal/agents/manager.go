@@ -44,10 +44,10 @@ type Manager struct {
 	userDefaultAgent func(userID string) string
 	exts             []Extension
 
-	runMu         sync.RWMutex
-	running       map[string]*turnRun      // sessionID -> 正在运行的轮次
-	pending       map[string]int           // sessionID -> 排队中的消息数
-	sessionAgents map[string]common.IAgent // sessionID -> 恢复续跑等非 Worker 入口登记的 agent
+	runMu        sync.RWMutex
+	running      map[string]*turnRun    // sessionID -> 正在运行的轮次
+	pending      map[string]int         // sessionID -> 排队中的消息数
+	sessionTurns map[string]trackedTurn // sessionID -> 恢复续跑等非 Worker 入口登记的 turn
 
 	pathMapperMu sync.RWMutex
 	pathMappers  map[string]*files.PathMapper // agentID -> 工作区路径映射
@@ -76,6 +76,12 @@ type turnRun struct {
 	state *common.AgentMessage
 	agent common.IAgent
 	seq   atomic.Int64
+}
+
+// trackedTurn 是非 Worker 入口（恢复续跑、未知 turn）登记的会话当前处理上下文。
+type trackedTurn struct {
+	agent     common.IAgent
+	threadKey string
 }
 
 // Option 是 Manager 的构造选项。
@@ -131,7 +137,7 @@ func NewManager(bus *common.MessageBus, opts ...Option) *Manager {
 		agents:        make(map[string]common.IAgent),
 		running:       make(map[string]*turnRun),
 		pending:       make(map[string]int),
-		sessionAgents: make(map[string]common.IAgent),
+		sessionTurns:  make(map[string]trackedTurn),
 		pathMappers:   make(map[string]*files.PathMapper),
 		cancelPending: make(map[string]struct{}),
 		cancelNotify:  make(chan struct{}, 1),
@@ -257,7 +263,7 @@ func (m *Manager) resolveUnknownTurnState(agent common.IAgent, turnID, runTurnID
 	}
 	// 未知 turn 不在运行态，审批/提问/取消仍要按发起它的 agent 路由。
 	if agent != nil && state.SessionID != "" {
-		m.TrackSessionAgent(state.SessionID, agent)
+		m.TrackSessionTurn(state.SessionID, agent, messages.ThreadKey(state.SessionID, state.Input))
 	}
 	ctx := m.ctx
 	if ctx == nil {
@@ -519,7 +525,7 @@ func (m *Manager) Stop() error {
 	m.runMu.Lock()
 	clear(m.running)
 	clear(m.pending)
-	clear(m.sessionAgents)
+	clear(m.sessionTurns)
 	m.runMu.Unlock()
 	return errors.Join(errs...)
 }
@@ -899,37 +905,82 @@ func (m *Manager) leavePending(sessionID string) {
 	m.runMu.Unlock()
 }
 
-// TrackSessionAgent 登记 sessionID 当前由哪个 agent 处理，供恢复续跑等非 Worker 入口使用。
+// TrackSessionTurn 登记非 Worker 入口（恢复续跑等）当前处理 turn 的 agent 与线程作用域；
 // agent 为 nil 时清除登记。
-func (m *Manager) TrackSessionAgent(sessionID string, agent common.IAgent) {
+func (m *Manager) TrackSessionTurn(sessionID string, agent common.IAgent, threadKey string) {
 	if sessionID == "" {
 		return
 	}
 	m.runMu.Lock()
+	defer m.runMu.Unlock()
 	if agent == nil {
-		delete(m.sessionAgents, sessionID)
-	} else {
-		if m.sessionAgents == nil {
-			m.sessionAgents = make(map[string]common.IAgent)
-		}
-		m.sessionAgents[sessionID] = agent
+		delete(m.sessionTurns, sessionID)
+		return
 	}
-	m.runMu.Unlock()
+	if m.sessionTurns == nil {
+		m.sessionTurns = make(map[string]trackedTurn)
+	}
+	m.sessionTurns[sessionID] = trackedTurn{agent: agent, threadKey: threadKey}
 }
 
 // agentForSession 按 sessionID 找到正在处理该会话的 agent，找不到时退回默认 agent。
 func (m *Manager) agentForSession(sessionID string) common.IAgent {
 	m.runMu.RLock()
 	run := m.running[sessionID]
-	tracked := m.sessionAgents[sessionID]
+	tracked := m.sessionTurns[sessionID]
 	m.runMu.RUnlock()
 	if run != nil && run.agent != nil {
 		return run.agent
 	}
-	if tracked != nil {
-		return tracked
+	if tracked.agent != nil {
+		return tracked.agent
 	}
 	return m.DefaultAgent()
+}
+
+// CancelThread 只取消指定会话里属于该 threadKey 的任务：
+// 运行中的 turn 匹配则中断，队列中的匹配项移除，非 Worker 入口（恢复续跑）的匹配 turn 也中断；
+// 同 session 下其他 thread 不受影响。返回是否命中。
+func (m *Manager) CancelThread(sessionID, threadKey string) bool {
+	if sessionID == "" || threadKey == "" {
+		return false
+	}
+	hit := false
+	if m.worker != nil {
+		removed := m.worker.Remove(sessionID, func(state *common.AgentMessage) bool {
+			return threadKeyOfState(state) == threadKey
+		})
+		if removed > 0 {
+			hit = true
+			m.runMu.Lock()
+			if m.pending[sessionID] > removed {
+				m.pending[sessionID] -= removed
+			} else {
+				delete(m.pending, sessionID)
+			}
+			m.runMu.Unlock()
+		}
+	}
+	m.runMu.RLock()
+	run := m.running[sessionID]
+	tracked := m.sessionTurns[sessionID]
+	m.runMu.RUnlock()
+	if run != nil && threadKeyOfState(run.state) == threadKey {
+		m.Cancel(sessionID)
+		return true
+	}
+	if tracked.agent != nil && tracked.threadKey == threadKey {
+		m.Cancel(sessionID)
+		return true
+	}
+	return hit
+}
+
+func threadKeyOfState(state *common.AgentMessage) string {
+	if state == nil {
+		return ""
+	}
+	return messages.ThreadKey(state.SessionID, state.Input)
 }
 
 // Cancel 接口实现：登记取消请求并唤醒处理协程，同一会话的重复请求会合并。

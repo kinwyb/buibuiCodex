@@ -418,3 +418,55 @@ func TestWorkerPendingLimitReleasesAfterPop(t *testing.T) {
 		t.Fatal("等待第 4 条处理超时")
 	}
 }
+
+func TestWorkerRemoveDropsQueuedItemsOnly(t *testing.T) {
+	var (
+		mu  sync.Mutex
+		got []int
+	)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	worker := NewWorker(func(item workerTestItem) {
+		if item.value == 1 {
+			close(started)
+			<-release
+		}
+		mu.Lock()
+		got = append(got, item.value)
+		if len(got) == 2 {
+			close(done)
+		}
+		mu.Unlock()
+	})
+	for _, value := range []int{1, 2, 3} {
+		worker.Push(workerTestItem{key: "k", value: value})
+	}
+	worker.Start(1, 10)
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待首项开始执行超时")
+	}
+	if removed := worker.Remove("k", func(item workerTestItem) bool { return item.value == 2 }); removed != 1 {
+		t.Fatalf("应移除 1 条排队任务，实际 %d", removed)
+	}
+	if removed := worker.Remove("k", func(item workerTestItem) bool { return item.value == 1 }); removed != 0 {
+		t.Fatalf("正在执行的任务不应被 Remove 命中，实际 %d", removed)
+	}
+	close(release)
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待剩余任务处理超时")
+	}
+	worker.Close(true)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 2 || got[0] != 1 || got[1] != 3 {
+		t.Fatalf("应只执行 1 和 3，实际 %v", got)
+	}
+}

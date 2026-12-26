@@ -163,6 +163,35 @@ func newTestInput(id, session, content string) *messages.InputMessage {
 	}
 }
 
+// newDelegatedTestInput 构造一条数字分身委派消息，来源由 account 区分。
+func newDelegatedTestInput(id, session, content, account string) *messages.InputMessage {
+	msg := newTestInput(id, session, content)
+	msg.Delegation = &messages.DelegationContext{
+		TaskID:   id,
+		Executor: messages.ExecutorWeb,
+		TargetID: "twin-user",
+		Mode:     messages.DelegationModeRead,
+		Origin: &messages.DelegationOrigin{
+			Channel:   "wxcom:" + account,
+			AccountID: account,
+			ChatID:    "chat-" + account,
+			SenderID:  "sender-" + account,
+		},
+	}
+	return msg
+}
+
+// delegatedThreadKey 返回来源 account 在指定执行器会话下的 threadKey。
+func delegatedThreadKey(session, account string) string {
+	origin := &messages.DelegationOrigin{
+		Channel:   "wxcom:" + account,
+		AccountID: account,
+		ChatID:    "chat-" + account,
+		SenderID:  "sender-" + account,
+	}
+	return origin.ThreadKey(session)
+}
+
 func subscribeEvents(t *testing.T, bus *common.MessageBus) common.EventSubscriber {
 	t.Helper()
 	sub, err := bus.SubEvent()

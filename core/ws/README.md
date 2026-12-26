@@ -648,10 +648,11 @@ WebSocket 可作为 `internal/delegation.Bus` 的 `web` 执行器；总开关在
 - 新前端发送 `executor.ready.mode=action`；实际任务是只读还是可操作由来源 Channel 配置决定。
 - 同一用户只保留一个执行器；忙碌时拒绝接管和 unready。
 - 委派任务使用独立会话 `ws_<userID>_twin_<viewerID>`。
+- 同一执行会话下按来源（`Channel + AccountID + ChatID + SenderID`）派生 `threadKey` 隔离 Codex thread（`SessionThread.ThreadKey`）；同一来源 1 小时复用原 thread，不同来源上下文与历史注入互不串。
 - 委派任务固定加载 `digital-twin-response` 技能，最终回复只包含业务结果，不描述页面和界面操作。
 - UI 请求携带 `targetID/mode`，只投递给目标 `clientID`。
 - 任务跟踪与结果回传由 `internal/delegation.Manager` 负责：WS 只作为执行器投递任务，任务按 `reqID` 收集最后一条完整回答，在 finished 或终态 error 时回传来源渠道。
-- 停止命令按来源匹配最近任务，只取消当前目标 turn，不清空已排队消息。
+- 停止命令按来源（`threadKey`）停止该来源的全部活动任务：运行中的 turn 中断，排队中的同来源任务移出队列；同执行会话下其他来源不受影响。
 - 任务模式由来源 channel 配置；页面桥按 `read/state/action` 动作分级强制，`read` 任务拒绝 `effect=action`。它不限制 shell/MCP 工具，生产使用需受信用户灰度。
 
 限制：
@@ -764,8 +765,8 @@ Content-Type: application/json
 为什么按 thread 而不是 session 分组：
 
 - 一个 **thread** 是一次完整对话，其下挂多轮 turn，`turns` 就是轮次数
-- 一个 **session**（`ws_<userID>_<chatID>`）下可以有多个 thread——换过 agent 就会新建
-- 所以同一会话里换过 agent，列表里会显示成两条对话，各自延续各自的上下文
+- 一个 **session**（`ws_<userID>_<chatID>`）下可以有多个 thread——换过 agent、或数字分身的不同来源（`threadKey`）都会新建
+- 所以同一会话里换过 agent、或数字分身来自不同来源时，列表里会显示成多条对话，各自延续各自的上下文
 
 字段约定：
 

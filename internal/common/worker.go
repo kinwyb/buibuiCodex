@@ -125,6 +125,38 @@ func (w *Worker[T]) Push(item T) bool {
 	return true
 }
 
+// Remove 移除指定 Key 下满足条件的排队任务（正在运行的任务不在队列里，不受影响），返回移除条数。
+func (w *Worker[T]) Remove(key string, match func(T) bool) int {
+	if match == nil {
+		return 0
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	queue := w.queues[key]
+	if len(queue) == 0 {
+		return 0
+	}
+	kept := queue[:0]
+	removed := 0
+	for _, item := range queue {
+		if match(item) {
+			removed++
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if removed == 0 {
+		return 0
+	}
+	w.pending -= removed
+	if len(kept) == 0 {
+		delete(w.queues, key)
+	} else {
+		w.queues[key] = kept
+	}
+	return removed
+}
+
 // Close 停止接收新任务并等待调度线程结束。
 // flush=true 时先把已入队任务处理完；flush=false 时丢弃尚未开始的任务。
 // 首次 Close 的 flush 决定排空还是丢弃，后续调用只等待。

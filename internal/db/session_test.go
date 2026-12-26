@@ -749,3 +749,48 @@ func TestSessionSearchMatchesChannelTypePrefix(t *testing.T) {
 		t.Fatalf("按账号应精确定位，实际 %#v", got)
 	}
 }
+
+func TestLastThreadUsesThreadKey(t *testing.T) {
+	s := newTestSessionStorage(t)
+	ctx := context.Background()
+	now := time.Now()
+
+	// 普通会话：ThreadKey 为空时默认按 SessionID 存。
+	if err := s.ThreadSave(ctx, &SessionThread{ThreadID: "t-main", SessionID: "s1", Agent: "codex", LastUpdate: now}); err != nil {
+		t.Fatalf("写入普通线程失败: %v", err)
+	}
+	if err := s.ThreadSave(ctx, &SessionThread{ThreadID: "t-a", SessionID: "s1", ThreadKey: "delegation:a", Agent: "codex", LastUpdate: now}); err != nil {
+		t.Fatalf("写入来源 A 线程失败: %v", err)
+	}
+	if err := s.ThreadSave(ctx, &SessionThread{ThreadID: "t-b", SessionID: "s1", ThreadKey: "delegation:b", Agent: "codex", LastUpdate: now.Add(time.Minute)}); err != nil {
+		t.Fatalf("写入来源 B 线程失败: %v", err)
+	}
+
+	if got := s.ThreadQueryByID(ctx, "t-main"); got == nil || got.ThreadKey != "s1" {
+		t.Fatalf("空 ThreadKey 应默认写入 SessionID: %+v", got)
+	}
+	cases := map[string]string{"s1": "t-main", "delegation:a": "t-a", "delegation:b": "t-b"}
+	for key, want := range cases {
+		thread := s.LastThread(ctx, key, "codex")
+		if thread == nil || thread.ThreadID != want {
+			t.Fatalf("LastThread(%q) = %+v, want %s", key, thread, want)
+		}
+	}
+	if got := s.LastThread(ctx, "delegation:missing", "codex"); got != nil {
+		t.Fatalf("未写入的作用域不应命中线程: %+v", got)
+	}
+}
+
+func TestInitBackfillsThreadKey(t *testing.T) {
+	s := newTestSessionStorage(t)
+	ctx := context.Background()
+	// 模拟升级前的数据：直接写库，thread_key 为空。
+	if err := s.db.Create(&SessionThread{ThreadID: "t-old", SessionID: "s1", Agent: "codex", LastUpdate: time.Now()}).Error; err != nil {
+		t.Fatalf("写入旧线程失败: %v", err)
+	}
+	s.Init()
+	thread := s.LastThread(ctx, "s1", "codex")
+	if thread == nil || thread.ThreadID != "t-old" || thread.ThreadKey != "s1" {
+		t.Fatalf("旧数据应按 SessionID 回填 thread_key: %+v", thread)
+	}
+}

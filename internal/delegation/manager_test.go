@@ -149,27 +149,45 @@ func TestManagerCancelsOnUserInputAndApproval(t *testing.T) {
 	}
 }
 
-func TestManagerCancelLatestByOriginNotifiesObserver(t *testing.T) {
+func TestManagerCancelLatestByOriginStopsWholeThread(t *testing.T) {
 	canceler := &fakeCanceler{}
 	observer := &fakeObserver{}
 	mgr := NewManager(&safeTextSender{}, canceler, WithTaskObserver(observer))
-	origin := messages.DelegationOrigin{Channel: "wxcom:work", ChatID: "chat-1", SenderID: "u1"}
-	other := messages.DelegationOrigin{Channel: "wxcom:work", ChatID: "chat-2", SenderID: "u1"}
+	origin := messages.DelegationOrigin{Channel: "wxcom:work", AccountID: "a1", ChatID: "chat-1", SenderID: "u1"}
+	other := messages.DelegationOrigin{Channel: "wxcom:work", AccountID: "a2", ChatID: "chat-1", SenderID: "u1"}
 
 	now := time.Now()
-	mgr.Track(Task{ReqID: "old", UserID: "u1", SessionID: "s-old", Origin: origin, CreatedAt: now})
-	mgr.Track(Task{ReqID: "new", UserID: "u1", SessionID: "s-new", Origin: origin, CreatedAt: now.Add(time.Second)})
-	mgr.Track(Task{ReqID: "other", UserID: "u1", SessionID: "s-other", Origin: other, CreatedAt: now.Add(2 * time.Second)})
+	mgr.Track(Task{ReqID: "old", UserID: "u1", SessionID: "twin-s", Origin: origin, CreatedAt: now})
+	mgr.Track(Task{ReqID: "new", UserID: "u1", SessionID: "twin-s", Origin: origin, CreatedAt: now.Add(time.Second)})
+	mgr.Track(Task{ReqID: "other", UserID: "u1", SessionID: "twin-s", Origin: other, CreatedAt: now.Add(2 * time.Second)})
 
 	handled, err := mgr.CancelLatest(context.Background(), origin)
 	if err != nil || !handled {
-		t.Fatalf("应取消来源会话最近任务: handled=%v err=%v", handled, err)
+		t.Fatalf("应停止来源 thread: handled=%v err=%v", handled, err)
 	}
-	if len(canceler.sessions) != 1 || canceler.sessions[0] != "s-new" {
-		t.Fatalf("应取消最近任务对应会话: %v", canceler.sessions)
+	wantKey := origin.ThreadKey("twin-s")
+	if len(canceler.threads) != 2 {
+		t.Fatalf("应停止该来源全部活动任务，实际 %v", canceler.threads)
 	}
-	if len(observer.started) != 3 || len(observer.ended) != 1 || observer.ended[0] != "u1" {
+	for _, call := range canceler.threads {
+		if call != "twin-s|"+wantKey {
+			t.Fatalf("应按来源 threadKey 取消: %v want key %q", canceler.threads, wantKey)
+		}
+	}
+	if len(canceler.sessions) != 0 {
+		t.Fatalf("不应退化为 session 级取消: %v", canceler.sessions)
+	}
+	if len(observer.started) != 3 || len(observer.ended) != 2 {
 		t.Fatalf("观察者回调不符: started=%v ended=%v", observer.started, observer.ended)
+	}
+
+	// 同 session 的另一来源不受影响，只在自身停止时取消。
+	handled, _ = mgr.CancelLatest(context.Background(), other)
+	if !handled || len(canceler.threads) != 3 || canceler.threads[2] != "twin-s|"+other.ThreadKey("twin-s") {
+		t.Fatalf("另一来源应只在自身停止时被取消: handled=%v threads=%v", handled, canceler.threads)
+	}
+	if mgr.HasActiveTask("u1") {
+		t.Fatal("全部来源停止后不应残留活动任务")
 	}
 	handled, _ = mgr.CancelLatest(context.Background(), messages.DelegationOrigin{Channel: "wxcom:other"})
 	if handled {
@@ -265,5 +283,36 @@ func TestLayerTracksDelegatedTask(t *testing.T) {
 	tasks.HandleEvent(context.Background(), managerTaskEvent("task-1", messages.EventFinished, "", false))
 	if got := text.wait(t); got != "任务已完成，但系统未返回文本结果" {
 		t.Fatalf("委派任务结束回执不正确: %q", got)
+	}
+}
+
+func TestLayerStopStopsTrackedThreadByThreadKey(t *testing.T) {
+	text := &safeTextSender{notify: make(chan string, 1)}
+	canceler := &fakeCanceler{}
+	exec := &fakeExecutor{result: &messages.DelegationResult{TaskID: "task-1", SessionID: "twin-s"}}
+	tasks := NewManager(text, canceler)
+	layer := New(exec, canceler, text, nil, WithTaskManager(tasks))
+
+	policy := &messages.DigitalTwinPolicy{Enabled: true, UserMap: map[string]string{"u1": "web-u1"}}
+	if !layer.Handle(context.Background(), directInput("查订单", policy)) {
+		t.Fatal("策略启用时应由分身处理")
+	}
+	_ = text.wait(t) // 受理回执
+
+	if !layer.Handle(context.Background(), directInput("停止", policy)) {
+		t.Fatal("停止命令应被消费")
+	}
+	if got := text.wait(t); got != "已停止当前数字分身任务" {
+		t.Fatalf("停止提示不正确: %q", got)
+	}
+	origin := messages.DelegationOrigin{Channel: "wxcom:work", AccountID: "bot_1", ChatID: "chat-1", SenderID: "u1"}
+	if len(canceler.threads) != 1 || canceler.threads[0] != "twin-s|"+origin.ThreadKey("twin-s") {
+		t.Fatalf("应按来源 threadKey 停止: %v", canceler.threads)
+	}
+	if len(canceler.sessions) != 0 {
+		t.Fatalf("不应退化为 session 级取消: %v", canceler.sessions)
+	}
+	if tasks.HasActiveTask("web-u1") {
+		t.Fatal("停止后不应残留活动任务")
 	}
 }

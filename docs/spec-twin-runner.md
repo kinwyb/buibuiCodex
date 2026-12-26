@@ -629,7 +629,7 @@ buibuiCodex Observer（无状态）:
 | 回调 | 触发位置 | 约束 |
 | --- | --- | --- |
 | `TaskStarted(userID)` | `ws.Server.Delegate` 成功 `PublishInput` 后 | 每个任务至多一次；`delegatedTask.started=true` |
-| `TaskEnded(userID)` | `takeDelegatedTask`、`CancelLatest` 删除任务时 | 仅当 `started=true` 且任务确实被移除时触发一次 |
+| `TaskEnded(userID)` | `takeDelegatedTask`、`CancelLatest` 删除任务时 | 仅当 `started=true` 且任务确实被移除时触发一次；`CancelLatest` 会停止该来源 thread 的全部活动任务，每个被移除的任务各触发一次 |
 | `ExecutorRevoked(userID, targetID)` | `handleExecutorReady` 中 `SetExecutor` 替换了其他连接 | 参数为被替换绑定的 `TargetID` |
 
 `dropDelegatedTask`（发布失败）不触发 `TaskStarted` / `TaskEnded`。
