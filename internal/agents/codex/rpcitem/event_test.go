@@ -39,7 +39,7 @@ func TestItemLifecycleUserMessageTopLevelTextKept(t *testing.T) {
 
 // 回复语言指令段在回显里丢弃，只留用户正文
 func TestItemLifecycleUserMessageLocaleInstructionFiltered(t *testing.T) {
-	raw := `{"item":{"id":"u1","type":"userMessage","content":[{"type":"text","text":"分析一下进度"},{"type":"text","text":"回复语言指令:本轮回复请使用English（en-US）。"}]}}`
+	raw := `{"item":{"id":"u1","type":"userMessage","content":[{"type":"text","text":"分析一下进度"},{"type":"text","text":"<output_language>English</output_language>"}]}}`
 	var evt ItemLifecycleEvent
 	if err := json.Unmarshal([]byte(raw), &evt); err != nil {
 		t.Fatalf("解析失败: %v", err)

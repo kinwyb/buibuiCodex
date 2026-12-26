@@ -615,7 +615,7 @@ func TestBuildInputIncludesSkillsMediaAndLocale(t *testing.T) {
 	if got[5].Type != "text" || got[5].Text != rpcitem.FileInputText("报价汇总.xlsx", "/tmp/报价汇总.xlsx") {
 		t.Fatalf("文件输入项不符: %+v", got[5])
 	}
-	if got[6].Type != "text" || got[6].Text != rpcitem.LocaleInputText("en-US", "English") {
+	if got[6].Type != "text" || got[6].Text != rpcitem.LocaleInputText("English") {
 		t.Fatalf("语言指令应放在最后一条: %+v", got[6])
 	}
 }

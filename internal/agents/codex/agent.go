@@ -606,7 +606,7 @@ func (a *Agent) buildInput(turn *Turn, message *messages.InputMessage, inputs ..
 	if message.Metadata != nil {
 		if locale := message.Metadata.Locale(); locale != "" {
 			if language, ok := messages.LocaleLanguages[locale]; ok {
-				result = turn.BuildInputWithText(rpcitem.LocaleInputText(locale, language), result...)
+				result = turn.BuildInputWithText(rpcitem.LocaleInputText(language), result...)
 			}
 		}
 	}

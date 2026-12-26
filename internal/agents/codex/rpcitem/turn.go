@@ -36,12 +36,13 @@ func ParseFileInputText(text string) (name, url string, ok bool) {
 }
 
 // localeInputPrefix 回复语言指令段的识别前缀，注入与回显过滤共用。
-const localeInputPrefix = "回复语言指令:"
+// 用 XML 标签包裹，避免和用户问题里的数据/字段混在一起被模型误读。
+const localeInputPrefix = "<output_language>"
 
 // LocaleInputText 回复语言指令写入 turn 输入的文本格式。
 // userMessage 回显解析按同一前缀把指令段过滤，两端共用以免格式漂移。
-func LocaleInputText(locale, language string) string {
-	return localeInputPrefix + "本轮回复请使用" + language + "（" + locale + "）。"
+func LocaleInputText(language string) string {
+	return localeInputPrefix + language + "</output_language>"
 }
 
 // IsLocaleInputText 判断 text 段是否为回复语言指令。
