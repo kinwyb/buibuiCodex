@@ -163,6 +163,19 @@ func (l *Layer) tryDelegate(ctx context.Context, msg *messages.InputMessage, pol
 		l.logger.Warn("数字分身委派失败",
 			"channel", msg.Sender.Channel, "sender", msg.Sender.SenderID,
 			"chat_id", msg.Sender.ChatID, "error", err)
+		// 数字分身不可用时按渠道策略降级为普通助手：明确告知原因与能力边界，
+		// 并把降级原因写入元数据，供界面工具在调用时返回明确错误。
+		if reason, ok := digitalTwinUnavailableReason(err); ok && policy.FallbackToAgent && !isScheduledInbound(msg) {
+			l.logger.Info("数字分身不可用，降级普通助手",
+				"channel", msg.Sender.Channel, "sender", msg.Sender.SenderID,
+				"chat_id", msg.Sender.ChatID, "reason", reason)
+			l.reply(ctx, msg, delegationFallbackNotice(reason))
+			if msg.Metadata == nil {
+				msg.Metadata = messages.NewMetaData()
+			}
+			msg.Metadata.SetValue(messages.MetaDataDelegationFallback, reason)
+			return false
+		}
 		l.reply(ctx, msg, digitalTwinErrorText(err))
 		return true
 	}
@@ -239,18 +252,37 @@ func digitalTwinErrorText(err error) string {
 		return "数字分身未启用"
 	case errors.Is(err, messages.ErrIdentityInvalid):
 		return "未找到你的 Web 账号绑定，请联系管理员"
-	case errors.Is(err, messages.ErrTargetUnavailable), errors.Is(err, messages.ErrExecutorUnavailable):
-		return "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"
 	case errors.Is(err, messages.ErrExecutorModeUnsupported):
 		return "当前在线数字分身不支持可操作模式，请刷新 Web 系统后重试"
-	case errors.Is(err, messages.ErrTwinOffline):
-		return "分身不在线，请打开本机助手并启用数字分身"
-	case errors.Is(err, messages.ErrRunnerUnavailable),
-		errors.Is(err, messages.ErrRunnerOpenFailed),
-		errors.Is(err, messages.ErrRunnerCapacityExhausted),
-		errors.Is(err, messages.ErrRunnerReadyTimeout):
-		return "数字分身启动失败，请稍后再试"
 	default:
+		if reason, ok := digitalTwinUnavailableReason(err); ok {
+			return reason
+		}
 		return "数字分身暂时不可用，请稍后再试"
 	}
+}
+
+// digitalTwinUnavailableReason 返回“分身当前不可用”的用户可读原因。
+// 只有这类错误允许降级为普通助手；配置、权限、模式不支持等问题仍应明确失败。
+func digitalTwinUnavailableReason(err error) (string, bool) {
+	switch {
+	case errors.Is(err, messages.ErrTwinOffline):
+		return "分身不在线，请打开本机助手并启用数字分身", true
+	case errors.Is(err, messages.ErrTargetUnavailable), errors.Is(err, messages.ErrExecutorUnavailable):
+		return "当前没有在线数字分身，请先登录 Web 系统并开启分身模式", true
+	case errors.Is(err, messages.ErrRunnerUnavailable):
+		return "数字分身服务暂时不可达，请稍后重试", true
+	case errors.Is(err, messages.ErrRunnerOpenFailed):
+		return "数字分身页面打开失败，请稍后重试", true
+	case errors.Is(err, messages.ErrRunnerCapacityExhausted):
+		return "数字分身当前并发已满，请稍后重试", true
+	case errors.Is(err, messages.ErrRunnerReadyTimeout):
+		return "数字分身页面未就绪，登录态可能已失效", true
+	default:
+		return "", false
+	}
+}
+
+func delegationFallbackNotice(reason string) string {
+	return "数字分身当前不可用（" + reason + "）。本次由通用助手处理，无法使用 UI 工具操作系统。"
 }

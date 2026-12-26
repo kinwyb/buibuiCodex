@@ -96,6 +96,7 @@ func NewWxComChannelWithAccount(
 		policy.Enabled = digitalTwin.Enabled
 		policy.Mode = messages.DelegationMode(digitalTwin.ModeOrDefault())
 		policy.PrivateChatOnly = digitalTwin.PrivateChatOnlyEnabled()
+		policy.FallbackToAgent = digitalTwin.OfflineFallbackOrDefault() == config.DigitalTwinOfflineFallbackAgent
 		policy.AllowedSenders = digitalTwin.AllowedSenders
 		policy.UserMap = digitalTwin.UserMap
 	}

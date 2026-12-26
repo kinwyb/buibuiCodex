@@ -5,6 +5,11 @@ import "gitee.com/kinwyb/conv"
 const (
 	DigitalTwinModeRead   = "read"
 	DigitalTwinModeAction = "action"
+
+	// DigitalTwinOfflineFallbackAgent 数字分身不可用时降级为普通助手处理。
+	DigitalTwinOfflineFallbackAgent = "agent"
+	// DigitalTwinOfflineFallbackFail 数字分身不可用时直接失败并提示。
+	DigitalTwinOfflineFallbackFail = "fail"
 )
 
 // DigitalTwinConfig 是各渠道账号共用的数字分身分流配置。
@@ -14,6 +19,8 @@ type DigitalTwinConfig struct {
 	PrivateChatOnly *bool             `json:"private_chat_only,omitempty"`
 	AllowedSenders  []string          `json:"allowed_senders,omitempty"`
 	UserMap         map[string]string `json:"user_map,omitempty"`
+	// OfflineFallback 数字分身不可用时的处理方式：agent（默认，降级普通助手）或 fail（直接失败）。
+	OfflineFallback string `json:"offline_fallback,omitempty"`
 }
 
 // ModeOrDefault 返回配置的分身模式，未配置时默认只读。
@@ -28,6 +35,24 @@ func (c *DigitalTwinConfig) ModeOrDefault() string {
 func (c *DigitalTwinConfig) ValidMode() bool {
 	mode := c.ModeOrDefault()
 	return mode == DigitalTwinModeRead || mode == DigitalTwinModeAction
+}
+
+// OfflineFallbackOrDefault 返回数字分身不可用时的处理方式，未配置时默认降级为普通助手。
+func (c *DigitalTwinConfig) OfflineFallbackOrDefault() string {
+	if c == nil || c.OfflineFallback == "" {
+		return DigitalTwinOfflineFallbackAgent
+	}
+	return c.OfflineFallback
+}
+
+// ValidOfflineFallback 判断数字分身离线降级方式是否合法。
+func (c *DigitalTwinConfig) ValidOfflineFallback() bool {
+	switch c.OfflineFallbackOrDefault() {
+	case DigitalTwinOfflineFallbackAgent, DigitalTwinOfflineFallbackFail:
+		return true
+	default:
+		return false
+	}
 }
 
 // PrivateChatOnlyEnabled 是否只允许私聊触发分身，默认 true。

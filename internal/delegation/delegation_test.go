@@ -206,6 +206,106 @@ func TestHandleExecutorErrorText(t *testing.T) {
 	}
 }
 
+func TestHandleFallsBackToAgentWhenTwinUnavailable(t *testing.T) {
+	exec := &fakeExecutor{err: messages.ErrTwinOffline}
+	text := &fakeTextSender{}
+	layer := New(exec, nil, text, nil)
+
+	policy := &messages.DigitalTwinPolicy{Enabled: true, FallbackToAgent: true}
+	msg := directInput("帮我看下今天订单", policy)
+	if layer.Handle(context.Background(), msg) {
+		t.Fatal("数字分身不可用且允许降级时应交回常规 agent 流程")
+	}
+	if len(text.contents) != 1 || text.contents[0] != "数字分身当前不可用（分身不在线，请打开本机助手并启用数字分身）。本次由通用助手处理，无法使用 UI 工具操作系统。" {
+		t.Fatalf("降级提示不正确: %v", text.contents)
+	}
+	if got := msg.DelegationFallback(); got != "分身不在线，请打开本机助手并启用数字分身" {
+		t.Fatalf("降级原因未写入元数据: %q", got)
+	}
+	if msg.Content != "帮我看下今天订单" {
+		t.Fatalf("降级不应改写用户正文: %q", msg.Content)
+	}
+}
+
+func TestHandleFallbackDisabledStillConsumes(t *testing.T) {
+	exec := &fakeExecutor{err: messages.ErrTwinOffline}
+	text := &fakeTextSender{}
+	layer := New(exec, nil, text, nil)
+
+	msg := directInput("hello", &messages.DigitalTwinPolicy{Enabled: true})
+	if !layer.Handle(context.Background(), msg) {
+		t.Fatal("未开启降级时数字分身不可用应提示并消费消息")
+	}
+	if len(text.contents) != 1 || text.contents[0] != "分身不在线，请打开本机助手并启用数字分身" {
+		t.Fatalf("错误提示不正确: %v", text.contents)
+	}
+	if msg.DelegationFallback() != "" {
+		t.Fatalf("未降级时不应写入降级原因: %q", msg.DelegationFallback())
+	}
+}
+
+func TestHandleFallbackReasons(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{messages.ErrTwinOffline, "分身不在线，请打开本机助手并启用数字分身"},
+		{messages.ErrTargetUnavailable, "当前没有在线数字分身，请先登录 Web 系统并开启分身模式"},
+		{messages.ErrRunnerUnavailable, "数字分身服务暂时不可达，请稍后重试"},
+		{messages.ErrRunnerOpenFailed, "数字分身页面打开失败，请稍后重试"},
+		{messages.ErrRunnerCapacityExhausted, "数字分身当前并发已满，请稍后重试"},
+		{messages.ErrRunnerReadyTimeout, "数字分身页面未就绪，登录态可能已失效"},
+	}
+	for _, tc := range cases {
+		exec := &fakeExecutor{err: tc.err}
+		layer := New(exec, nil, &fakeTextSender{}, nil)
+		msg := directInput("hello", &messages.DigitalTwinPolicy{Enabled: true, FallbackToAgent: true})
+		if layer.Handle(context.Background(), msg) {
+			t.Fatalf("%v 应降级为普通助手", tc.err)
+		}
+		if got := msg.DelegationFallback(); got != tc.want {
+			t.Fatalf("%v 降级原因 = %q, 期望 %q", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestHandleNonUnavailableErrorsDoNotFallback(t *testing.T) {
+	cases := []error{
+		messages.ErrDelegationDisabled,
+		messages.ErrExecutorModeUnsupported,
+		messages.ErrIdentityInvalid,
+	}
+	for _, err := range cases {
+		exec := &fakeExecutor{err: err}
+		layer := New(exec, nil, &fakeTextSender{}, nil)
+		msg := directInput("hello", &messages.DigitalTwinPolicy{Enabled: true, FallbackToAgent: true})
+		if !layer.Handle(context.Background(), msg) {
+			t.Fatalf("%v 不应降级为普通助手", err)
+		}
+		if msg.DelegationFallback() != "" {
+			t.Fatalf("%v 不应写入降级原因: %q", err, msg.DelegationFallback())
+		}
+	}
+}
+
+func TestHandleScheduledTaskNeverFallsBack(t *testing.T) {
+	exec := &fakeExecutor{err: messages.ErrTwinOffline}
+	text := &fakeTextSender{}
+	layer := New(exec, nil, text, nil)
+
+	msg := directInput("每日汇总", &messages.DigitalTwinPolicy{Enabled: true, FallbackToAgent: true})
+	msg.Metadata.SetValue(messages.MetaDataTaskID, "task-1")
+	if !layer.Handle(context.Background(), msg) {
+		t.Fatal("定时任务不应降级为普通助手")
+	}
+	if msg.DelegationFallback() != "" {
+		t.Fatalf("定时任务不应写入降级原因: %q", msg.DelegationFallback())
+	}
+	if len(text.contents) != 1 || text.contents[0] != "分身不在线，请打开本机助手并启用数字分身" {
+		t.Fatalf("定时任务错误提示不正确: %v", text.contents)
+	}
+}
+
 func TestHandleStopCommand(t *testing.T) {
 	policy := &messages.DigitalTwinPolicy{Enabled: true}
 

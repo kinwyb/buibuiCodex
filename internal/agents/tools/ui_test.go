@@ -99,6 +99,41 @@ func TestUIObserveUsesTrustedDelegationTarget(t *testing.T) {
 	}
 }
 
+func TestUIToolsReturnFallbackErrorWhenTwinDegraded(t *testing.T) {
+	transport := &fakeUITransport{resp: &UIResponseData{OK: true}}
+	bridge := testUIBridge(transport)
+	state := testState("wxcom_bot-1_chat-1_u1")
+	state.Input = &messages.InputMessage{
+		Sender:   &messages.Sender{Channel: "wxcom:work"},
+		Metadata: messages.NewMetaData(),
+	}
+	state.Input.Metadata.SetValue(messages.MetaDataDelegationFallback, "分身不在线，请打开本机助手并启用数字分身")
+
+	cases := []struct {
+		name    string
+		execute func() (string, error)
+	}{
+		{"ui_observe", func() (string, error) {
+			return (&UIObserveTool{bridge: bridge}).Execute(context.Background(), state, nil)
+		}},
+		{"ui_act", func() (string, error) {
+			return (&UIActTool{bridge: bridge}).Execute(context.Background(), state, map[string]any{"cmd": "refresh"})
+		}},
+		{"ui_navigate", func() (string, error) {
+			return (&UINavigateTool{bridge: bridge}).Execute(context.Background(), state, map[string]any{"view": "V1"})
+		}},
+	}
+	for _, tc := range cases {
+		_, err := tc.execute()
+		if err == nil || !strings.Contains(err.Error(), "数字分身当前不可用") || !strings.Contains(err.Error(), "分身不在线") {
+			t.Fatalf("%s 降级态应返回明确的不可用原因，实际 %v", tc.name, err)
+		}
+	}
+	if transport.req != nil {
+		t.Fatalf("降级态不应向传输层发起界面请求: %+v", transport.req)
+	}
+}
+
 func TestUIActPassesCommandParamsAndRev(t *testing.T) {
 	transport := &fakeUITransport{resp: &UIResponseData{
 		OK:     true,

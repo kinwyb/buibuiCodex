@@ -116,3 +116,16 @@ func TestRegisterWebDelegationOpensRunnerWhenAvailable(t *testing.T) {
 		t.Fatalf("open calls = %d user=%q mode=%q", runner.openCalls, runner.openUser, runner.openMode)
 	}
 }
+
+func TestDigitalTwinPolicyCarriesOfflineFallback(t *testing.T) {
+	account := config.WxComAccountConfig{
+		DigitalTwin: &config.DigitalTwinConfig{Enabled: true, Mode: config.DigitalTwinModeRead},
+	}
+	if !digitalTwinPolicy(account).FallbackToAgent {
+		t.Fatal("未配置 offline_fallback 时策略应默认允许降级普通助手")
+	}
+	account.DigitalTwin.OfflineFallback = config.DigitalTwinOfflineFallbackFail
+	if digitalTwinPolicy(account).FallbackToAgent {
+		t.Fatal("offline_fallback=fail 时策略不应降级")
+	}
+}

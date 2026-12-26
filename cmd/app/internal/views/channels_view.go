@@ -293,6 +293,20 @@ func wxComInspector(
 							updateAccount()
 						})
 					})
+					ui.Field(c, "离线降级", func() {
+						fallback := 0
+						if account.OfflineFallback == api.DigitalTwinOfflineFallbackFail {
+							fallback = 1
+						}
+						ui.Segmented(c, &fallback, "转普通助手", "直接失败").OnChange(func() {
+							if fallback == 1 {
+								account.OfflineFallback = api.DigitalTwinOfflineFallbackFail
+							} else {
+								account.OfflineFallback = api.DigitalTwinOfflineFallbackAgent
+							}
+							updateAccount()
+						})
+					})
 					ui.Field(c, "仅私聊", func() {
 						ui.Checkbox(c, &account.PrivateChatOnly, "只允许私聊触发").OnChange(updateAccount)
 					})

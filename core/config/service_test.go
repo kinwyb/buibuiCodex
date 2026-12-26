@@ -492,6 +492,7 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 				DigitalTwin: &DigitalTwinConfig{
 					Enabled:         true,
 					Mode:            DigitalTwinModeAction,
+					OfflineFallback: DigitalTwinOfflineFallbackFail,
 					PrivateChatOnly: &privateOnly,
 					AllowedSenders:  []string{"sender-1"},
 					UserMap:         map[string]string{"sender-1": "mapped-user"},
@@ -574,6 +575,7 @@ func TestConfigTablesRoundTripPreservesRuntime(t *testing.T) {
 	if wxcom.Secret != "wxcom-secret" ||
 		wxcom.DigitalTwin == nil ||
 		wxcom.DigitalTwin.Mode != DigitalTwinModeAction ||
+		wxcom.DigitalTwin.OfflineFallback != DigitalTwinOfflineFallbackFail ||
 		wxcom.DigitalTwin.UserMap["sender-1"] != "mapped-user" ||
 		len(wxcom.DigitalTwin.AllowedSenders) != 1 ||
 		len(got.Channels.ThreadBindings) != 1 ||

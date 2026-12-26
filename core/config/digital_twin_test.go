@@ -44,4 +44,19 @@ func TestDigitalTwinConfigDefaults(t *testing.T) {
 	if !cfg.DigitalTwin.PrivateChatOnlyEnabled() {
 		t.Fatal("未配置 private_chat_only 时应默认只允许私聊")
 	}
+
+	if got := cfg.DigitalTwin.OfflineFallbackOrDefault(); got != DigitalTwinOfflineFallbackAgent {
+		t.Fatalf("未配置 offline_fallback 时应默认降级普通助手，实际 %q", got)
+	}
+	if !cfg.DigitalTwin.ValidOfflineFallback() {
+		t.Fatal("默认离线降级方式应通过校验")
+	}
+	cfg.DigitalTwin.OfflineFallback = DigitalTwinOfflineFallbackFail
+	if !cfg.DigitalTwin.ValidOfflineFallback() || cfg.DigitalTwin.OfflineFallbackOrDefault() != DigitalTwinOfflineFallbackFail {
+		t.Fatal("fail 应为合法离线降级方式")
+	}
+	cfg.DigitalTwin.OfflineFallback = "queue"
+	if cfg.DigitalTwin.ValidOfflineFallback() {
+		t.Fatal("未知离线降级方式不应通过校验")
+	}
 }

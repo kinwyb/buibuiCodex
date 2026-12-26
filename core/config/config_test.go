@@ -166,6 +166,15 @@ func TestValidateRuntimeReferences(t *testing.T) {
 			path: "channels.wxcom.accounts.work.digital_twin.mode",
 		},
 		{
+			name: "digital twin offline fallback",
+			edit: func(cfg *RuntimeConfig) {
+				account := cfg.Channels.WxCom.Accounts["work"]
+				account.DigitalTwin = &DigitalTwinConfig{Enabled: true, OfflineFallback: "queue"}
+				cfg.Channels.WxCom.Accounts["work"] = account
+			},
+			path: "channels.wxcom.accounts.work.digital_twin.offline_fallback",
+		},
+		{
 			name: "thread target channel",
 			edit: func(cfg *RuntimeConfig) {
 				cfg.Channels.ThreadBindings[0].TargetChannel = "missing"

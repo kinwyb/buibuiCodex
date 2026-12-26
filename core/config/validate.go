@@ -222,6 +222,12 @@ func (cfg *RuntimeConfig) validateChannels(agentNames map[string]struct{}) error
 					"mode must be read or action",
 				)
 			}
+			if account.DigitalTwin != nil && !account.DigitalTwin.ValidOfflineFallback() {
+				return newValidationError(
+					"channels.wxcom.accounts."+accountID+".digital_twin.offline_fallback",
+					"offline_fallback must be agent or fail",
+				)
+			}
 			if !account.Enabled {
 				continue
 			}

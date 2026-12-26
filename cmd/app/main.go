@@ -1176,9 +1176,14 @@ func channelsValue(page state.ChannelPage) (api.ChannelsValue, map[string]string
 		if accountDraft.DigitalTwin || len(accountDraft.AllowedSenders) > 0 ||
 			len(accountDraft.UserMap) > 0 || original.DigitalTwin != nil {
 			privateOnly := accountDraft.PrivateChatOnly
+			offlineFallback := accountDraft.OfflineFallback
+			if offlineFallback == "" {
+				offlineFallback = api.DigitalTwinOfflineFallbackAgent
+			}
 			account.DigitalTwin = &api.DigitalTwin{
 				Enabled:         accountDraft.DigitalTwin,
 				Mode:            mode,
+				OfflineFallback: offlineFallback,
 				PrivateChatOnly: &privateOnly,
 				AllowedSenders:  splitArgs(accountDraft.AllowedSenders),
 				UserMap:         accountDraft.UserMap,

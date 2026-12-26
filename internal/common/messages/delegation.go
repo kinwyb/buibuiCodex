@@ -101,4 +101,6 @@ type DigitalTwinPolicy struct {
 	PrivateChatOnly bool
 	AllowedSenders  []string
 	UserMap         map[string]string
+	// FallbackToAgent 数字分身不可用时是否降级为普通助手处理（定时任务不降级）。
+	FallbackToAgent bool
 }

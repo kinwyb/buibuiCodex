@@ -166,6 +166,9 @@ func (t *UIObserveTool) Parameters() ToolInput {
 }
 
 func (t *UIObserveTool) Execute(ctx context.Context, state *common.AgentMessage, _ map[string]any) (string, error) {
+	if err := uiFallbackError(state); err != nil {
+		return "", err
+	}
 	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), &UIRequestData{
 		Op:   uiOpObserve,
 		Mode: string(modeOf(state)),
@@ -220,6 +223,9 @@ func (t *UIActTool) Parameters() ToolInput {
 }
 
 func (t *UIActTool) Execute(ctx context.Context, state *common.AgentMessage, params map[string]any) (string, error) {
+	if err := uiFallbackError(state); err != nil {
+		return "", err
+	}
 	cmd, _ := params["cmd"].(string)
 	if cmd == "" {
 		return "", errors.New("cmd 参数缺失：命令 ID 必须来自最近一次 ui_observe 的 actions[].id")
@@ -323,6 +329,9 @@ func (t *UINavigateTool) Parameters() ToolInput {
 }
 
 func (t *UINavigateTool) Execute(ctx context.Context, state *common.AgentMessage, params map[string]any) (string, error) {
+	if err := uiFallbackError(state); err != nil {
+		return "", err
+	}
 	view, _ := params["view"].(string)
 	query, _ := params["query"].(string)
 	view = strings.TrimSpace(view)
@@ -360,6 +369,18 @@ func targetIDOf(state *common.AgentMessage) string {
 		return ""
 	}
 	return state.Input.Delegation.TargetID
+}
+
+// uiFallbackError 数字分身降级为普通助手时，界面工具没有可用执行器；
+// 直接返回降级原因，避免落到“仅能在 Web 会话来源消息中调用”这类误导性错误。
+func uiFallbackError(state *common.AgentMessage) error {
+	if state == nil || state.Input == nil {
+		return nil
+	}
+	if reason := state.Input.DelegationFallback(); reason != "" {
+		return fmt.Errorf("数字分身当前不可用（%s），无法使用 UI 工具操作系统", reason)
+	}
+	return nil
 }
 
 func modeOf(state *common.AgentMessage) messages.DelegationMode {

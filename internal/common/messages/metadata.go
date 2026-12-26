@@ -40,6 +40,8 @@ const (
 	// MetaDataTokenTotal / MetaDataTokenLast 事件 token 用量摘要。
 	MetaDataTokenTotal = "token_total"
 	MetaDataTokenLast  = "token_last"
+	// MetaDataDelegationFallback 数字分身不可用时降级为普通助手的原因；空值表示本轮未降级。
+	MetaDataDelegationFallback = "delegation_fallback"
 )
 
 // MetaData 扩展信息

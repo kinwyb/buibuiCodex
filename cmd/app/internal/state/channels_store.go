@@ -24,6 +24,7 @@ type WxComAccountDraft struct {
 	DefaultAgent     string
 	DigitalTwin      bool
 	Mode             string
+	OfflineFallback  string
 	PrivateChatOnly  bool
 	AllowedSenders   string
 	UserMap          map[string]string
@@ -141,6 +142,7 @@ func (s *Store) NewWxComAccount() {
 		New:             true,
 		Enabled:         true,
 		Mode:            api.DigitalTwinModeRead,
+		OfflineFallback: api.DigitalTwinOfflineFallbackAgent,
 		PrivateChatOnly: true,
 	}
 	s.channels.Dirty = true
@@ -507,6 +509,9 @@ func sanitizeWxComAccount(account api.WxComAccount) api.WxComAccount {
 		if twin.Mode == "" {
 			twin.Mode = api.DigitalTwinModeRead
 		}
+		if twin.OfflineFallback == "" {
+			twin.OfflineFallback = api.DigitalTwinOfflineFallbackAgent
+		}
 		account.DigitalTwin = &twin
 	}
 	return account
@@ -535,12 +540,16 @@ func wxComAccountDraft(id string, account api.WxComAccount, secretConfigured boo
 		AllowedIDs:       joinList(account.AllowedIDs),
 		DefaultAgent:     account.DefaultAgent,
 		Mode:             api.DigitalTwinModeRead,
+		OfflineFallback:  api.DigitalTwinOfflineFallbackAgent,
 		PrivateChatOnly:  true,
 	}
 	if account.DigitalTwin != nil {
 		draft.DigitalTwin = account.DigitalTwin.Enabled
 		if account.DigitalTwin.Mode != "" {
 			draft.Mode = account.DigitalTwin.Mode
+		}
+		if account.DigitalTwin.OfflineFallback != "" {
+			draft.OfflineFallback = account.DigitalTwin.OfflineFallback
 		}
 		draft.AllowedSenders = joinList(account.DigitalTwin.AllowedSenders)
 		if account.DigitalTwin.PrivateChatOnly != nil {
@@ -579,9 +588,14 @@ func wxComAccountValue(draft WxComAccountDraft, original api.WxComAccount) api.W
 			len(original.DigitalTwin.AllowedSenders) == 0 {
 			allowedSenders = original.DigitalTwin.AllowedSenders
 		}
+		offlineFallback := draft.OfflineFallback
+		if offlineFallback == "" {
+			offlineFallback = api.DigitalTwinOfflineFallbackAgent
+		}
 		account.DigitalTwin = &api.DigitalTwin{
 			Enabled:         draft.DigitalTwin,
 			Mode:            draft.Mode,
+			OfflineFallback: offlineFallback,
 			PrivateChatOnly: privateOnly,
 			AllowedSenders:  allowedSenders,
 			UserMap:         userMap,

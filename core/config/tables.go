@@ -362,6 +362,7 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 					AccountID:       accountID,
 					Enabled:         account.DigitalTwin.Enabled,
 					Mode:            account.DigitalTwin.ModeOrDefault(),
+					OfflineFallback: account.DigitalTwin.OfflineFallbackOrDefault(),
 					PrivateChatOnly: account.DigitalTwin.PrivateChatOnly,
 					AllowedSenders:  joinCSV(account.DigitalTwin.AllowedSenders),
 				})
@@ -752,6 +753,7 @@ func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, e
 		twins[row.AccountID] = &DigitalTwinConfig{
 			Enabled:         row.Enabled,
 			Mode:            row.Mode,
+			OfflineFallback: row.OfflineFallback,
 			PrivateChatOnly: row.PrivateChatOnly,
 			AllowedSenders:  splitCSV(row.AllowedSenders),
 		}

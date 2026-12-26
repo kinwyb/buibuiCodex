@@ -1121,7 +1121,7 @@ func TestChannelViewShowsTabsWxComAccountsAndSecrets(t *testing.T) {
 	for _, text := range []string{
 		"Channel 配置", "企业微信", "飞书", "Telegram", "WhatsApp", "CLI", "会话绑定",
 		"企业微信账号", "main-bot", "bot-100", "编辑 main-bot", "已配置", "数字分身",
-		"分身模式", "只读", "可操作",
+		"分身模式", "只读", "可操作", "离线降级", "转普通助手", "直接失败",
 	} {
 		if !tt.HasText(text) {
 			t.Errorf("view has no %q; texts: %q", text, tt.Texts())
@@ -1252,6 +1252,49 @@ func TestChannelViewPersistsDigitalTwinActionMode(t *testing.T) {
 	if got := value.Channels.WxCom.Accounts["main-bot"].DigitalTwin; got == nil ||
 		got.Mode != api.DigitalTwinModeAction {
 		t.Fatalf("保存值丢失分身模式: %+v", got)
+	}
+}
+
+func TestChannelViewPersistsDigitalTwinOfflineFallback(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			WxCom: api.WxComChannel{
+				Enabled: true,
+				Accounts: map[string]api.WxComAccount{
+					"main-bot": {
+						Enabled:      true,
+						BotID:        "bot-100",
+						DefaultAgent: "main",
+						DigitalTwin: &api.DigitalTwin{
+							Enabled: true,
+							Mode:    api.DigitalTwinModeRead,
+						},
+					},
+				},
+			},
+		}},
+		AgentOptions:   []string{"main"},
+		ChannelOptions: []string{"wxcom", "wxcom:main-bot"},
+	})
+	a.store.SetPage(state.PageChannels)
+	tt := ui.NewTester(a.view, 1120, 760)
+	if page := a.store.Snapshot().Channels; page.Draft.Account.OfflineFallback != api.DigitalTwinOfflineFallbackAgent {
+		t.Fatalf("未配置离线降级时草稿应默认转普通助手: %+v", page.Draft.Account)
+	}
+	if err := tt.Click("直接失败"); err != nil {
+		t.Fatal(err)
+	}
+	page := a.store.Snapshot().Channels
+	if page.Draft.Account.OfflineFallback != api.DigitalTwinOfflineFallbackFail {
+		t.Fatalf("直接失败没有写回账号草稿: %+v", page.Draft.Account)
+	}
+	value, _, _ := channelsValue(page)
+	if got := value.Channels.WxCom.Accounts["main-bot"].DigitalTwin; got == nil ||
+		got.OfflineFallback != api.DigitalTwinOfflineFallbackFail {
+		t.Fatalf("保存值丢失离线降级方式: %+v", got)
 	}
 }
 

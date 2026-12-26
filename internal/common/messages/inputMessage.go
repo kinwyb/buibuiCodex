@@ -36,3 +36,11 @@ func (input *InputMessage) ThreadID() string {
 	}
 	return input.Metadata.ThreadID()
 }
+
+// DelegationFallback 返回本轮数字分身降级为普通助手的原因；空值表示未降级。
+func (input *InputMessage) DelegationFallback() string {
+	if input == nil || input.Metadata == nil {
+		return ""
+	}
+	return input.Metadata.GetString(MetaDataDelegationFallback)
+}
