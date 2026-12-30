@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -646,4 +649,175 @@ func liveJSONRequest(t *testing.T, method, url, body, auth string) (int, string)
 		t.Fatal(err)
 	}
 	return resp.StatusCode, string(raw)
+}
+
+const diagPageHTML = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>诊断页</title></head>
+<body>
+<script>
+setTimeout(() => {
+  console.error('boom-console');
+  setTimeout(() => { throw new Error('boom-exception'); }, 0);
+}, 20);
+</script>
+</body>
+</html>`
+
+// syncBuffer 让测试可以边写边读 slog 输出。
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func waitForLog(t *testing.T, logs *syncBuffer, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if strings.Contains(logs.String(), want) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("log %q not found in:\n%s", want, logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestBrowserDiagnosticsLogPageStateAndConsole(t *testing.T) {
+	frontend := newStaticHTMLServer(t, diagPageHTML)
+	cfg := requireBrowserTestConfig(t, frontend.URL+"/")
+	logs := &syncBuffer{}
+	logger := slog.New(slog.NewTextHandler(logs, nil))
+	manager := newSessionManager(cfg, newRodBrowser(cfg, logger), logger)
+	t.Cleanup(func() {
+		_, _ = manager.CloseAll("shutdown")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = manager.CloseBrowser(ctx)
+	})
+
+	if err := manager.Open(context.Background(), OpenRequest{UserID: "D001", Token: "token-D001"}); err != nil {
+		t.Fatal(err)
+	}
+	waitForLog(t, logs, "stage=opened")
+	waitForLog(t, logs, "boom-console")
+	waitForLog(t, logs, "boom-exception")
+
+	if err := manager.Close("D001", "ready_timeout"); err != nil {
+		t.Fatal(err)
+	}
+	waitForLog(t, logs, "stage=closing")
+
+	text := logs.String()
+	if !strings.Contains(text, "url="+frontend.URL+"/") || !strings.Contains(text, "诊断页") {
+		t.Fatalf("page state missing url/title:\n%s", text)
+	}
+	if strings.Contains(text, "token-D001") {
+		t.Fatalf("token leaked into logs:\n%s", text)
+	}
+}
+
+func TestRodPageSanitizeRedactsToken(t *testing.T) {
+	page := &rodPage{token: "tok-abc"}
+	got := page.sanitize(`ws://mes.bangjie.cn/ws?token=tok-abc&viewerID=twin-1 原文 token=x`)
+	if strings.Contains(got, "tok-abc") || strings.Contains(got, "token=x") {
+		t.Fatalf("sanitize left token in %q", got)
+	}
+	if !strings.Contains(got, "viewerID=twin-1") {
+		t.Fatalf("sanitize dropped other params: %q", got)
+	}
+}
+
+func TestBrowserDiagnosticsLogWebSocket(t *testing.T) {
+	const hello = `{"v":1,"kind":"system","type":"hello","data":{"userID":"000000","digitalTwin":{"enabled":true}}}`
+	wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+		accept := base64.StdEncoding.EncodeToString(sum[:])
+		_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\n" +
+			"Upgrade: websocket\r\nConnection: Upgrade\r\n" +
+			"Sec-WebSocket-Accept: " + accept + "\r\n\r\n")
+		_, _ = buf.Write([]byte{0x81, byte(len(hello))})
+		_, _ = buf.WriteString(hello)
+		_ = buf.Flush()
+		time.Sleep(300 * time.Millisecond)
+	}))
+	t.Cleanup(wsServer.Close)
+	wsURL := "ws" + strings.TrimPrefix(wsServer.URL, "http") + "/ws?token=token-W001"
+	html := `<!doctype html>
+<html><head><meta charset="utf-8"><title>ws</title></head><body>
+<script>
+const ws = new WebSocket('` + wsURL + `');
+ws.onopen = () => ws.send(JSON.stringify({kind:'client', type:'chat.send', data:{content:'noise'}}));
+</script>
+</body></html>`
+	frontend := newStaticHTMLServer(t, html)
+	cfg := requireBrowserTestConfig(t, frontend.URL+"/")
+	logs := &syncBuffer{}
+	logger := slog.New(slog.NewTextHandler(logs, nil))
+	manager := newSessionManager(cfg, newRodBrowser(cfg, logger), logger)
+	t.Cleanup(func() {
+		_, _ = manager.CloseAll("shutdown")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = manager.CloseBrowser(ctx)
+	})
+
+	if err := manager.Open(context.Background(), OpenRequest{UserID: "W001", Token: "token-W001"}); err != nil {
+		t.Fatal(err)
+	}
+	waitForLog(t, logs, "twin page ws created")
+	waitForLog(t, logs, "twin page ws handshake")
+	waitForLog(t, logs, "twin page ws frame")
+	waitForLog(t, logs, "twin page identity mismatch")
+	text := logs.String()
+	if !strings.Contains(text, "status=101") {
+		t.Fatalf("ws handshake status missing:\n%s", text)
+	}
+	if !strings.Contains(text, "system/hello wsUserID=000000 digitalTwin=") {
+		t.Fatalf("ws hello frame missing:\n%s", text)
+	}
+	if !strings.Contains(text, "wsUserID=000000") {
+		t.Fatalf("identity mismatch not reported:\n%s", text)
+	}
+	if strings.Contains(text, "token-W001") {
+		t.Fatalf("token leaked into ws logs:\n%s", text)
+	}
+	if strings.Contains(text, "chat.send") {
+		t.Fatalf("业务帧不应进诊断日志:\n%s", text)
+	}
+}
+
+func TestDescribeFrameKeepsKeyFrames(t *testing.T) {
+	hello := json.RawMessage(`{"userID":"007928","digitalTwin":{"enabled":true}}`)
+	if got := describeFrame("system/hello", hello); got != `system/hello wsUserID=007928 digitalTwin={"enabled":true}` {
+		t.Fatalf("describeFrame(hello) = %q", got)
+	}
+	ready := json.RawMessage(`{"targetID":"twin-1"}`)
+	if got := describeFrame("client/executor.ready", ready); got != `client/executor.ready {"targetID":"twin-1"}` {
+		t.Fatalf("describeFrame(ready) = %q", got)
+	}
+	if got := describeFrame("system/ack", nil); got != "system/ack" {
+		t.Fatalf("describeFrame(ack) = %q", got)
+	}
+	if diagWSFrames["client/chat.send"] {
+		t.Fatal("业务帧不应进诊断白名单")
+	}
 }

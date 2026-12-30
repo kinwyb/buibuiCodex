@@ -107,7 +107,7 @@ func buildMcpTool(tool IMcpTool) server.ServerTool {
 				return nil, errors.New("invalid request")
 			}
 
-			token, err := edp.GetToken(userID)
+			token, err := edp.GetToken(userID, true)
 			if err != nil {
 				return nil, fmt.Errorf("获取 token 失败: %w", err)
 			}

@@ -240,20 +240,28 @@ func (tc *TokenCache) userConvert(userID string) string {
 	return userID
 }
 
-// GetToken 获取token
-func GetToken(userID string) (string, error) {
+// GetToken 按 userID 获取 token。
+// withUserMap 为 true 时先按 mcp_server.user_map 把用户转成 EDP 账号（MCP 工具、账号登录用）；
+// 数字分身页面登录传 false：委派用户本身就是 EDP 工号，映射成别的账号会和委派 userID 对不上。
+func GetToken(userID string, withUserMap bool) (string, error) {
+	cache, err := globalTokenCache()
+	if err != nil {
+		return "", err
+	}
+	if withUserMap {
+		userID = cache.userConvert(userID)
+	}
+	return cache.GetToken(userID)
+}
+
+func globalTokenCache() (*TokenCache, error) {
 	tokenCacheMu.RLock()
 	cache := tokenCache
 	tokenCacheMu.RUnlock()
-	if cache == nil {
-		var err error
-		cache, err = NewTokenCache("", nil)
-		if err != nil {
-			return "", err
-		}
+	if cache != nil {
+		return cache, nil
 	}
-	userID = cache.userConvert(userID)
-	return cache.GetToken(userID)
+	return NewTokenCache("", nil)
 }
 
 // SetUserMap 运行时替换全局 token 缓存的用户映射。

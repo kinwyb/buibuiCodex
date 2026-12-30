@@ -20,8 +20,12 @@ func (f TokenProviderFunc) Token(ctx context.Context, userID string) (string, er
 }
 
 // EDPTokenProvider 返回默认的 EDP token 提供方。
+// 按委派用户直接登录，不走 mcp_server.user_map：页面 WS 身份取自 token 的 EDP 工号，
+// 映射成别的账号会导致服务端把执行器挂到另一个 userID 名下，WaitExecutor 永远等不到。
 func EDPTokenProvider() TokenProvider {
-	return edpTokenProvider(edp.GetToken)
+	return edpTokenProvider(func(userID string) (string, error) {
+		return edp.GetToken(userID, false)
+	})
 }
 
 func edpTokenProvider(getToken func(userID string) (string, error)) TokenProvider {

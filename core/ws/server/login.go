@@ -46,7 +46,9 @@ func (v MockLoginVerifier) VerifyLogin(_ context.Context, username, _ string) (s
 	}
 	issue := v.IssueToken
 	if issue == nil {
-		issue = edp.GetToken
+		issue = func(userID string) (string, error) {
+			return edp.GetToken(userID, true)
+		}
 	}
 	token, err := issue(userID)
 	if err != nil {

@@ -203,6 +203,8 @@ func (s *sessionManager) Open(ctx context.Context, req OpenRequest) error {
 	}
 
 	page, err := s.browser.OpenPage(ctx, pageOpenOptions{
+		UserID:      req.UserID,
+		Token:       req.Token,
 		ViewerID:    viewerID,
 		InitScript:  script,
 		FrontendURL: s.cfg.frontendURL(),
