@@ -81,3 +81,67 @@ func TestUIScreenshotSendsCapturedFileToUser(t *testing.T) {
 		t.Fatalf("说明文字应带上，实际 %q", caption)
 	}
 }
+
+type countingUITransport struct {
+	*fakeUITransport
+	requests int
+}
+
+func (c *countingUITransport) Request(ctx context.Context, sessionID string, req *UIRequestData) (*UIResponseData, error) {
+	c.requests++
+	return c.fakeUITransport.Request(ctx, sessionID, req)
+}
+
+func TestUIScreenshotSendsOncePerTurn(t *testing.T) {
+	transport := &countingUITransport{fakeUITransport: &fakeUITransport{resp: &UIResponseData{
+		OK:         true,
+		Screenshot: &UIScreenshotData{FileID: "f-1", Name: "ui-shot.jpg"},
+	}}}
+	bridge := testUIBridge(transport)
+	bridge.SetFileResolver(func(owner, fileID string) (string, string, bool) {
+		return "/tmp/ws/ui-shot.jpg", "ui-shot.jpg", true
+	})
+	bus := common.NewMessageBus(8)
+	t.Cleanup(func() { bus.Close() })
+	bridge.SetBus(bus)
+	sends := 0
+	if err := bus.RegisterSyncEventHandler("ws", func(_ context.Context, _ messages.SyncEventType, _ *messages.Event) (*messages.InputMessage, error) {
+		sends++
+		return &messages.InputMessage{Content: "ok"}, nil
+	}); err != nil {
+		t.Fatalf("注册 ws handler 失败: %v", err)
+	}
+
+	newState := func() *common.AgentMessage {
+		state := testState("ws_u-1_twin_tab-a")
+		state.Input = &messages.InputMessage{
+			Sender: &messages.Sender{Channel: "ws", AccountID: "u-1", ChatID: "twin_tab-a"},
+		}
+		return state
+	}
+	tool := &UIScreenshotTool{bridge: bridge}
+	state := newState()
+	if _, err := tool.Execute(context.Background(), state, map[string]any{}); err != nil {
+		t.Fatalf("首次截图应成功: %v", err)
+	}
+	// 同一轮再调用两次：不应再请求页面、也不再发送文件
+	for i := 0; i < 2; i++ {
+		content, err := tool.Execute(context.Background(), state, map[string]any{})
+		if err != nil {
+			t.Fatalf("重复调用不应报错: %v", err)
+		}
+		if content != screenshotRepeatText {
+			t.Fatalf("重复调用结果 = %q", content)
+		}
+	}
+	if transport.requests != 1 || sends != 1 {
+		t.Fatalf("同一轮应只截图并发送一次，请求 %d 次、发送 %d 次", transport.requests, sends)
+	}
+	// 新的一轮（新的输入）仍能正常截图
+	if _, err := tool.Execute(context.Background(), newState(), map[string]any{}); err != nil {
+		t.Fatalf("新一轮截图应成功: %v", err)
+	}
+	if transport.requests != 2 || sends != 2 {
+		t.Fatalf("新一轮应再次截图发送，请求 %d 次、发送 %d 次", transport.requests, sends)
+	}
+}

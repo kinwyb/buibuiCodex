@@ -32,7 +32,8 @@ func (t *UIScreenshotTool) Name() string { return "screenshot" }
 
 func (t *UIScreenshotTool) Description() string {
 	return "把用户当前看到的业务界面截图发给他。只在用户明确想看界面、要求截图时调用一次；" +
-		"图片直接发给用户，你自己看不到图片内容 —— 要观察页面结构或数据仍然用 ui_observe，不要用截图代替。"
+		"图片直接发给用户，你自己看不到图片内容 —— 要观察页面结构或数据仍然用 ui_observe，不要用截图代替。" +
+		"调用成功即表示截图已发出，本轮直接文字回复用户即可，不要重复调用。"
 }
 
 func (t *UIScreenshotTool) Parameters() ToolInput {
@@ -50,6 +51,11 @@ func (t *UIScreenshotTool) Parameters() ToolInput {
 func (t *UIScreenshotTool) Execute(ctx context.Context, state *common.AgentMessage, params map[string]any) (string, error) {
 	if err := uiFallbackError(state); err != nil {
 		return "", err
+	}
+	// 同一轮只发一次：模型（qwen 等）拿到结果后可能仍重复调用该工具，
+	// 这里直接拦掉，避免用户收到一连串相同的截图。
+	if screenshotSent(state) {
+		return screenshotRepeatText, nil
 	}
 	resp, err := t.bridge.request(ctx, channelOf(state), sessionIDOf(state), targetIDOf(state), &UIRequestData{
 		Op:   uiOpScreenshot,
@@ -88,7 +94,34 @@ func (t *UIScreenshotTool) Execute(ctx context.Context, state *common.AgentMessa
 	}); err != nil {
 		return "", err
 	}
-	return "已把当前界面截图发给用户。", nil
+	markScreenshotSent(state)
+	return screenshotDoneText, nil
+}
+
+const (
+	// screenshotDoneText 截图发送成功后的工具结果：明确告诉模型任务已完成，不要再调用。
+	screenshotDoneText = "已把当前界面截图发给用户，任务已完成。本轮不要再调用 screenshot，直接用一句简短文字回复用户即可。"
+	// screenshotRepeatText 同一轮重复调用时的结果：不再截图/发送，只引导模型收尾。
+	screenshotRepeatText = "本轮已经给用户发送过界面截图，不要重复调用 screenshot；请直接用一句简短文字回复用户收尾。"
+)
+
+// screenshotSent 本轮是否已发送过界面截图。
+func screenshotSent(state *common.AgentMessage) bool {
+	if state == nil || state.Input == nil {
+		return false
+	}
+	return state.Input.Metadata.GetBool(messages.MetaDataScreenshotSent)
+}
+
+// markScreenshotSent 记录本轮已发送界面截图。
+func markScreenshotSent(state *common.AgentMessage) {
+	if state == nil || state.Input == nil {
+		return
+	}
+	if state.Input.Metadata == nil {
+		state.Input.Metadata = messages.NewMetaData()
+	}
+	state.Input.Metadata.SetValue(messages.MetaDataScreenshotSent, true)
 }
 
 // ownerOf 取当前会话的用户标识：文件服务按上传者归属校验文件。

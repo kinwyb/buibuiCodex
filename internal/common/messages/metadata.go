@@ -42,6 +42,8 @@ const (
 	MetaDataTokenLast  = "token_last"
 	// MetaDataDelegationFallback 数字分身不可用时降级为普通助手的原因；空值表示本轮未降级。
 	MetaDataDelegationFallback = "delegation_fallback"
+	// MetaDataScreenshotSent 本轮是否已给用户发过界面截图：截图工具同一轮只发一次，防模型重复调用重复发送。
+	MetaDataScreenshotSent = "screenshot_sent"
 )
 
 // MetaData 扩展信息
