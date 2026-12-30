@@ -36,6 +36,7 @@ const stubPageHTML = `<!doctype html>
     token: localStorage.getItem('boda_token'),
     enabled: sessionStorage.getItem('buibui.agent.executor-enabled'),
     viewer: sessionStorage.getItem('buibui.agent.viewer-id'),
+    collapsed: localStorage.getItem('boda_workbench.agent_collapsed'),
     settingsType: typeof window.__BODA_SETTINGS__ === 'undefined' ? 'undefined' : 'defined',
     settings: typeof window.__BODA_SETTINGS__ === 'undefined' ? null : window.__BODA_SETTINGS__,
     viewport: {
@@ -55,6 +56,7 @@ type stubPageResult struct {
 	Token        string            `json:"token"`
 	Enabled      string            `json:"enabled"`
 	Viewer       string            `json:"viewer"`
+	Collapsed    string            `json:"collapsed"`
 	SettingsType string            `json:"settingsType"`
 	Settings     map[string]string `json:"settings"`
 	Viewport     struct {
@@ -171,6 +173,9 @@ func TestBrowserDemoPathInjectsBeforePageScripts(t *testing.T) {
 	}
 	if result.Viewer != "twin-E001" {
 		t.Fatalf("sessionStorage viewer-id = %q", result.Viewer)
+	}
+	if result.Collapsed != "1" {
+		t.Fatalf("localStorage agent_collapsed = %q, want 1", result.Collapsed)
 	}
 	if result.SettingsType != "defined" {
 		t.Fatalf("__BODA_SETTINGS__ type = %q, want defined", result.SettingsType)

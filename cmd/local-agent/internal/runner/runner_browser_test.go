@@ -45,11 +45,12 @@ func TestRodRunnerInjectsStorageOnStubPage(t *testing.T) {
 			localStorage.getItem('boda_token') || '',
 			sessionStorage.getItem('buibui.agent.executor-enabled') || '',
 			sessionStorage.getItem('buibui.agent.viewer-id') || '',
-			(window.__BODA_SETTINGS__ && window.__BODA_SETTINGS__.agentWsUrl) || ''
+			(window.__BODA_SETTINGS__ && window.__BODA_SETTINGS__.agentWsUrl) || '',
+			localStorage.getItem('boda_workbench.agent_collapsed') || ''
 		].join('|')`)
 		if err == nil {
 			got = v.Value.Str()
-			if strings.HasPrefix(got, "tk-1|true|twin-u1|") {
+			if strings.HasPrefix(got, "tk-1|true|twin-u1|") && strings.HasSuffix(got, "|1") {
 				break
 			}
 		}
@@ -58,7 +59,7 @@ func TestRodRunnerInjectsStorageOnStubPage(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if got != "tk-1|true|twin-u1|ws://127.0.0.1:8765/ws" {
+	if got != "tk-1|true|twin-u1|ws://127.0.0.1:8765/ws|1" {
 		t.Fatalf("页面注入值 = %q", got)
 	}
 }

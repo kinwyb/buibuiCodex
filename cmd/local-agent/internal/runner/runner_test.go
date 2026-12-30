@@ -98,6 +98,7 @@ func TestOpenInjectsTokenAndReportsSession(t *testing.T) {
 		`localStorage.setItem('boda_token', __twin.token)`,
 		`sessionStorage.setItem('buibui.agent.executor-enabled', 'true')`,
 		`sessionStorage.setItem('buibui.agent.viewer-id', __twin.viewerID)`,
+		`localStorage.setItem('boda_workbench.agent_collapsed', '1')`,
 		`"agentWsUrl":"ws://127.0.0.1:8765/ws"`,
 		`"token":"tk-1"`,
 		`"viewerID":"twin-u1"`,

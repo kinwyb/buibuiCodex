@@ -28,7 +28,7 @@
 | FR-1 | 已有在线 Web 执行器时直接复用现有委派链路，不触碰 runner |
 | FR-2 | 无在线执行器时，后端按用户取 token 后通知 runner 打开无头 Chromium 页面 |
 | FR-3 | 每用户一个独立 `BrowserContext` + `Page`，登录态与 storage 不串 |
-| FR-4 | 页面脚本执行前注入 `boda_token`、`buibui.agent.executor-enabled`、`buibui.agent.viewer-id`，必要时注入 `window.__BODA_SETTINGS__` |
+| FR-4 | 页面脚本执行前注入 `boda_token`、`buibui.agent.executor-enabled`、`buibui.agent.viewer-id`、`boda_workbench.agent_collapsed`，必要时注入 `window.__BODA_SETTINGS__` |
 | FR-5 | 页面自动连回 WS 注册 `executor.ready`，后端等待就绪后调用现有 `ws.Server.Delegate` |
 | FR-6 | token 无效 / 页面未就绪 / runner 不可达都在有界时间内失败，自动关闭页面并给出明确提示，下次请求重新取 token |
 | FR-7 | runner 根据 `idle_close_minutes` 与 buibuiCodex 经 API 上报的活动状态自动关闭空闲页面；任务运行中与等待人工确认中不关闭 |
@@ -533,6 +533,7 @@ open(userID, token, mode):
   localStorage.setItem('boda_token', "<token>");
   sessionStorage.setItem('buibui.agent.executor-enabled', 'true');
   sessionStorage.setItem('buibui.agent.viewer-id', "<viewerID>");
+  localStorage.setItem('boda_workbench.agent_collapsed', '1'); // 收起右侧助手面板
   // api_base_url / agent_ws_url 非空时才设置
   window.__BODA_SETTINGS__ = Object.assign(window.__BODA_SETTINGS__ || {}, {
     apiBaseUrl: "<apiBaseURL>",

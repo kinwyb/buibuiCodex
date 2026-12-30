@@ -231,11 +231,13 @@ runner 用 `page.EvalOnNewDocument` 注入（页面脚本执行前生效）：
 localStorage.setItem('boda_token', token);
 sessionStorage.setItem('buibui.agent.executor-enabled', 'true');
 sessionStorage.setItem('buibui.agent.viewer-id', viewerID);
+localStorage.setItem('boda_workbench.agent_collapsed', '1'); // 收起右侧助手面板
 ```
 
 - `viewerID` 由 runner 按用户稳定生成：`twin-<userID>`；必须满足服务端 `validUserID`（仅 `A-Za-z0-9-`，长度 ≤ 64），超长时取哈希后缀。
 - 若 runner 连接的前端构建自带正确的 API / WS 地址则无需额外注入；如部署需要，可通过 `EvalOnNewDocument` 设置 `window.__BODA_SETTINGS__`（`apiBaseUrl`、`agentWsUrl`），前端 `runtime-config.ts` 在模块顶层读取，无需改代码。
 - 导航到工作台 `/`；`MainLayout` 注册工作台桥、`AgentChatPage` 常驻（收起是 `display:none` 不卸载），收到 hello 后自动发送 `executor.ready`。
+- `boda_workbench.agent_collapsed=1` 让工作台默认收起右侧助手（只留 44px 窄轨），页面桥不受影响，截图能看到更多业务内容。
 
 ### 会话生命周期
 

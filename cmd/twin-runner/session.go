@@ -495,6 +495,8 @@ func buildInitScript(token, viewerID, frontendURL, apiBaseURL, agentWSURL string
   localStorage.setItem('boda_token', __twin.token);
   sessionStorage.setItem('buibui.agent.executor-enabled', 'true');
   sessionStorage.setItem('buibui.agent.viewer-id', __twin.viewerID);
+  // 收起右侧助手（只留 44px 窄轨，AgentChatPage 变 display:none 不卸载），给截图留出更多页面内容。
+  localStorage.setItem('boda_workbench.agent_collapsed', '1');
 `, data)
 
 	settings := make(map[string]string, 2)

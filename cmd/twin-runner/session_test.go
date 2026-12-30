@@ -66,6 +66,7 @@ func TestOpenBuildsPageOptionsAndInitScript(t *testing.T) {
 		`localStorage.setItem('boda_token', __twin.token)`,
 		`sessionStorage.setItem('buibui.agent.executor-enabled', 'true')`,
 		`sessionStorage.setItem('buibui.agent.viewer-id', __twin.viewerID)`,
+		`localStorage.setItem('boda_workbench.agent_collapsed', '1')`,
 		`"token":"tok-\"quoted\""`,
 		`"apiBaseUrl":"http://api.internal"`,
 		`"agentWsUrl":"ws://agent.internal/ws"`,
