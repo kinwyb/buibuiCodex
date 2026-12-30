@@ -88,17 +88,18 @@ type ToolRegistrar interface {
 // Manager 是服务运行时的总管理器：组合存储、消息总线、agent 编排、
 // 通道、数字分身与界面工具，并统一管理它们的启动与停止。
 type Manager struct {
-	data       *db.Data
-	bus        *common.MessageBus
-	agents     *agents.Manager
-	channels   *channel.Manager
-	cron       *cron.Manager
-	delegation *delegation.Bus // 执行器注册与路由
-	tasks      *delegation.Manager
-	uiBridge   *tools.UIBridge
-	uiApproval *tools.UIActionApprovalGate
-	uiGroup    *tools.ToolGroup
-	supplement *ext.EventSupplementExtension
+	data            *db.Data
+	bus             *common.MessageBus
+	agents          *agents.Manager
+	channels        *channel.Manager
+	cron            *cron.Manager
+	delegation      *delegation.Bus // 执行器注册与路由
+	tasks           *delegation.Manager
+	uiBridge        *tools.UIBridge
+	uiApproval      *tools.UIActionApprovalGate
+	uiGroup         *tools.ToolGroup
+	screenshotGroup *tools.ToolGroup
+	supplement      *ext.EventSupplementExtension
 
 	mu          sync.RWMutex
 	pathMappers map[string]*files.PathMapper // agentID -> 容器/宿主机路径映射
@@ -149,7 +150,9 @@ func New(opts Options) *Manager {
 	m.uiBridge = tools.NewUIBridge()
 	m.uiBridge.SetActionApprover(m.uiApproval)
 	m.uiBridge.SetAgentTmpDir(m.AgentTmpDir)
+	m.uiBridge.SetBus(m.bus)
 	m.uiGroup = tools.UIGroup(m.uiBridge)
+	m.screenshotGroup = tools.ScreenshotGroup(m.uiBridge)
 	// 来源渠道的审批回执经总线 SyncInput 进来，这里转给界面动作审批门认领。
 	_ = m.bus.RegisterSyncInput(m.handleSyncInput)
 
@@ -260,6 +263,7 @@ func (m *Manager) RegisterRemoteAgent(agent *remote.Agent) {
 	// 断线宽限期重连会复用同一个 remote.Agent 重新注册；工具组只挂一次，避免重复追加。
 	if len(agent.ToolDefinitions()) == 0 {
 		agent.RegisterToolGroup(m.uiGroup)
+		agent.RegisterToolGroup(m.screenshotGroup)
 	}
 	m.agents.RegisterAgent(agent, false)
 }
@@ -392,8 +396,8 @@ func (m *Manager) AgentFS(agentID string) (*files.AgentFS, bool) {
 	return files.NewAgentFS(mapper.Mappings()), true
 }
 
-// AttachTools 给 agent 挂载基础工具（send_file）、界面工具组（ui_observe / ui_act / ui_navigate）
-// 与定时任务工具组（task_add / task_list / task_delete）。
+// AttachTools 给 agent 挂载基础工具（send_file）、界面工具组（ui_observe / ui_act / ui_navigate）、
+// 按需截图工具组（screenshot）与定时任务工具组（task_add / task_list / task_delete）。
 func (m *Manager) AttachTools(agent ToolRegistrar) {
 	if agent == nil {
 		return
@@ -401,6 +405,7 @@ func (m *Manager) AttachTools(agent ToolRegistrar) {
 	agent.RegisterTool("base", "提供运行所需的基础操作",
 		tools.NewSendFileTool(m.bus, m.PathMapper(agent.AgentID())))
 	agent.RegisterToolGroup(m.uiGroup)
+	agent.RegisterToolGroup(m.screenshotGroup)
 	if m.cron != nil {
 		agent.RegisterToolGroup(m.cron.Tools())
 	}

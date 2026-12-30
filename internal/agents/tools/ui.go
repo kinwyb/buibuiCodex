@@ -1,10 +1,12 @@
-// 本文件实现「agent 操作 Web 界面」的三个基础工具。
+// 本文件实现「agent 操作 Web 界面」的三个基础工具（ui_observe / ui_act / ui_navigate）。
 //
 // 分工：
 //
 //	ui_observe   取用户当前所见页面的快照（页面结构 + 可执行命令 + 数据摘要）
 //	ui_act       执行一条界面命令（命令 id 来自上一次快照）
 //	ui_navigate  打开/切换页面，或按名称搜索可用页面
+//
+// 按需截图（screenshot）单独成组，见 ui_screenshot.go —— 三个界面操作工具已经成熟，不往里加新东西。
 //
 // 工具都是纯传输层：把请求按会话下发给浏览器、等回执、把结果原样交给模型。
 // 页面结构的语义由前端负责生产，工具描述负责告诉模型怎么读 —— 后端不为每个业务页面改代码。
@@ -60,6 +62,8 @@ type UIBridge struct {
 	transport   UITransport
 	agentTmpDir func(agentName string) (string, bool)
 	approver    UIActionApprover
+	bus         *common.MessageBus
+	resolveFile func(owner, fileID string) (path, name string, ok bool)
 }
 
 // NewUIBridge 创建界面工具桥。
@@ -93,6 +97,37 @@ func (b *UIBridge) actionApprover() UIActionApprover {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.approver
+}
+
+// SetBus 注入会话总线：按需截图要把截好的图发给用户，走的是与 send_file 同一条投递链路。
+func (b *UIBridge) SetBus(bus *common.MessageBus) {
+	b.mu.Lock()
+	b.bus = bus
+	b.mu.Unlock()
+}
+
+func (b *UIBridge) messageBus() *common.MessageBus {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.bus
+}
+
+// SetFileResolver 注入 fileID → 宿主机路径的解析（ws 文件服务实现）。
+// 按需截图的图片由浏览器上传、由后端转发给用户，得先按归属取回真实路径。
+func (b *UIBridge) SetFileResolver(resolve func(owner, fileID string) (path, name string, ok bool)) {
+	b.mu.Lock()
+	b.resolveFile = resolve
+	b.mu.Unlock()
+}
+
+func (b *UIBridge) fileOf(owner, fileID string) (string, string, bool) {
+	b.mu.RLock()
+	resolve := b.resolveFile
+	b.mu.RUnlock()
+	if resolve == nil {
+		return "", "", false
+	}
+	return resolve(owner, fileID)
 }
 
 // request 发起一次界面请求，统一处理「通道未就绪」与「无会话上下文」。

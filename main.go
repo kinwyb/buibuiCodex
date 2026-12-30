@@ -195,6 +195,8 @@ func main() {
 		manager.MarkInteractive(wsServer.Channel())
 		// ws 已就绪，把「服务端向浏览器提问」的能力交给界面工具
 		manager.UIBridge().SetTransport(wsServer.ToolsUITransport())
+		// 按需截图：浏览器上传的截图按 fileID 取回宿主机路径，再当附件发给用户
+		manager.UIBridge().SetFileResolver(wsServer.ResolveOwnedFile)
 		defer func() {
 			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer shutdownCancel()

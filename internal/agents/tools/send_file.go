@@ -81,20 +81,29 @@ func (t *SendFileTool) Execute(ctx context.Context, state *common.AgentMessage, 
 
 	mediaMeta := messages.NewMediaMetaData()
 	mediaMeta.SetValue("caption", caption)
+	return sendFileToUser(ctx, t.bus, state, messages.Media{
+		Type:     fileType,
+		URL:      filePath,
+		Metadata: mediaMeta,
+	})
+}
+
+// sendFileToUser 把一份媒体发给用户：普通会话直发当前渠道；
+// 数字分身先发 Web 检测台（旁路观测，失败不影响结果），再投来源渠道。
+func sendFileToUser(ctx context.Context, bus *common.MessageBus, state *common.AgentMessage, media messages.Media) (string, error) {
+	if state == nil || state.Input == nil || state.Input.Sender == nil || bus == nil {
+		return "", errors.New("发送文件缺少会话上下文")
+	}
 	request := state.BuildEvent()
 	request.Message = &messages.Message{
-		Media: []messages.Media{{
-			Type:     fileType,
-			URL:      filePath,
-			Metadata: mediaMeta,
-		}},
+		Media: []messages.Media{media},
 	}
 
 	sendFile := func(target *messages.Event) (*messages.InputMessage, error) {
 		if target.Sender == nil {
 			return nil, errors.New("发送目标缺失")
 		}
-		resp, err := t.bus.SyncEvent(ctx, messages.SyncEventTypeSendFile, target)
+		resp, err := bus.SyncEvent(ctx, messages.SyncEventTypeSendFile, target)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", target.Sender.Channel, err)
 		}

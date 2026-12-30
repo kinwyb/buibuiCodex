@@ -494,7 +494,7 @@ type TurnReplayResult struct {
 
 // UIRequestData 服务端下发的界面操作请求（载荷在 Envelope.Data 里）
 type UIRequestData struct {
-	// Op 操作类型：observe 取快照 | act 执行一条界面命令 | navigate 打开/切换页面
+	// Op 操作类型：observe 取快照 | act 执行一条界面命令 | navigate 打开/切换页面 | screenshot 截当前界面
 	Op string `json:"op"`
 	// TargetID 数字分身任务的目标执行器；普通 Web 本地请求为空。
 	TargetID string `json:"targetID,omitempty"`
@@ -562,4 +562,21 @@ type UIResponseData struct {
 	// PendingApproval act 需要用户审批：本轮尚未执行，后端应发 approval 并阻塞，
 	// 批准后带 confirmToken 重发同一条请求。
 	PendingApproval *UIPendingApproval `json:"pendingApproval,omitempty"`
+	// Screenshot op=screenshot 的返回：截图由浏览器上传到文件服务，这里只带引用。
+	Screenshot *UIScreenshotData `json:"screenshot,omitempty"`
+}
+
+// UIScreenshotData 界面截图的文件引用（op=screenshot 的返回）。
+//
+// ws 单帧上限 1MB，截图字节由浏览器 POST /ws/files 上传；这里只带 fileID，
+// 后端按上传者归属取回真实路径，再作为附件发给用户。
+type UIScreenshotData struct {
+	// FileID 文件服务里的标识
+	FileID string `json:"fileID"`
+	// Name 文件名
+	Name string `json:"name,omitempty"`
+	// Mime MIME 类型
+	Mime string `json:"mime,omitempty"`
+	// Size 字节数
+	Size int64 `json:"size,omitempty"`
 }

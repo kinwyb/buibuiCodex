@@ -80,5 +80,13 @@ func toolsUIResponse(resp *protocol.UIResponseData) *tools.UIResponseData {
 			ExpiresAt: pending.ExpiresAt,
 		}
 	}
+	if resp.Screenshot != nil {
+		out.Screenshot = &tools.UIScreenshotData{
+			FileID: resp.Screenshot.FileID,
+			Name:   resp.Screenshot.Name,
+			Mime:   resp.Screenshot.Mime,
+			Size:   resp.Screenshot.Size,
+		}
+	}
 	return out
 }

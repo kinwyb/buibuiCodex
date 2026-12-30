@@ -176,6 +176,16 @@ func (s *Server) handleFileRawUpload(w http.ResponseWriter, r *http.Request) {
 
 // ---- 下载 / 预览 ----
 
+// ResolveOwnedFile 按上传者归属把 fileID 还原成宿主机路径与文件名。
+// 按需截图由浏览器上传、再由后端当附件发给用户，中间要经过这一步。
+func (s *Server) ResolveOwnedFile(owner, id string) (path, name string, ok bool) {
+	item, err := s.files().GetOwned(id, owner)
+	if err != nil {
+		return "", "", false
+	}
+	return item.Path, item.Name, true
+}
+
 // handleFileContent 按 fileID 返回文件内容。
 //
 // 默认内联（浏览器能直接渲染图片、文本、PDF，前端 <img src> / fetch 都能用），
