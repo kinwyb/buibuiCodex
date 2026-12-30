@@ -170,15 +170,17 @@ func TestMultipleConnectionsUsePrimaryAndTemporarySessions(t *testing.T) {
 	_ = primaryConn.Close()
 	waitHubCount(t, s, 1)
 
+	// 主连接断开的宽限期内，新页面仍是临时连接
 	otherConn := dial(t, s, "?token=alice&viewerID=viewer-c")
 	var otherHello protocol.HelloData
 	if err := readEnvelope(t, otherConn).DecodeData(&otherHello); err != nil {
 		t.Fatalf("解析新页面 hello 失败: %v", err)
 	}
 	if !otherHello.Temporary {
-		t.Fatal("主连接断开但仍有页面在线时，新页面应为临时连接")
+		t.Fatalf("主连接宽限期内，新页面应为临时连接: %+v", otherHello)
 	}
 
+	// 原主页面带着保存的 sessionID 重连：恢复主连接与原 sessionID
 	reconnectQuery := "?token=alice&viewerID=viewer-a&sessionID=" + url.QueryEscape(primaryHello.SessionID)
 	reconnected := dial(t, s, reconnectQuery)
 	var reconnectHello protocol.HelloData
@@ -186,7 +188,7 @@ func TestMultipleConnectionsUsePrimaryAndTemporarySessions(t *testing.T) {
 		t.Fatalf("解析主连接重连 hello 失败: %v", err)
 	}
 	if reconnectHello.Temporary {
-		t.Fatal("原主页面重连应恢复主连接")
+		t.Fatal("原主页面宽限期内重连应恢复主连接")
 	}
 	if reconnectHello.SessionID != primaryHello.SessionID {
 		t.Fatalf("主页面重连应恢复原 sessionID: got=%s want=%s", reconnectHello.SessionID, primaryHello.SessionID)
@@ -205,6 +207,41 @@ func TestMultipleConnectionsUsePrimaryAndTemporarySessions(t *testing.T) {
 	if nextHello.Temporary {
 		t.Fatal("所有连接关闭后，新连接应重新成为主连接")
 	}
+	_ = nextConn.Close()
+}
+
+func TestTwinViewerConnectionDoesNotTakePrimary(t *testing.T) {
+	msgBus := common.NewMessageBus(4)
+	defer msgBus.Close()
+
+	s := New(Options{
+		Config:        &config.WebSocketConfig{Enabled: true, SendBuffer: 8},
+		Bus:           msgBus,
+		Agents:        fakeAgents{"codex"},
+		Authenticator: tokenAuthenticator,
+	})
+
+	twinConn := dial(t, s, "?token=alice&viewerID=twin-alice")
+	var twinHello protocol.HelloData
+	if err := readEnvelope(t, twinConn).DecodeData(&twinHello); err != nil {
+		t.Fatalf("解析数字分身页面 hello 失败: %v", err)
+	}
+	if !twinHello.Temporary || twinHello.ChatID != "twin-alice" || twinHello.SessionID != "ws_alice_twin-alice" {
+		t.Fatalf("数字分身页面应为临时连接: %+v", twinHello)
+	}
+
+	humanConn := dial(t, s, "?token=alice&viewerID=viewer-a")
+	var humanHello protocol.HelloData
+	if err := readEnvelope(t, humanConn).DecodeData(&humanHello); err != nil {
+		t.Fatalf("解析人工页面 hello 失败: %v", err)
+	}
+	if humanHello.Temporary {
+		t.Fatalf("数字分身页面不应占用主连接: %+v", humanHello)
+	}
+
+	_ = twinConn.Close()
+	_ = humanConn.Close()
+	waitHubCount(t, s, 0)
 }
 
 func waitHubCount(t *testing.T, s *Server, want int) {

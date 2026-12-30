@@ -3,16 +3,29 @@ package conn
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/internal/common"
 )
+
+// primaryGracePeriod 主连接断开后保留主连接标记的宽限期。
+// 覆盖前端自动重连（1s/2s/4s/8s/15s，共 30s）及随后手动点「重连」，
+// 期间原主页面（同 viewerID）重连仍算主连接，避免闪断后会话错乱。
+const primaryGracePeriod = 2 * time.Minute
+
+// primaryViewer 用户的主连接标记；主连接断开后 expiresAt 非零，宽限期内仍归原 viewerID。
+type primaryViewer struct {
+	viewerID  string
+	expiresAt time.Time
+}
 
 // Hub 维护所有 WebSocket 连接，并按会话把消息路由给订阅者。
 type Hub struct {
 	mu                sync.RWMutex
 	clients           map[string]*Client                    // clientID -> Client
 	sessions          map[string]map[string]*Client         // sessionID -> clientID -> Client
-	primaryViewers    map[string]string                     // userID -> viewerID
+	primaryViewers    map[string]primaryViewer              // userID -> 主连接标记
 	executors         map[string]ExecutorBinding            // userID -> active executor
 	executorListeners map[string]map[chan struct{}]struct{} // userID -> waiters
 	seq               atomic.Int64                          // 全局单调序号
@@ -33,23 +46,36 @@ func NewHub() *Hub {
 	return &Hub{
 		clients:           make(map[string]*Client),
 		sessions:          make(map[string]map[string]*Client),
-		primaryViewers:    make(map[string]string),
+		primaryViewers:    make(map[string]primaryViewer),
 		executors:         make(map[string]ExecutorBinding),
 		executorListeners: make(map[string]map[chan struct{}]struct{}),
 	}
 }
 
-// Add 注册连接
+// Add 注册连接。
+// 同一用户的第一个连接为主连接；数字分身页面（twin- 前缀）永远算临时连接，不占主连接标记。
 func (h *Hub) Add(c *Client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	primaryViewer, hasPrimary := h.primaryViewers[c.userID]
+	if common.IsTwinViewerID(c.viewerID) {
+		c.temporary = true
+		c.SetChatID(c.viewerID)
+		h.clients[c.id] = c
+		return
+	}
+
+	primary, hasPrimary := h.primaryViewers[c.userID]
+	if hasPrimary && !primary.expiresAt.IsZero() && time.Now().After(primary.expiresAt) {
+		delete(h.primaryViewers, c.userID)
+		hasPrimary = false
+	}
 	switch {
 	case !hasPrimary:
-		h.primaryViewers[c.userID] = c.viewerID
+		h.primaryViewers[c.userID] = primaryViewer{viewerID: c.viewerID}
 		c.temporary = false
-	case primaryViewer == c.viewerID:
+	case primary.viewerID == c.viewerID:
+		h.primaryViewers[c.userID] = primaryViewer{viewerID: c.viewerID}
 		c.temporary = false
 	default:
 		c.temporary = true
@@ -74,15 +100,25 @@ func (h *Hub) Remove(c *Client) {
 		h.notifyExecutorLocked(c.userID)
 	}
 
-	hasUserClient := false
-	for _, other := range h.clients {
-		if other.userID == c.userID {
-			hasUserClient = true
-			break
+	// 主连接断开且还有同用户连接时进入宽限期：原主页面（同 viewerID）宽限期内重连仍是主连接，
+	// 其它新连接保持临时，宽限期过后释放；该用户已无任何连接则立即释放，下一个页面直接成为主连接。
+	if primary, ok := h.primaryViewers[c.userID]; ok {
+		hasUserClient := false
+		for _, other := range h.clients {
+			if other.userID == c.userID {
+				hasUserClient = true
+				break
+			}
 		}
-	}
-	if !hasUserClient {
-		delete(h.primaryViewers, c.userID)
+		switch {
+		case !hasUserClient:
+			delete(h.primaryViewers, c.userID)
+		case primary.viewerID == c.viewerID:
+			h.primaryViewers[c.userID] = primaryViewer{
+				viewerID:  primary.viewerID,
+				expiresAt: time.Now().Add(primaryGracePeriod),
+			}
+		}
 	}
 }
 

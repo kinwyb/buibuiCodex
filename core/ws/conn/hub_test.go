@@ -66,7 +66,31 @@ func TestHubAssignsPrimaryAndTemporaryConnections(t *testing.T) {
 	}
 }
 
-func TestHubRetainsPrimaryViewerUntilAllConnectionsClose(t *testing.T) {
+func TestHubTwinViewerNeverBecomesPrimary(t *testing.T) {
+	h := NewHub()
+	twin := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{
+		UserID:   "web",
+		ChatID:   "chat-twin",
+		ViewerID: "twin-web",
+	})
+	h.Add(twin)
+
+	if !twin.Temporary() || twin.ChatID() != "twin-web" {
+		t.Fatalf("数字分身页面应为临时连接: temporary=%v chatID=%s", twin.Temporary(), twin.ChatID())
+	}
+
+	human := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{
+		UserID:   "web",
+		ChatID:   "chat-a",
+		ViewerID: "viewer-a",
+	})
+	h.Add(human)
+	if human.Temporary() || human.ChatID() != "chat-a" {
+		t.Fatalf("人工页面应成为主连接: temporary=%v chatID=%s", human.Temporary(), human.ChatID())
+	}
+}
+
+func TestHubKeepsPrimaryViewerDuringGracePeriod(t *testing.T) {
 	h := NewHub()
 	primary := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{
 		UserID:   "web",
@@ -82,6 +106,10 @@ func TestHubRetainsPrimaryViewerUntilAllConnectionsClose(t *testing.T) {
 	h.Add(temporary)
 	h.Remove(primary)
 
+	if !temporary.Temporary() {
+		t.Fatal("已连上的临时页面不应自动升级")
+	}
+
 	other := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{
 		UserID:   "web",
 		ChatID:   "chat-c",
@@ -89,7 +117,7 @@ func TestHubRetainsPrimaryViewerUntilAllConnectionsClose(t *testing.T) {
 	})
 	h.Add(other)
 	if !other.Temporary() {
-		t.Fatal("主连接断开但仍有页面在线时，新页面应保持临时连接")
+		t.Fatal("主连接宽限期内，新页面应保持临时连接")
 	}
 
 	reconnected := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{
@@ -98,22 +126,46 @@ func TestHubRetainsPrimaryViewerUntilAllConnectionsClose(t *testing.T) {
 		ViewerID: "viewer-a",
 	})
 	h.Add(reconnected)
-	if reconnected.Temporary() {
-		t.Fatal("原主页面重连应恢复主连接")
+	if reconnected.Temporary() || reconnected.ChatID() != "chat-a" {
+		t.Fatalf("原主页面宽限期内重连应恢复主连接: temporary=%v chatID=%s", reconnected.Temporary(), reconnected.ChatID())
 	}
 
-	h.Remove(temporary)
-	h.Remove(other)
 	h.Remove(reconnected)
+	h.mu.Lock()
+	entry := h.primaryViewers["web"]
+	entry.expiresAt = time.Now().Add(-time.Second)
+	h.primaryViewers["web"] = entry
+	h.mu.Unlock()
 
 	next := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{
 		UserID:   "web",
-		ChatID:   "chat-next",
-		ViewerID: "viewer-next",
+		ChatID:   "chat-d",
+		ViewerID: "viewer-d",
 	})
 	h.Add(next)
 	if next.Temporary() {
-		t.Fatal("所有连接关闭后，下一个连接应重新成为主连接")
+		t.Fatal("宽限期过后，新连接应成为主连接")
+	}
+}
+
+func TestHubClearsPrimaryViewerWhenLastConnectionCloses(t *testing.T) {
+	h := NewHub()
+	primary := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{
+		UserID:   "web",
+		ChatID:   "chat-a",
+		ViewerID: "viewer-a",
+	})
+	h.Add(primary)
+	h.Remove(primary)
+
+	next := NewClient(Config{SendBuffer: 8}, nil, h, nil, Identity{
+		UserID:   "web",
+		ChatID:   "chat-b",
+		ViewerID: "viewer-b",
+	})
+	h.Add(next)
+	if next.Temporary() {
+		t.Fatal("该用户已无连接时，主连接标记应立即释放")
 	}
 }
 
