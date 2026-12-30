@@ -49,6 +49,8 @@ type DigitalTwinConfig struct {
 	PrivateChatOnly *bool             `json:"private_chat_only,omitempty"`
 	AllowedSenders  []string          `json:"allowed_senders,omitempty"`
 	UserMap         map[string]string `json:"user_map,omitempty"`
+	// FixedUser 固定映射目标：非空时该账号所有发送者都映射到这个 Web 用户（数字员工），优先于 UserMap。
+	FixedUser string `json:"fixed_user,omitempty"`
 	// OfflineFallback 数字分身不可用时的处理方式：agent（默认，降级普通助手）或 fail（直接失败）。
 	OfflineFallback string `json:"offline_fallback,omitempty"`
 }

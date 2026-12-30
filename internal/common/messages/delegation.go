@@ -103,6 +103,8 @@ type DigitalTwinPolicy struct {
 	PrivateChatOnly bool
 	AllowedSenders  []string
 	UserMap         map[string]string
+	// FixedUser 固定映射目标：非空时所有发送者都映射到这个 Web 用户（数字员工），优先于 UserMap。
+	FixedUser string
 	// FallbackToAgent 数字分身不可用时是否降级为普通助手处理（定时任务不降级）。
 	FallbackToAgent bool
 }

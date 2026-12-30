@@ -287,7 +287,7 @@ clientFromUserData()
 关键点：
 
 - Channel 页面保存的是整个 Channel 模块快照。
-- 企业微信支持多账号、数字分身和发送者白名单；用户映射统一在“用户映射”模块维护。
+- 企业微信支持多账号、数字分身和发送者白名单；发送者映射统一在“用户映射”模块维护，账号的数字分身也可配置“固定映射用户”（该账号所有发送者都映射到同一 Web 用户/数字员工，优先于发送者映射）。
 - 新增企业微信账号会在本地先检查 ID 非空和重复。
 - 渠道默认 Agent 和会话绑定目标会引用 Agent；服务端会做跨模块引用校验。
 - 飞书、Telegram、WhatsApp、企业微信的 Secret 字段都走 `secrets` / `clear_secrets`。
@@ -318,6 +318,7 @@ Channel 通用表：
 - 数字分身：`config_channel_digital_twins`。
 - 数字分身模式：`mode` 字段，支持 `read`、`action`，空值按 `read`。
 - 数字分身允许发送者：保存在 `allowed_senders` 字段中，逗号分隔。
+- 数字分身固定映射用户：保存在 `config_channel_digital_twins.fixed_user`，非空时优先于 `user_mappings` 的发送者映射。
 - 不再为 wxcom 等单一渠道创建专属主体、账号或数字分身表。
 
 ### 6.7 运行参数

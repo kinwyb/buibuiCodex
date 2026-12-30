@@ -1174,7 +1174,7 @@ func channelsValue(page state.ChannelPage) (api.ChannelsValue, map[string]string
 			DefaultAgent:      accountDraft.DefaultAgent,
 		}
 		if accountDraft.DigitalTwin || len(accountDraft.AllowedSenders) > 0 ||
-			len(accountDraft.UserMap) > 0 || original.DigitalTwin != nil {
+			len(accountDraft.UserMap) > 0 || accountDraft.FixedUser != "" || original.DigitalTwin != nil {
 			privateOnly := accountDraft.PrivateChatOnly
 			offlineFallback := accountDraft.OfflineFallback
 			if offlineFallback == "" {
@@ -1187,6 +1187,7 @@ func channelsValue(page state.ChannelPage) (api.ChannelsValue, map[string]string
 				PrivateChatOnly: &privateOnly,
 				AllowedSenders:  splitArgs(accountDraft.AllowedSenders),
 				UserMap:         accountDraft.UserMap,
+				FixedUser:       strings.TrimSpace(accountDraft.FixedUser),
 			}
 		}
 		delete(accounts, accountDraft.OriginalID)

@@ -372,6 +372,7 @@ func appendRuntimeTables(tables *db.ConfigTables, runtime *RuntimeConfig, key []
 					OfflineFallback: account.DigitalTwin.OfflineFallbackOrDefault(),
 					PrivateChatOnly: account.DigitalTwin.PrivateChatOnly,
 					AllowedSenders:  joinCSV(account.DigitalTwin.AllowedSenders),
+					FixedUser:       account.DigitalTwin.FixedUser,
 				})
 			}
 		}
@@ -770,6 +771,7 @@ func channelsFromTables(tables *db.ConfigTables, key []byte) (*ChannelsConfig, e
 			OfflineFallback: row.OfflineFallback,
 			PrivateChatOnly: row.PrivateChatOnly,
 			AllowedSenders:  splitCSV(row.AllowedSenders),
+			FixedUser:       row.FixedUser,
 		}
 	}
 

@@ -147,7 +147,7 @@ channel.Manager.SendDelegatedText
 wxcom 收到私聊
   -> 停止命令? 是则走取消流程
   -> 分身开关/白名单/聊天类型校验
-  -> user_map 得到 Web userID
+  -> fixed_user / user_map 得到 Web userID（fixed_user 优先）
   -> Delegator.Delegate
   -> Hub.ActiveExecutor(userID)
   -> 无执行器：返回 no executor
@@ -660,6 +660,7 @@ Validation:
             "enabled": true,
             "private_chat_only": true,
             "allowed_senders": ["wx-user-1"],
+            "fixed_user": "Emp001",
             "user_map": {
               "wx-user-1": "Emp001"
             }
@@ -675,7 +676,8 @@ Validation:
 
 - `private_chat_only` 默认 true；第一阶段无论配置何值都只支持私聊。
 - `allowed_senders` 为空表示不额外限制，仍受企业微信后台权限约束。
-- `user_map` 为空时 `webUserID=wxSenderID`。
+- `fixed_user` 非空时，该账号所有发送者都映射到这个 Web 用户（数字员工），优先于 `user_map`。
+- `fixed_user` 为空时才按 `user_map[SenderID]` 映射，仍未配置则 `webUserID=wxSenderID`。
 - 映射后的 `webUserID` 必须通过现有 `validUserID` 规则。
 
 ### 4.6 Breaking Changes
@@ -911,7 +913,7 @@ else:
 | WX chat | 第一阶段只接受 `chattype=single` |
 | WX content | 文件/图片先与文字合并成带 `Media` 的 `InputMessage`，再由通用 Channel 路由整体委派 |
 | allowed channels | 精确匹配 `Channel.Name()` |
-| user_map | 映射失败即拒绝，不回退到猜测 |
+| fixed_user / user_map | 固定映射优先于发送者映射；映射失败即拒绝，不回退到猜测 |
 | delegation target | 只从 Hub 获取，不接受请求或模型指定 |
 | UI response | replyTo、sessionID、clientID 三者一致 |
 | read-only action | `effect` 缺失按 action 处理 |
@@ -1025,7 +1027,7 @@ WebSocket 层使用 `system/error`。企业微信层使用普通文本回复。
 ### 7.2 Input Validation
 
 - `allowed_senders` 去空白。
-- `user_map` 结果必须满足 `validUserID`。
+- `fixed_user` 与 `user_map` 结果必须满足 `validUserID`。
 - `mode` 只允许 `read`、`action`，空值按 `read`。
 - `targetID` 复用 `viewerID` 校验。
 - 企业微信适配器只负责把文件/图片与文字合并成归一化 `InputMessage`；媒体随任务整体委派。

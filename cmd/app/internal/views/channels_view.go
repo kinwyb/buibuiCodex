@@ -314,6 +314,11 @@ func wxComInspector(
 						ui.TextArea(c, &account.AllowedSenders).Lines(2, 4).
 							Placeholder("每行一个发送者 ID").OnChange(updateAccount)
 					})
+					ui.Field(c, "固定映射用户", func() {
+						ui.TextInput(c, &account.FixedUser).
+							Placeholder("留空按发送者映射；填写 Web 用户 ID 后所有发送者都映射到该数字员工").
+							OnChange(updateAccount)
+					})
 				}
 			})
 

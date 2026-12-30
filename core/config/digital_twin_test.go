@@ -60,3 +60,35 @@ func TestDigitalTwinConfigDefaults(t *testing.T) {
 		t.Fatal("未知离线降级方式不应通过校验")
 	}
 }
+
+func TestDigitalTwinFixedUserTablesRoundTrip(t *testing.T) {
+	workspace := t.TempDir()
+	key := []byte("0123456789abcdef0123456789abcdef")
+	runtime := validRuntimeConfig(workspace)
+	account := runtime.Channels.WxCom.Accounts["work"]
+	account.DigitalTwin = &DigitalTwinConfig{
+		Enabled:         true,
+		Mode:            DigitalTwinModeAction,
+		AllowedSenders:  []string{"u1"},
+		FixedUser:       "employee-1",
+		OfflineFallback: DigitalTwinOfflineFallbackFail,
+	}
+	runtime.Channels.WxCom.Accounts["work"] = account
+
+	tables, err := runtimeToTables(runtime, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tables.ChannelDigitalTwins) != 1 || tables.ChannelDigitalTwins[0].FixedUser != "employee-1" {
+		t.Fatalf("digital twin row = %+v", tables.ChannelDigitalTwins)
+	}
+	got, err := tablesToRuntime(tables, key, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	twin := got.Channels.WxCom.Accounts["work"].DigitalTwin
+	if twin == nil || twin.FixedUser != "employee-1" || twin.Mode != DigitalTwinModeAction ||
+		len(twin.AllowedSenders) != 1 || twin.AllowedSenders[0] != "u1" {
+		t.Fatalf("digital twin roundtrip = %+v", twin)
+	}
+}

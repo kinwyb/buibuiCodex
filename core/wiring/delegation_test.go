@@ -129,3 +129,14 @@ func TestDigitalTwinPolicyCarriesOfflineFallback(t *testing.T) {
 		t.Fatal("offline_fallback=fail 时策略不应降级")
 	}
 }
+
+func TestDigitalTwinPolicyAndChannelConfigCarryFixedUser(t *testing.T) {
+	twin := &config.DigitalTwinConfig{Enabled: true, FixedUser: "employee-1"}
+	account := config.WxComAccountConfig{DigitalTwin: twin}
+	if got := digitalTwinPolicy(account).FixedUser; got != "employee-1" {
+		t.Fatalf("policy FixedUser = %q", got)
+	}
+	if got := channelDigitalTwinFromCore(twin).FixedUser; got != "employee-1" {
+		t.Fatalf("channel config FixedUser = %q", got)
+	}
+}

@@ -1107,7 +1107,7 @@ func TestChannelViewShowsTabsWxComAccountsAndSecrets(t *testing.T) {
 						Secret:       "[REDACTED]",
 						AllowedIDs:   []string{"user-1"},
 						DefaultAgent: "main",
-						DigitalTwin:  &api.DigitalTwin{Enabled: true},
+						DigitalTwin:  &api.DigitalTwin{Enabled: true, FixedUser: "employee-1"},
 					},
 				},
 			},
@@ -1121,7 +1121,7 @@ func TestChannelViewShowsTabsWxComAccountsAndSecrets(t *testing.T) {
 	for _, text := range []string{
 		"Channel 配置", "企业微信", "飞书", "Telegram", "WhatsApp", "CLI", "会话绑定",
 		"企业微信账号", "main-bot", "bot-100", "编辑 main-bot", "已配置", "数字分身",
-		"分身模式", "只读", "可操作", "离线降级", "转普通助手", "直接失败",
+		"分身模式", "只读", "可操作", "离线降级", "转普通助手", "直接失败", "固定映射用户",
 	} {
 		if !tt.HasText(text) {
 			t.Errorf("view has no %q; texts: %q", text, tt.Texts())
@@ -1129,7 +1129,7 @@ func TestChannelViewShowsTabsWxComAccountsAndSecrets(t *testing.T) {
 	}
 	if draft := a.store.Snapshot().Channels.Draft.Account; draft.AllowedIDs != "user-1" ||
 		draft.DefaultAgent != "main" || !draft.SecretConfigured ||
-		draft.Mode != api.DigitalTwinModeRead {
+		draft.Mode != api.DigitalTwinModeRead || draft.FixedUser != "employee-1" {
 		t.Fatalf("wxcom draft = %+v", draft)
 	}
 }
@@ -1295,6 +1295,48 @@ func TestChannelViewPersistsDigitalTwinOfflineFallback(t *testing.T) {
 	if got := value.Channels.WxCom.Accounts["main-bot"].DigitalTwin; got == nil ||
 		got.OfflineFallback != api.DigitalTwinOfflineFallbackFail {
 		t.Fatalf("保存值丢失离线降级方式: %+v", got)
+	}
+}
+
+func TestChannelViewPersistsDigitalTwinFixedUser(t *testing.T) {
+	a := testApp(api.Overview{}, nil)
+	seedChannels(a, api.ChannelsSnapshot{
+		ActiveRevision:  21,
+		RunningRevision: 21,
+		Value: api.ChannelsValue{Channels: api.Channels{
+			WxCom: api.WxComChannel{
+				Enabled: true,
+				Accounts: map[string]api.WxComAccount{
+					"main-bot": {
+						Enabled:      true,
+						BotID:        "bot-100",
+						DefaultAgent: "main",
+						DigitalTwin: &api.DigitalTwin{
+							Enabled: true,
+							Mode:    api.DigitalTwinModeRead,
+						},
+					},
+				},
+			},
+		}},
+		AgentOptions:   []string{"main"},
+		ChannelOptions: []string{"wxcom", "wxcom:main-bot"},
+	})
+	a.store.SetPage(state.PageChannels)
+	tt := ui.NewTester(a.view, 1120, 1400)
+	tt.Frame()
+	if err := tt.Click("固定映射用户"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("employee-1")
+	page := a.store.Snapshot().Channels
+	if page.Draft.Account.FixedUser != "employee-1" {
+		t.Fatalf("固定映射用户没有写回账号草稿: %+v", page.Draft.Account)
+	}
+	value, _, _ := channelsValue(page)
+	if got := value.Channels.WxCom.Accounts["main-bot"].DigitalTwin; got == nil ||
+		got.FixedUser != "employee-1" {
+		t.Fatalf("保存值丢失固定映射用户: %+v", got)
 	}
 }
 

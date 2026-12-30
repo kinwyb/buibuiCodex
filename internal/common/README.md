@@ -118,7 +118,7 @@ Close(flush): flush=true 排空后退出；false 丢弃未开始任务
   `DelegationContext{TaskID, Executor, TargetID, Mode, Origin}`；
   `DelegationRequest{UserID, Executor, Mode, Content, Media, AgentName, Origin}`；
   `DelegationResult{TaskID, SessionID, AckText}`；
-  `DigitalTwinPolicy{Enabled, Mode, PrivateChatOnly, AllowedSenders, UserMap, FallbackToAgent}`。
+  `DigitalTwinPolicy{Enabled, Mode, PrivateChatOnly, AllowedSenders, UserMap, FixedUser, FallbackToAgent}`。
 - `ThreadKey`（`thread_key.go`）：
   - `(*DelegationOrigin).ThreadKey(sessionID)`：origin 为 nil → `sessionID`；否则
     `"delegation:" + hex(sha256(sessionID \x00 Channel \x00 AccountID \x00 ChatID \x00 SenderID)[:16])`。

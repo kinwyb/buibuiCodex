@@ -58,7 +58,7 @@ bus.events ──SubEvent──> dispatchEvent（协程）──Push(event)─�
 | 方法 | 说明 |
 | --- | --- |
 | `SetDigitalTwinEnabled(channel, enabled)` | 仅切换该通道的数字分身开关（`base.DigitalTwinSwitch`） |
-| `ApplyDigitalTwinPolicy(channel, policy)` | 整体替换策略（含 `UserMap`，热更新用户映射用） |
+| `ApplyDigitalTwinPolicy(channel, policy)` | 整体替换策略（含 `UserMap` / `FixedUser`，热更新用户映射用） |
 | `ReplaceThreadBindings(list)` | 原子替换全部会话绑定 |
 | `SendText(ctx, channel, chatID, content)` | 调渠道 `base.TextSender.SendText`（数字分身回执/结果用） |
 | `PushInputMessage(ctx, msg)` | **内部触发回流**（定时任务等）：按 `msg.Sender.Channel` 找已注册渠道 → 走 `base.Pusher.PushInputMessage`（白名单/默认 agent/数字分身策略照常生效）；找不到渠道或渠道不支持时直接 `bus.PushInptMessage`；白名单拒绝由管理器补发提示文本 |

@@ -93,6 +93,7 @@ func channelDigitalTwinFromCore(cfg *coreconfig.DigitalTwinConfig) *channelconfi
 		Mode:            cfg.Mode,
 		OfflineFallback: cfg.OfflineFallback,
 		AllowedSenders:  append([]string(nil), cfg.AllowedSenders...),
+		FixedUser:       cfg.FixedUser,
 	}
 	if cfg.PrivateChatOnly != nil {
 		v := *cfg.PrivateChatOnly

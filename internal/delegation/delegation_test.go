@@ -114,6 +114,37 @@ func TestHandleDelegatesWhenPolicyEnabled(t *testing.T) {
 	}
 }
 
+func TestHandleFixedUserOverridesSenderMapping(t *testing.T) {
+	exec := &fakeExecutor{result: &messages.DelegationResult{AckText: "已受理"}}
+	text := &fakeTextSender{}
+	layer := New(exec, nil, text, nil)
+
+	policy := &messages.DigitalTwinPolicy{
+		Enabled:   true,
+		UserMap:   map[string]string{"u1": "web-u1"},
+		FixedUser: "employee-1",
+	}
+	for _, senderID := range []string{"u1", "u2"} {
+		msg := directInput("查订单", policy)
+		msg.Sender.SenderID = senderID
+		msg.Sender.ChatID = "chat-" + senderID
+		if !layer.Handle(context.Background(), msg) {
+			t.Fatalf("sender %s 应委派给固定数字员工", senderID)
+		}
+	}
+	if len(exec.reqs) != 2 {
+		t.Fatalf("应发起 2 次委派，实际 %d", len(exec.reqs))
+	}
+	for i, req := range exec.reqs {
+		if req.UserID != "employee-1" {
+			t.Fatalf("第 %d 次委派应使用固定映射用户，实际 %q", i, req.UserID)
+		}
+	}
+	if exec.reqs[0].Origin.SenderID != "u1" || exec.reqs[1].Origin.SenderID != "u2" {
+		t.Fatalf("来源应保留真实发送者: %+v / %+v", exec.reqs[0].Origin, exec.reqs[1].Origin)
+	}
+}
+
 func TestHandleDefaultAckWhenResultEmpty(t *testing.T) {
 	exec := &fakeExecutor{result: &messages.DelegationResult{}}
 	text := &fakeTextSender{}

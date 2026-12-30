@@ -145,6 +145,7 @@ func digitalTwinPolicy(account config.WxComAccountConfig) messages.DigitalTwinPo
 	policy.PrivateChatOnly = account.DigitalTwin.PrivateChatOnlyEnabled()
 	policy.FallbackToAgent = account.DigitalTwin.OfflineFallbackOrDefault() == config.DigitalTwinOfflineFallbackAgent
 	policy.AllowedSenders = append([]string(nil), account.DigitalTwin.AllowedSenders...)
+	policy.FixedUser = account.DigitalTwin.FixedUser
 	if account.DigitalTwin.UserMap != nil {
 		policy.UserMap = make(map[string]string, len(account.DigitalTwin.UserMap))
 		for source, target := range account.DigitalTwin.UserMap {

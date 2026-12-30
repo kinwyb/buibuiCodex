@@ -166,7 +166,7 @@ cron 到点触发 ──────→ channel.Manager.PushInputMessage → 来
 wxcom「私聊」→ base.Channel 带 DigitalTwinPolicy → agents.Manager.HandleInput
   → delegation.Layer.Handle
       ├─ 停止命令 → handleStop → tasks.CancelLatest（按 threadKey 停来源 thread）
-      └─ tryDelegate → UserMap 得 webUserID → delegation.Bus.Delegate
+      └─ tryDelegate → FixedUser / UserMap 得 webUserID → delegation.Bus.Delegate
             → ws.Server.Delegate（或 twinrunner.Executor：无执行器时拉本机页面）
             → Hub.ActiveExecutor(userID) → 生成 taskID/InputMessage（Session=执行会话）
             → MessageBus.PushInptMessage → agents.Manager（同 2.1 常规流程）
@@ -225,7 +225,7 @@ manager.Start → agents.Start → 启动 Background 扩展
 | `agents.Manager.finishTurn` | `err != nil` → terminal error；否则 `finished` | `internal/agents/manager.go` |
 | `agents.Manager.CancelThread` | 队列里 threadKey 匹配 → `Worker.Remove`；运行中匹配 → `Cancel`；恢复续跑登记匹配 → `Cancel`；其它 thread 不动 | `internal/agents/manager.go` |
 | `delegation.Layer.Handle` | 策略空/未启用 → false；停止命令（定时任务除外）→ 取消；否则 `tryDelegate` | `internal/delegation/delegation.go` |
-| `delegation.tryDelegate` | 私聊限制 / 白名单 / 空正文 / UserMap 缺失 / 执行器错误分类：可降级错误在 `FallbackToAgent` 时回普通助手并写 `delegation_fallback`，其余直接失败 | `internal/delegation/delegation.go` |
+| `delegation.tryDelegate` | 私聊限制 / 白名单 / 空正文 / FixedUser 与 UserMap 缺失 / 执行器错误分类：可降级错误在 `FallbackToAgent` 时回普通助手并写 `delegation_fallback`，其余直接失败 | `internal/delegation/delegation.go` |
 | `delegation.Manager.HandleEvent` | 只认 `event.ReqID` 命中任务；`message_completed` 累积、`error` 仅 terminal 生效、`user_input`/`approval` 走人工介入、`finished` 回发 | `internal/delegation/manager.go` |
 | `SessionExtension.BeforePrompt` | `/new` 强制新 thread；否则按 `messages.ThreadKey(sessionID, input)` 取 TTL 内最近 thread；无则新 thread | `internal/agents/ext/session.go` |
 | `SessionRecoveryExtension.recoverOne` | completed / failed / inProgress+Active / 其它 → 续跑 | `internal/agents/ext/session_recovery.go` |

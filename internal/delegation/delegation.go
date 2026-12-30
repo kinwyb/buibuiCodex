@@ -143,9 +143,12 @@ func (l *Layer) tryDelegate(ctx context.Context, msg *messages.InputMessage, pol
 		return true
 	}
 
-	webUserID := strings.TrimSpace(msg.Sender.SenderID)
-	if mapped, ok := policy.UserMap[msg.Sender.SenderID]; ok {
-		webUserID = strings.TrimSpace(mapped)
+	webUserID := strings.TrimSpace(policy.FixedUser)
+	if webUserID == "" {
+		webUserID = strings.TrimSpace(msg.Sender.SenderID)
+		if mapped, ok := policy.UserMap[msg.Sender.SenderID]; ok {
+			webUserID = strings.TrimSpace(mapped)
+		}
 	}
 	if webUserID == "" {
 		l.reply(ctx, msg, "未找到你的 Web 账号绑定，请联系管理员")

@@ -28,6 +28,7 @@ type WxComAccountDraft struct {
 	PrivateChatOnly  bool
 	AllowedSenders   string
 	UserMap          map[string]string
+	FixedUser        string
 }
 
 // ChannelsDraft 是 Channel 模块尚未保存的完整内容。
@@ -558,6 +559,7 @@ func wxComAccountDraft(id string, account api.WxComAccount, secretConfigured boo
 		if account.DigitalTwin.UserMap != nil {
 			draft.UserMap = cloneStringMap(account.DigitalTwin.UserMap)
 		}
+		draft.FixedUser = account.DigitalTwin.FixedUser
 	}
 	return draft
 }
@@ -572,7 +574,7 @@ func wxComAccountValue(draft WxComAccountDraft, original api.WxComAccount) api.W
 	}
 	account.DefaultAgent = draft.DefaultAgent
 	if draft.DigitalTwin || original.DigitalTwin != nil || len(draft.AllowedSenders) > 0 ||
-		len(draft.UserMap) > 0 {
+		len(draft.UserMap) > 0 || draft.FixedUser != "" {
 		var privateOnly *bool
 		if !draft.PrivateChatOnly || (original.DigitalTwin != nil &&
 			original.DigitalTwin.PrivateChatOnly != nil) {
@@ -599,6 +601,7 @@ func wxComAccountValue(draft WxComAccountDraft, original api.WxComAccount) api.W
 			PrivateChatOnly: privateOnly,
 			AllowedSenders:  allowedSenders,
 			UserMap:         userMap,
+			FixedUser:       draft.FixedUser,
 		}
 	}
 	return account

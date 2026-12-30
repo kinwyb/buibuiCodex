@@ -84,7 +84,7 @@ Handle(msg):
 | 2 | `policy.PrivateChatOnly && ChatType != Direct` | 回「数字分身当前仅支持私聊」，消费 |
 | 3 | 正文为空（纯媒体等） | 返回 false，交回常规流程继续 |
 | 4 | `AllowedSenders` 非空且不含 `SenderID` | 回「你当前没有数字分身使用权限」，消费 |
-| 5 | `UserMap[SenderID]`（未配置则用 SenderID）为空 | 回「未找到你的 Web 账号绑定，请联系管理员」，消费 |
+| 5 | `FixedUser`（优先）；为空时 `UserMap[SenderID]`（未配置则用 SenderID）；结果为空 | 回「未找到你的 Web 账号绑定，请联系管理员」，消费 |
 | 6 | `executor.Delegate` 出错 | 见下方「离线降级」 |
 | 7 | 成功 | 回受理文案（`AckText`，默认「已转给在线数字分身，正在执行」）；`tasks.Track(...)`；消费 |
 
@@ -239,7 +239,7 @@ CancelLatest(kind, origin)   // 同上路由 → executor.CancelLatest
 | `Layer.Handle` | 无 `DelegationPolicy` 或未启用 | 返回 false → 常规流程 |
 | `Layer.Handle` | 内容为停止命令且非定时任务 | `handleStop` |
 | `Layer.tryDelegate` | 群聊 + `PrivateChatOnly` | 拒绝（支持私聊限制） |
-| `Layer.tryDelegate` | 白名单不通过 / 无 UserMap | 明确拒绝文案 |
+| `Layer.tryDelegate` | 白名单不通过 / 无 FixedUser 且无 UserMap | 明确拒绝文案 |
 | `Layer.tryDelegate` | `Delegate` 返回可降级错误且允许降级 | 回降级提示 + 写 `delegation_fallback` + 返回 false（走普通助手） |
 | `Layer.tryDelegate` | `Delegate` 返回不可降级错误 | 回错误文案，消费（不重试） |
 | `Manager.HandleEvent` | `EventError` 非 Terminal | 忽略（排队 busy 提示不结束任务） |

@@ -310,6 +310,7 @@ type ConfigChannelDigitalTwin struct {
 	OfflineFallback string `gorm:"size:16;not null;default:agent"`
 	PrivateChatOnly *bool
 	AllowedSenders  string `gorm:"type:text"`
+	FixedUser       string `gorm:"size:255"`
 }
 
 func (ConfigChannelDigitalTwin) TableName() string { return "config_channel_digital_twins" }

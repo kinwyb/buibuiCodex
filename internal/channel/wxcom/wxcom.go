@@ -99,6 +99,7 @@ func NewWxComChannelWithAccount(
 		policy.FallbackToAgent = digitalTwin.OfflineFallbackOrDefault() == config.DigitalTwinOfflineFallbackAgent
 		policy.AllowedSenders = digitalTwin.AllowedSenders
 		policy.UserMap = digitalTwin.UserMap
+		policy.FixedUser = digitalTwin.FixedUser
 	}
 	baseChannel.SetPolicy(&policy)
 

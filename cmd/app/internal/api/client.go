@@ -240,6 +240,7 @@ type DigitalTwin struct {
 	PrivateChatOnly *bool             `json:"private_chat_only,omitempty"`
 	AllowedSenders  []string          `json:"allowed_senders,omitempty"`
 	UserMap         map[string]string `json:"user_map,omitempty"`
+	FixedUser       string            `json:"fixed_user,omitempty"`
 	OfflineFallback string            `json:"offline_fallback,omitempty"`
 }
 
