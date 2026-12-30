@@ -299,6 +299,9 @@ func sanitizeRuntimeValue(value api.RuntimeValue) api.RuntimeValue {
 	if value.WebSocket != nil && value.WebSocket.PageRouter != nil {
 		value.WebSocket.PageRouter.APIKey = ""
 	}
+	if value.TwinRunner != nil {
+		value.TwinRunner.Secret = ""
+	}
 	if value.MCPServer != nil {
 		value.MCPServer.ClientSecret = ""
 	}
@@ -312,6 +315,9 @@ func sameRuntimeValue(left, right api.RuntimeValue) bool {
 func runtimeSecretDraftPresent(value api.RuntimeValue) bool {
 	if value.WebSocket != nil && value.WebSocket.PageRouter != nil &&
 		value.WebSocket.PageRouter.APIKey != "" {
+		return true
+	}
+	if value.TwinRunner != nil && value.TwinRunner.Secret != "" {
 		return true
 	}
 	return value.MCPServer != nil && value.MCPServer.ClientSecret != ""

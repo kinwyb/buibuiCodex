@@ -9,5 +9,8 @@
 # WorkBuddy 本地会话记忆，不进版本库
 /.workbuddy/
 
+# WS 上传等本地临时文件（截图、附件），不进版本库
+/tmp/
+
 # Docker 构建用的大体积本地依赖包，不进版本库
 /internal/agents/codex/proc/docker/assets/*.deb

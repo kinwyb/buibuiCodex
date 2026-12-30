@@ -71,6 +71,13 @@ func runtimeToTables(runtime *RuntimeConfig, key []byte) (*db.ConfigTables, erro
 		twinRunner = &TwinRunnerConfig{}
 	}
 	twinRunner.SetDefaults()
+	twinRunnerSecret, err := encryptOptionalSecret(key, twinRunner.Secret)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt twin_runner.secret: %w", err)
+	}
+	tables.Runtime.TwinRunnerEnabled = twinRunner.Enabled
+	tables.Runtime.TwinRunnerBaseURL = twinRunner.BaseURL
+	tables.Runtime.TwinRunnerSecretCiphertext = twinRunnerSecret
 	tables.Runtime.TwinRunnerReadyTimeoutSeconds = twinRunner.ReadyTimeoutSeconds
 	tables.Runtime.TwinRunnerRequestTimeoutSeconds = twinRunner.RequestTimeoutSeconds
 	tables.Runtime.TwinRunnerIdleCloseSeconds = twinRunner.IdleCloseSeconds
@@ -503,7 +510,14 @@ func tablesToRuntime(tables *db.ConfigTables, key []byte, workspace string) (*Ru
 			ClientID:     table.MCPServerClientID,
 			ClientSecret: secret,
 		}
+		twinRunnerSecret, err := decryptOptionalSecret(key, table.TwinRunnerSecretCiphertext)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt twin_runner.secret: %w", err)
+		}
 		runtime.TwinRunner = &TwinRunnerConfig{
+			Enabled:               table.TwinRunnerEnabled,
+			BaseURL:               table.TwinRunnerBaseURL,
+			Secret:                twinRunnerSecret,
 			ReadyTimeoutSeconds:   table.TwinRunnerReadyTimeoutSeconds,
 			RequestTimeoutSeconds: table.TwinRunnerRequestTimeoutSeconds,
 			IdleCloseSeconds:      table.TwinRunnerIdleCloseSeconds,

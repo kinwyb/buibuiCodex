@@ -9,18 +9,24 @@ import (
 	"github.com/kinwyb/buibuiCodex/internal/common"
 )
 
+// activityReporter 是 runner 的可选能力：上报任务活动，
+// 服务端 twin-runner 据此避免任务执行中按空闲回收页面。
+type activityReporter interface {
+	SetActive(ctx context.Context, userID string, active bool) error
+}
+
 // ObserverOptions 是数字分身任务活动观察者的依赖。
 type ObserverOptions struct {
 	Runner         LocalRunner
-	IdleTimeout    time.Duration // 任务结束后多久关闭本机页面
+	IdleTimeout    time.Duration // 任务结束后多久关闭 runner 页面
 	RequestTimeout time.Duration
 	Logger         *slog.Logger
 }
 
 // Observer 观察数字分身任务起止：
-//   - 任务开始：取消空闲计时；
-//   - 任务结束：启动空闲计时，到点通知本机关闭页面；
-//   - 人工浏览器接管：立即关闭本机页面。
+//   - 任务开始：取消空闲计时，并上报 runner 任务进行中；
+//   - 任务结束：上报任务结束，启动空闲计时，到点通知 runner 关闭页面；
+//   - 人工浏览器接管：立即关闭 runner 页面。
 type Observer struct {
 	opts ObserverOptions
 
@@ -42,19 +48,21 @@ func NewObserver(opts ObserverOptions) *Observer {
 	}
 }
 
-// TaskStarted 该用户进入任务执行中，取消空闲关闭。
+// TaskStarted 该用户进入任务执行中，取消空闲关闭并上报 runner。
 func (o *Observer) TaskStarted(userID string) {
 	if o == nil {
 		return
 	}
 	o.stopTimer(userID)
+	o.reportActive(userID, true)
 }
 
-// TaskEnded 任务结束，启动空闲计时；到点后通知本机关闭页面。
+// TaskEnded 任务结束，上报 runner 并启动空闲计时；到点后通知 runner 关闭页面。
 func (o *Observer) TaskEnded(userID string) {
 	if o == nil || o.opts.Runner == nil || o.opts.IdleTimeout <= 0 {
 		return
 	}
+	o.reportActive(userID, false)
 	o.stopTimer(userID)
 	timer := time.AfterFunc(o.opts.IdleTimeout, func() {
 		o.stopTimer(userID)
@@ -65,7 +73,7 @@ func (o *Observer) TaskEnded(userID string) {
 	o.mu.Unlock()
 }
 
-// ExecutorRevoked 人工浏览器接管后，关闭被替换的本机页面。
+// ExecutorRevoked 人工浏览器接管后，关闭被替换的 runner 页面。
 func (o *Observer) ExecutorRevoked(userID, targetID string) {
 	if o == nil || o.opts.Runner == nil || targetID != common.ViewerID(userID) {
 		return
@@ -104,6 +112,25 @@ func (o *Observer) closePage(userID, reason string) {
 	ctx, cancel := context.WithTimeout(context.Background(), o.opts.RequestTimeout)
 	defer cancel()
 	if err := o.opts.Runner.Close(ctx, userID, reason); err != nil {
-		o.opts.Logger.Warn("close local twin runner page failed", "userID", userID, "reason", reason, "error", err)
+		o.opts.Logger.Warn("close twin runner page failed", "userID", userID, "reason", reason, "error", err)
 	}
+}
+
+// reportActive 向支持活动上报的 runner 异步上报任务起止，失败只记日志。
+func (o *Observer) reportActive(userID string, active bool) {
+	if o == nil || o.opts.Runner == nil {
+		return
+	}
+	reporter, ok := o.opts.Runner.(activityReporter)
+	if !ok {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), o.opts.RequestTimeout)
+		defer cancel()
+		if err := reporter.SetActive(ctx, userID, active); err != nil {
+			o.opts.Logger.Warn("report twin runner active failed",
+				"userID", userID, "active", active, "error", err)
+		}
+	}()
 }

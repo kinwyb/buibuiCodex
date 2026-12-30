@@ -25,6 +25,8 @@ var (
 	ErrRunnerCapacityExhausted = errors.New("delegation runner capacity exhausted")
 	// ErrRunnerReadyTimeout 表示等待页面执行器就绪超时。
 	ErrRunnerReadyTimeout = errors.New("delegation runner ready timeout")
+	// ErrTokenUnavailable 表示无法获取服务端 runner 所需的页面登录 token。
+	ErrTokenUnavailable = errors.New("delegation token unavailable")
 	// ErrTwinOffline 表示没有 Web 执行器，且本机 agent 不在线或未启用数字分身。
 	ErrTwinOffline = errors.New("delegation twin offline")
 )

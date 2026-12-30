@@ -62,6 +62,7 @@ func TestRedactRuntimeRemovesAllConfiguredSecrets(t *testing.T) {
 		"feishu-account-app-secret",
 		"page-router-key",
 		"mcp-server-client-secret",
+		"twin-runner-secret",
 	}
 	cfg.Providers["openai"].APIKey = secretValues[0]
 	cfg.MCP[0].Auth = secretValues[1]
@@ -104,6 +105,7 @@ func TestRedactRuntimeRemovesAllConfiguredSecrets(t *testing.T) {
 		APIKey:  secretValues[14],
 	}
 	cfg.McpServer = &MCPServerConfig{ClientSecret: secretValues[15]}
+	cfg.TwinRunner = &TwinRunnerConfig{Secret: secretValues[16]}
 
 	RedactRuntime(cfg)
 	encoded, err := json.Marshal(cfg)
@@ -140,6 +142,7 @@ func TestSecretPathsSetInheritAndClearExplicitFields(t *testing.T) {
 	cfg.Channels.WxCom.Accounts["work"] = account
 	cfg.WebSocket.PageRouter = &PageRouterConfig{APIKey: "page-router-old-key"}
 	cfg.McpServer = &MCPServerConfig{ClientSecret: "mcp-server-old-secret"}
+	cfg.TwinRunner = &TwinRunnerConfig{Secret: "twin-runner-old-secret"}
 
 	paths := ConfiguredSecretPaths(cfg)
 	for _, expected := range []string{
@@ -149,6 +152,7 @@ func TestSecretPathsSetInheritAndClearExplicitFields(t *testing.T) {
 		"agents.main.mcp_provider.tools.auth",
 		"channels.wxcom.accounts.work.secret",
 		"websocket.page_router.api_key",
+		"twin_runner.secret",
 		"mcp_server.clientSecret",
 	} {
 		if !slices.Contains(paths, expected) {
@@ -165,9 +169,13 @@ func TestSecretPathsSetInheritAndClearExplicitFields(t *testing.T) {
 	if err := ApplySecretPath(cfg, "agents.main.mcp_provider.tools.auth", "agent-new-auth"); err != nil {
 		t.Fatal(err)
 	}
+	if err := ApplySecretPath(cfg, "twin_runner.secret", "twin-runner-new-secret"); err != nil {
+		t.Fatal(err)
+	}
 	if cfg.Providers["openai"].APIKey != "provider-new" ||
 		cfg.MCP[0].Env["TOKEN"] != "mcp-new-token" ||
-		cfg.Agents[0].MCPProvider["tools"].Auth != "agent-new-auth" {
+		cfg.Agents[0].MCPProvider["tools"].Auth != "agent-new-auth" ||
+		cfg.TwinRunner.Secret != "twin-runner-new-secret" {
 		t.Fatalf("secret values were not applied: %#v", cfg)
 	}
 	if err := ClearSecretPath(cfg, "mcp.tools.env.TOKEN"); err != nil {
@@ -175,6 +183,12 @@ func TestSecretPathsSetInheritAndClearExplicitFields(t *testing.T) {
 	}
 	if _, ok := cfg.MCP[0].Env["TOKEN"]; ok {
 		t.Fatal("cleared MCP env secret is still present")
+	}
+	if err := ClearSecretPath(cfg, "twin_runner.secret"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TwinRunner.Secret != "" {
+		t.Fatalf("cleared twin_runner secret = %q", cfg.TwinRunner.Secret)
 	}
 	if err := ApplySecretPath(cfg, "providers.openai.default_model", "not-secret"); err == nil {
 		t.Fatal("non-sensitive path was accepted")

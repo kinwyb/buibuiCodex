@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -140,6 +141,19 @@ func (cfg *RuntimeConfig) validateTwinRunner() error {
 	}
 	if runner.IdleCloseSeconds < 0 {
 		return newValidationError("twin_runner.idle_close_seconds", "must be greater than 0")
+	}
+	if runner.Enabled {
+		baseURL := strings.TrimSpace(runner.BaseURL)
+		if baseURL == "" {
+			return newValidationError("twin_runner.base_url", "base_url is required")
+		}
+		parsed, err := url.Parse(baseURL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return newValidationError("twin_runner.base_url", "base_url must be an http(s) URL")
+		}
+		if strings.TrimSpace(runner.Secret) == "" {
+			return newValidationError("twin_runner.secret", "secret is required")
+		}
 	}
 	runner.SetDefaults()
 	return nil

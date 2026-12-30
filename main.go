@@ -88,7 +88,17 @@ func main() {
 	// 本机 agent 连接中心：/ws/agent 握手鉴权、agent 注册、runner 控制都走它。
 	remoteHub := remote.NewHub(manager, slog.Default())
 	manager.BindRemoteAgents(remoteHub)
-	runner := twinrunner.NewRemoteRunner(remoteHub)
+	// 页面 runner：本机 local-agent 优先，启用 twin-runner 时由服务端兜底。
+	var serverRunner twinrunner.LocalRunner
+	if runtimeCfg.TwinRunner.IsEnabled() {
+		serverClient := twinrunner.NewClient(
+			runtimeCfg.TwinRunner.BaseURL,
+			runtimeCfg.TwinRunner.Secret,
+			runtimeCfg.TwinRunner.RequestTimeout(),
+		)
+		serverRunner = twinrunner.NewServerRunner(serverClient, twinrunner.EDPTokenProvider())
+	}
+	runner := twinrunner.NewChainRunner(twinrunner.NewRemoteRunner(remoteHub), serverRunner, slog.Default())
 	runnerObserver := twinrunner.NewObserver(twinrunner.ObserverOptions{
 		Runner:         runner,
 		IdleTimeout:    runtimeCfg.TwinRunner.IdleClose(),

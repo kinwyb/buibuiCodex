@@ -8,14 +8,22 @@ const (
 	DefaultTwinRunnerIdleCloseSeconds      = 600
 )
 
-// TwinRunnerConfig 数字分身本机 runner 的超时配置。
+// TwinRunnerConfig 数字分身页面 runner 配置。
 //
-// 页面由用户机器上的 local-agent 按需启动，不再有服务器侧 runner 的监听地址、
-// 共享 secret 与页面 token 签发；服务端只负责通过 /ws/agent 连接下发控制帧。
+// 页面优先由用户机器上的 local-agent 启动（/ws/agent 控制帧）；
+// 本机不在线或未启用数字分身时，由服务端 twin-runner 兜底（HTTP 控制面 + 服务端签发 token）。
 type TwinRunnerConfig struct {
-	ReadyTimeoutSeconds   int `json:"ready_timeout_seconds"`
-	RequestTimeoutSeconds int `json:"request_timeout_seconds"`
-	IdleCloseSeconds      int `json:"idle_close_seconds"`
+	Enabled               bool   `json:"enabled"`
+	BaseURL               string `json:"base_url"`
+	Secret                string `json:"secret"`
+	ReadyTimeoutSeconds   int    `json:"ready_timeout_seconds"`
+	RequestTimeoutSeconds int    `json:"request_timeout_seconds"`
+	IdleCloseSeconds      int    `json:"idle_close_seconds"`
+}
+
+// IsEnabled 返回是否启用服务端 twin-runner 兜底。
+func (c *TwinRunnerConfig) IsEnabled() bool {
+	return c != nil && c.Enabled
 }
 
 // SetDefaults 填充未配置的时长默认值。
@@ -42,7 +50,7 @@ func (c *TwinRunnerConfig) ReadyTimeout() time.Duration {
 	return time.Duration(c.ReadyTimeoutSeconds) * time.Second
 }
 
-// RequestTimeout 返回下发本机 runner 控制帧的超时时间。
+// RequestTimeout 返回调用 runner 控制面的超时时间。
 func (c *TwinRunnerConfig) RequestTimeout() time.Duration {
 	if c == nil || c.RequestTimeoutSeconds <= 0 {
 		return DefaultTwinRunnerRequestTimeoutSeconds * time.Second
@@ -50,7 +58,7 @@ func (c *TwinRunnerConfig) RequestTimeout() time.Duration {
 	return time.Duration(c.RequestTimeoutSeconds) * time.Second
 }
 
-// IdleClose 返回任务结束后关闭本机页面的空闲时长。
+// IdleClose 返回任务结束后关闭 runner 页面的空闲时长。
 func (c *TwinRunnerConfig) IdleClose() time.Duration {
 	if c == nil || c.IdleCloseSeconds <= 0 {
 		return DefaultTwinRunnerIdleCloseSeconds * time.Second

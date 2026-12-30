@@ -1263,6 +1263,9 @@ func runtimeValue(page state.RuntimePage) (api.RuntimeValue, map[string]string, 
 		value.WebSocket.PageRouter.APIKey != "" {
 		secrets["websocket.page_router.api_key"] = value.WebSocket.PageRouter.APIKey
 	}
+	if value.TwinRunner != nil && value.TwinRunner.Secret != "" {
+		secrets["twin_runner.secret"] = value.TwinRunner.Secret
+	}
 	if value.MCPServer != nil && value.MCPServer.ClientSecret != "" {
 		secrets["mcp_server.clientSecret"] = value.MCPServer.ClientSecret
 	}
@@ -1275,6 +1278,9 @@ func runtimeValue(page state.RuntimePage) (api.RuntimeValue, map[string]string, 
 	sort.Strings(clearSecrets)
 	if value.WebSocket != nil && value.WebSocket.PageRouter != nil {
 		value.WebSocket.PageRouter.APIKey = ""
+	}
+	if value.TwinRunner != nil {
+		value.TwinRunner.Secret = ""
 	}
 	if value.MCPServer != nil {
 		value.MCPServer.ClientSecret = ""

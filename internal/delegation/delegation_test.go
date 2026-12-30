@@ -261,6 +261,7 @@ func TestHandleFallbackReasons(t *testing.T) {
 		{messages.ErrRunnerOpenFailed, "数字分身页面打开失败，请稍后重试"},
 		{messages.ErrRunnerCapacityExhausted, "数字分身当前并发已满，请稍后重试"},
 		{messages.ErrRunnerReadyTimeout, "数字分身页面未就绪，登录态可能已失效"},
+		{messages.ErrTokenUnavailable, "数字分身登录态获取失败，请稍后重试"},
 	}
 	for _, tc := range cases {
 		exec := &fakeExecutor{err: tc.err}

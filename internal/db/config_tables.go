@@ -48,9 +48,12 @@ type ConfigRuntime struct {
 
 	DelegationEnabled bool `gorm:"not null"`
 
-	TwinRunnerReadyTimeoutSeconds   int `gorm:"not null;default:10"`
-	TwinRunnerRequestTimeoutSeconds int `gorm:"not null;default:15"`
-	TwinRunnerIdleCloseSeconds      int `gorm:"not null;default:600"`
+	TwinRunnerEnabled               bool   `gorm:"not null;default:false"`
+	TwinRunnerBaseURL               string `gorm:"size:512"`
+	TwinRunnerSecretCiphertext      string `gorm:"type:text"`
+	TwinRunnerReadyTimeoutSeconds   int    `gorm:"not null;default:10"`
+	TwinRunnerRequestTimeoutSeconds int    `gorm:"not null;default:15"`
+	TwinRunnerIdleCloseSeconds      int    `gorm:"not null;default:600"`
 
 	WebSocketEnabled                bool   `gorm:"not null"`
 	WebSocketPort                   int    `gorm:"not null"`

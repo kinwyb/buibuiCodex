@@ -14,7 +14,8 @@ import (
 
 // RegisterWebDelegation 注册 Web 数字分身执行器。
 //
-// runner 非空时包装本机 runner 拉起链路（无 Web 执行器时让本机起页面）；
+// runner 非空时包装 runner 拉起链路：无 Web 执行器时让 runner 起页面
+// （本机 local-agent 优先，服务端 twin-runner 兜底）；
 // 为空时只复用在线 Web 执行器（服务端 agent 仍可完成数字分身）。
 func RegisterWebDelegation(
 	bus *delegation.Bus,

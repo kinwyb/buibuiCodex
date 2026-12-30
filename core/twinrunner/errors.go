@@ -13,6 +13,8 @@ var (
 	ErrRunnerCapacityExhausted = messages.ErrRunnerCapacityExhausted
 	// ErrRunnerReadyTimeout 表示等待页面执行器就绪超时。
 	ErrRunnerReadyTimeout = messages.ErrRunnerReadyTimeout
-	// ErrTwinOffline 表示无 Web 执行器且本机 agent 不在线/未启用数字分身。
+	// ErrTokenUnavailable 表示无法获取服务端 runner 所需的页面登录 token。
+	ErrTokenUnavailable = messages.ErrTokenUnavailable
+	// ErrTwinOffline 表示无 Web 执行器，且本机与服务端 runner 都不可用。
 	ErrTwinOffline = messages.ErrTwinOffline
 )

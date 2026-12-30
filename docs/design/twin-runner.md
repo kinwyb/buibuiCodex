@@ -5,6 +5,10 @@ Last updated: 2026-12-15
 Discussion at: 服务器端无头浏览器数字分身 Runner 评审
 Status: Final (已定稿)
 
+> 2026-12-30 更新：twin-runner 在 local-agent 方案（`docs/design/local-agent.md`）中一度被移除，
+> 现恢复为 local-agent 之后的服务端兜底执行器。优先级为：在线 Web 执行器 → 本机 runner（local-agent）→
+> 服务端 twin-runner → `ErrTwinOffline`。本方案的控制协议、token 注入与配置字段保持不变。
+
 ## Abstract / 摘要
 
 在 `buibuiCodex` 之外新增一个常驻的 `twin-runner` 服务，用无头 Chromium 为指定用户按需打开 bodaWay 前端工作台，并让它以现有 Web 执行器协议注册成数字分身。

@@ -280,6 +280,8 @@ func digitalTwinUnavailableReason(err error) (string, bool) {
 		return "数字分身当前并发已满，请稍后重试", true
 	case errors.Is(err, messages.ErrRunnerReadyTimeout):
 		return "数字分身页面未就绪，登录态可能已失效", true
+	case errors.Is(err, messages.ErrTokenUnavailable):
+		return "数字分身登录态获取失败，请稍后重试", true
 	default:
 		return "", false
 	}

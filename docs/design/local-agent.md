@@ -12,11 +12,24 @@ Status: Final (已定稿)
 - **远程 agent**：按反向连接协议接入 `buibuiCodex`，作为该用户的本地执行 agent 集合（codex / claude / 自定义），可访问本机文件、本机工具，通过 `common.IAgent` 与现有 Manager 完整对接。
 - **本机 runner**：数字分身需要页面执行器而用户没有在线 Web 执行器时，在本机启动一个浏览器页面作为执行器。
 
-服务器端不再运行 twin-runner，不再签发数字分身 token；只保留委派编排、反向工具调用与审批。
+服务器端不再默认运行 twin-runner；只保留委派编排、反向工具调用与审批。
+（2026-12-30 修订：服务端 twin-runner 恢复为 local-agent 之后的服务端兜底，见下文「补充」。）
 
 实施上**服务端先开放接口**（协议、端点、用户级路由、`LocalRunner`、反向工具调用，并用 fake 本机 agent 验证），本机 app 再按接口实现登录、agent 设置、适配层（codex / claude / 其他）与 runner。
 
 「本地 agent」与「数字分身」是两个独立功能：本地 agent 在线即参与普通任务路由；数字分身只是在需要时消费本机 runner。
+
+## 补充（2026-12-30）：服务端 twin-runner 恢复为兜底
+
+local-agent 的定位不变：本机 agent + 本机页面 runner，优先使用。但本机没装 / 没登录 / 未开数字分身时，
+数字分身不能直接不可用，因此服务端 `cmd/twin-runner` 恢复为第三层兜底执行器：
+
+- 页面执行器优先级：在线 Web 执行器 → 本机 runner（local-agent）→ 服务端 twin-runner → `ErrTwinOffline`（降级普通助手）。
+- 服务端 twin-runner 仅在 `twin_runner.enabled=true` 且配置了 `base_url` / `secret` 时启用，默认关闭。
+- 页面 token 由服务端 `mcp/edp.GetToken` 签发（与原 `docs/design/twin-runner.md` 一致）；本机 runner 仍用本机登录得到的 token。
+- agent 选择不受兜底影响：本机 agent 在线仍优先本机 agent，否则服务端 agent 驱动兜底页面。
+- 代码落点：`core/twinrunner/server_runner.go`（HTTP 控制面适配）、`core/twinrunner/chain_runner.go`（本机优先/服务端兜底）、
+  `core/twinrunner/observer.go`（任务活动上报，避免忙时被 twin-runner 空闲回收）。
 
 ## Background / 背景与动机
 
@@ -48,7 +61,7 @@ Status: Final (已定稿)
 
 ## Non-Goals / 非目标
 
-- 不在服务器保留 twin-runner 兜底（已决定整套本机运行）。
+- ~~不在服务器保留 twin-runner 兜底（已决定整套本机运行）~~ —— 2026-12-30 修订：恢复为兜底，见下文「补充」。
 - 不做本机进程重启后的在途 turn 续跑（进程退出即丢本地执行上下文，重连后靠 `thread_id` 续下一轮）；
   短时网络断线由服务端 60s 宽限期 + 本机 outbox 重投续上，见下文「断线宽限期与 outbox 重投」。
 - 不做 Web 浏览/操作本机任意文件系统。

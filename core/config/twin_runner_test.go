@@ -13,6 +13,9 @@ import (
 
 func TestTwinRunnerConfigDefaultsAndDurations(t *testing.T) {
 	var nilConfig *TwinRunnerConfig
+	if nilConfig.IsEnabled() {
+		t.Fatal("nil twin_runner 不应启用服务端兜底")
+	}
 	if nilConfig.ReadyTimeout() != 10*time.Second ||
 		nilConfig.RequestTimeout() != 15*time.Second ||
 		nilConfig.IdleClose() != 600*time.Second {
@@ -33,9 +36,13 @@ func TestTwinRunnerConfigDefaultsAndDurations(t *testing.T) {
 	}
 
 	cfg = &TwinRunnerConfig{
+		Enabled:               true,
 		ReadyTimeoutSeconds:   12,
 		RequestTimeoutSeconds: 14,
 		IdleCloseSeconds:      720,
+	}
+	if !cfg.IsEnabled() {
+		t.Fatal("Enabled=true 时 IsEnabled 应返回 true")
 	}
 	if cfg.ReadyTimeout() != 12*time.Second ||
 		cfg.RequestTimeout() != 14*time.Second ||
@@ -99,11 +106,64 @@ func TestValidateRuntimeTwinRunner(t *testing.T) {
 	}
 }
 
+func TestValidateRuntimeTwinRunnerServerFallback(t *testing.T) {
+	valid := func() *TwinRunnerConfig {
+		return &TwinRunnerConfig{
+			Enabled:               true,
+			BaseURL:               "http://127.0.0.1:8770",
+			Secret:                "runner-secret",
+			ReadyTimeoutSeconds:   10,
+			RequestTimeoutSeconds: 15,
+			IdleCloseSeconds:      600,
+		}
+	}
+	t.Run("enabled valid", func(t *testing.T) {
+		cfg := validRuntimeConfig(t.TempDir())
+		cfg.TwinRunner = valid()
+		if err := cfg.ValidateRuntime(); err != nil {
+			t.Fatalf("ValidateRuntime() error = %v", err)
+		}
+	})
+
+	tests := []struct {
+		name string
+		edit func(*TwinRunnerConfig)
+		path string
+	}{
+		{
+			name: "missing base url",
+			edit: func(c *TwinRunnerConfig) { c.BaseURL = "  " },
+			path: "twin_runner.base_url",
+		},
+		{
+			name: "invalid base url scheme",
+			edit: func(c *TwinRunnerConfig) { c.BaseURL = "ftp://runner.example" },
+			path: "twin_runner.base_url",
+		},
+		{
+			name: "missing secret",
+			edit: func(c *TwinRunnerConfig) { c.Secret = " " },
+			path: "twin_runner.secret",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validRuntimeConfig(t.TempDir())
+			cfg.TwinRunner = valid()
+			tt.edit(cfg.TwinRunner)
+			assertValidationPath(t, cfg.ValidateRuntime(), tt.path)
+		})
+	}
+}
+
 func TestTwinRunnerTablesRoundTrip(t *testing.T) {
 	workspace := t.TempDir()
 	key := []byte("0123456789abcdef0123456789abcdef")
 	runtime := validRuntimeConfig(workspace)
 	runtime.TwinRunner = &TwinRunnerConfig{
+		Enabled:               true,
+		BaseURL:               "http://127.0.0.1:8770",
+		Secret:                "runner-secret",
 		ReadyTimeoutSeconds:   12,
 		RequestTimeoutSeconds: 14,
 		IdleCloseSeconds:      900,
@@ -114,7 +174,11 @@ func TestTwinRunnerTablesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := tables.Runtime
-	if row.TwinRunnerReadyTimeoutSeconds != 12 ||
+	if !row.TwinRunnerEnabled ||
+		row.TwinRunnerBaseURL != "http://127.0.0.1:8770" ||
+		row.TwinRunnerSecretCiphertext == "" ||
+		row.TwinRunnerSecretCiphertext == "runner-secret" ||
+		row.TwinRunnerReadyTimeoutSeconds != 12 ||
 		row.TwinRunnerRequestTimeoutSeconds != 14 ||
 		row.TwinRunnerIdleCloseSeconds != 900 {
 		t.Fatalf("twin runner row = %+v", row)

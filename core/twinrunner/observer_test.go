@@ -96,3 +96,43 @@ func TestObserverExecutorRevokedClosesTwinPage(t *testing.T) {
 		t.Fatalf("close = %+v, want revoked", got)
 	}
 }
+
+type activeObservingRunner struct {
+	observingRunner
+	mu          sync.Mutex
+	activeCalls []bool
+}
+
+func (r *activeObservingRunner) SetActive(_ context.Context, _ string, active bool) error {
+	r.mu.Lock()
+	r.activeCalls = append(r.activeCalls, active)
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *activeObservingRunner) actives() []bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]bool(nil), r.activeCalls...)
+}
+
+func TestObserverReportsTaskActive(t *testing.T) {
+	runner := &activeObservingRunner{}
+	obs := NewObserver(ObserverOptions{
+		Runner:      runner,
+		IdleTimeout: time.Minute,
+	})
+	defer obs.Stop()
+
+	obs.TaskStarted("E001")
+	waitFor(t, func() bool { return len(runner.actives()) == 1 })
+	if got := runner.actives()[0]; !got {
+		t.Fatal("任务开始应上报 active=true")
+	}
+
+	obs.TaskEnded("E001")
+	waitFor(t, func() bool { return len(runner.actives()) == 2 })
+	if got := runner.actives()[1]; got {
+		t.Fatal("任务结束应上报 active=false")
+	}
+}
