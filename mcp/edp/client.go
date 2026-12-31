@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -162,8 +163,26 @@ func DoClientRow(req *Request) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// 记录完整请求信息（含 token）便于排查接口异常
+	var reqBody string
+	if request.GetBody != nil {
+		if bodyReader, err := request.GetBody(); err == nil {
+			bodyBytes, _ := io.ReadAll(bodyReader)
+			reqBody = string(bodyBytes)
+		}
+	}
+	slog.Info("edp 请求",
+		"method", request.Method,
+		"url", request.URL.String(),
+		"token", req.Token,
+		"headers", request.Header,
+		"body", reqBody,
+	)
+
 	resp, err := c.HTTPClient.Do(request)
 	if err != nil {
+		slog.Warn("edp 请求失败", "method", request.Method, "url", request.URL.String(), "error", err)
 		return nil, fmt.Errorf("请求失败: %w", err)
 	}
 	defer resp.Body.Close()

@@ -67,7 +67,7 @@ func employeeQuery() serv.IMcpTool {
 		Method:      "GET",
 		Path:        "/employee",
 		Binding: openapi.OpenAPIRequestBinding{
-			Query: map[string]string{"employeeNo": "employeeNo", "employee": "employee"},
+			Query: map[string]string{"employeeNo": "employeeNo", "employee": "employee", "isAll": "isAll"},
 		},
 		PrepareParams: func(info *serv.UserInfo, params serv.Param) (serv.Param, error) {
 			employeeNo, _ := params.Get[string]("employeeNo")
@@ -76,6 +76,9 @@ func employeeQuery() serv.IMcpTool {
 				return nil, errors.New("工号(employeeNo)和名称(employee)至少填写一个")
 			}
 			return params, nil
+		},
+		FixedParams: map[string]any{
+			"isAll": 1,
 		},
 	})
 }

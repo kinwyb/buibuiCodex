@@ -108,6 +108,9 @@ func TestUserEmployeeQuerySendsQueryParams(t *testing.T) {
 				if r.Header.Get("token") != "token-1" {
 					t.Errorf("token header = %q", r.Header.Get("token"))
 				}
+				if got := r.URL.Query().Get("isAll"); got != "1" {
+					t.Errorf("query[isAll] = %q, want 1", got)
+				}
 				_, _ = w.Write([]byte(`{"code":0,"data":[{"EmployeeNo":"E001","Employee":"张三","Department":"财务部","Sex":"男"}]}`))
 			}))
 			defer server.Close()
