@@ -35,6 +35,21 @@ type TextSender interface {
 	SendText(ctx context.Context, channelName, chatID, content string) error
 }
 
+// StreamReplySender 支持按原消息 reqID 以流式消息原地更新同一条气泡的通道（目前企业微信智能机器人实现）。
+// 同一 reqID + streamID 的受理回执（finish=false）与终态（finish=true）是同一条气泡。
+type StreamReplySender interface {
+	SendStream(ctx context.Context, channelName, reqID, streamID, content string, finish bool) error
+}
+
+// 数字分身受理气泡的 streamID 后缀：与常规流式的 reqID / reqID_n 区分，且可跨重启稳定复用。
+const delegationStreamSuffix = "_dt"
+
+const stoppedDelegationText = "已停止当前数字分身任务"
+
+func delegationStreamID(reqID string) string {
+	return reqID + delegationStreamSuffix
+}
+
 // Layer 数字分身接入层。
 type Layer struct {
 	executor Executor
@@ -101,7 +116,7 @@ func (l *Layer) handleStop(ctx context.Context, msg *messages.InputMessage) bool
 				"channel", msg.Sender.Channel, "chat_id", msg.Sender.ChatID, "error", err)
 		}
 		if handled {
-			l.reply(ctx, msg, "已停止当前数字分身任务")
+			// CancelLatest 已把被停止任务的受理气泡原地覆盖为停止结果，不再另发一条。
 			return true
 		}
 	}
@@ -112,7 +127,7 @@ func (l *Layer) handleStop(ctx context.Context, msg *messages.InputMessage) bool
 				"channel", msg.Sender.Channel, "chat_id", msg.Sender.ChatID, "error", err)
 		}
 		if handled {
-			l.reply(ctx, msg, "已停止当前数字分身任务")
+			l.reply(ctx, msg, stoppedDelegationText)
 			return true
 		}
 	}
@@ -200,8 +215,22 @@ func (l *Layer) tryDelegate(ctx context.Context, msg *messages.InputMessage, pol
 			Origin:    delegationOrigin(msg),
 		})
 	}
-	l.reply(ctx, msg, ack)
+	l.replyAck(ctx, msg, ack)
 	return true
+}
+
+// replyAck 回发受理回执：优先用流式消息占位，结果或停止时以同一 streamID 原地覆盖；
+// 通道不支持流式或发送失败时退回普通文本。
+func (l *Layer) replyAck(ctx context.Context, msg *messages.InputMessage, content string) {
+	if sender, ok := l.text.(StreamReplySender); ok && msg.ID != "" {
+		err := sender.SendStream(ctx, msg.Sender.Channel, msg.ID, delegationStreamID(msg.ID), content, false)
+		if err == nil {
+			return
+		}
+		l.logger.Warn("数字分身受理回执流式发送失败，退回普通文本",
+			"channel", msg.Sender.Channel, "chat_id", msg.Sender.ChatID, "error", err)
+	}
+	l.reply(ctx, msg, content)
 }
 
 func (l *Layer) reply(ctx context.Context, msg *messages.InputMessage, content string) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/kinwyb/buibuiCodex/internal/common/messages"
 )
@@ -52,6 +53,53 @@ func (f *fakeTextSender) SendText(ctx context.Context, channelName, chatID, cont
 	f.chatID = chatID
 	f.contents = append(f.contents, content)
 	return nil
+}
+
+type streamCall struct {
+	channel  string
+	reqID    string
+	streamID string
+	content  string
+	finish   bool
+}
+
+// fakeStreamSender 同时实现 TextSender 与 StreamReplySender，用于验证流式占位/覆盖及文本兜底。
+type fakeStreamSender struct {
+	texts     []string
+	streams   []streamCall
+	streamErr error
+	notify    chan streamCall
+}
+
+func (f *fakeStreamSender) SendText(_ context.Context, channelName, chatID, content string) error {
+	f.texts = append(f.texts, content)
+	return nil
+}
+
+func (f *fakeStreamSender) SendStream(_ context.Context, channelName, reqID, streamID, content string, finish bool) error {
+	if f.streamErr != nil {
+		return f.streamErr
+	}
+	call := streamCall{channel: channelName, reqID: reqID, streamID: streamID, content: content, finish: finish}
+	f.streams = append(f.streams, call)
+	if f.notify != nil {
+		select {
+		case f.notify <- call:
+		default:
+		}
+	}
+	return nil
+}
+
+func (f *fakeStreamSender) waitStream(t *testing.T) streamCall {
+	t.Helper()
+	select {
+	case call := <-f.notify:
+		return call
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待流式覆盖回发超时")
+		return streamCall{}
+	}
 }
 
 func directInput(content string, policy *messages.DigitalTwinPolicy) *messages.InputMessage {
@@ -111,6 +159,42 @@ func TestHandleDelegatesWhenPolicyEnabled(t *testing.T) {
 	}
 	if text.channel != "wxcom:work" || text.chatID != "chat-1" || len(text.contents) != 1 || text.contents[0] != "已受理" {
 		t.Fatalf("回执不正确: %+v", text)
+	}
+}
+
+func TestHandleDelegatesAckAsStreamBubble(t *testing.T) {
+	exec := &fakeExecutor{result: &messages.DelegationResult{AckText: "已受理"}}
+	text := &fakeStreamSender{}
+	layer := New(exec, nil, text, nil)
+
+	policy := &messages.DigitalTwinPolicy{Enabled: true, UserMap: map[string]string{"u1": "web-u1"}}
+	if !layer.Handle(context.Background(), directInput("查订单", policy)) {
+		t.Fatal("策略启用时应由分身处理")
+	}
+	if len(text.texts) != 0 {
+		t.Fatalf("受理回执应走流式占位，不应另发文本: %v", text.texts)
+	}
+	if len(text.streams) != 1 {
+		t.Fatalf("应发送 1 次流式受理回执，实际 %d", len(text.streams))
+	}
+	got := text.streams[0]
+	if got.channel != "wxcom:work" || got.reqID != "msg-1" || got.streamID != "msg-1_dt" ||
+		got.content != "已受理" || got.finish {
+		t.Fatalf("流式受理回执不正确: %+v", got)
+	}
+}
+
+func TestHandleAckFallsBackToTextWhenStreamFails(t *testing.T) {
+	exec := &fakeExecutor{result: &messages.DelegationResult{AckText: "已受理"}}
+	text := &fakeStreamSender{streamErr: errors.New("stream message update expired")}
+	layer := New(exec, nil, text, nil)
+
+	policy := &messages.DigitalTwinPolicy{Enabled: true, UserMap: map[string]string{"u1": "web-u1"}}
+	if !layer.Handle(context.Background(), directInput("查订单", policy)) {
+		t.Fatal("策略启用时应由分身处理")
+	}
+	if len(text.texts) != 1 || text.texts[0] != "已受理" {
+		t.Fatalf("流式占位失败应退回普通文本: %v", text.texts)
 	}
 }
 

@@ -2,6 +2,7 @@ package channel_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ type fakeChannel struct {
 	sent        chan *messages.Event
 	pushed      chan *messages.InputMessage
 	texts       chan string
+	streams     chan string
 	requests    chan messages.SyncEventType
 	sendStarted chan struct{}
 	blockSend   chan struct{}
@@ -34,6 +36,7 @@ func newFakeChannel(name string, typeName base.TypeName, accountID string) *fake
 		sent:      make(chan *messages.Event, 8),
 		pushed:    make(chan *messages.InputMessage, 8),
 		texts:     make(chan string, 8),
+		streams:   make(chan string, 8),
 		requests:  make(chan messages.SyncEventType, 8),
 	}
 }
@@ -73,6 +76,11 @@ func (f *fakeChannel) PushInputMessage(ctx context.Context, msg *messages.InputM
 
 func (f *fakeChannel) SendText(ctx context.Context, chatID string, content string) error {
 	f.texts <- chatID + ":" + content
+	return nil
+}
+
+func (f *fakeChannel) SendStream(ctx context.Context, reqID, streamID, content string, finish bool) error {
+	f.streams <- fmt.Sprintf("%s|%s|%s|%v", reqID, streamID, content, finish)
 	return nil
 }
 
@@ -348,6 +356,36 @@ func TestManagerSendTextRoutesByChannelName(t *testing.T) {
 		t.Fatal("wxcom:b 未收到文本")
 	}
 	if err := m.SendText(context.Background(), "wxcom:missing", "chat-1", "hello"); err == nil {
+		t.Fatal("不存在的通道应返回错误")
+	}
+}
+
+func TestManagerSendStreamRoutesByChannelName(t *testing.T) {
+	bus := common.NewMessageBus(8)
+	defer bus.Close()
+	m := channel.NewManager(bus)
+
+	a := newFakeChannel("wxcom:a", "wxcom", "bot_a")
+	b := newFakeChannel("wxcom:b", "wxcom", "bot_b")
+	if err := m.Register(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Register(b); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.SendStream(context.Background(), "wxcom:b", "req-1", "req-1_dt", "已转给在线数字分身，正在执行", false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-b.streams:
+		if got != "req-1|req-1_dt|已转给在线数字分身，正在执行|false" {
+			t.Fatalf("b 收到的流式消息不正确: %q", got)
+		}
+	default:
+		t.Fatal("wxcom:b 未收到流式消息")
+	}
+	if err := m.SendStream(context.Background(), "wxcom:missing", "req-1", "req-1_dt", "x", true); err == nil {
 		t.Fatal("不存在的通道应返回错误")
 	}
 }

@@ -86,13 +86,18 @@ Handle(msg):
 | 4 | `AllowedSenders` 非空且不含 `SenderID` | 回「你当前没有数字分身使用权限」，消费 |
 | 5 | `FixedUser`（优先）；为空时 `UserMap[SenderID]`（未配置则用 SenderID）；结果为空 | 回「未找到你的 Web 账号绑定，请联系管理员」，消费 |
 | 6 | `executor.Delegate` 出错 | 见下方「离线降级」 |
-| 7 | 成功 | 回受理文案（`AckText`，默认「已转给在线数字分身，正在执行」）；`tasks.Track(...)`；消费 |
+| 7 | 成功 | 以流式消息占位受理文案（`AckText`，默认「已转给在线数字分身，正在执行」）；`tasks.Track(...)`；消费 |
 
 `DelegationRequest` 字段：`UserID(=webUserID) / Executor(web) / Mode(policy.Mode) / Content / Media /
 AgentName / Origin(=delegationOrigin(msg))`。
 
 `delegationOrigin(msg)` = `{Channel, AccountID, ChatID, SenderID, MessageID}`，是后续结果回发与停止的
 唯一来源标识。
+
+**受理气泡原地覆盖**：通道实现 `StreamReplySender`（企业微信智能机器人）时，受理文案以流式消息
+（原消息 `MessageID` 即 `req_id`、`streamID = <req_id>_dt`、`finish=false`）占位；结果、失败、人工确认、
+停止到达时用同一 `streamID` + `finish=true` 覆盖同一条气泡，不再另发消息。通道不支持流式、发送失败或
+超过企业微信 10 分钟更新窗口时，退回 `SendText` 补发一条文本（原气泡无法撤回）。
 
 ### 2.1 离线降级（关键分支）
 
@@ -120,7 +125,7 @@ AgentName / Origin(=delegationOrigin(msg))`。
 handleStop(msg):
   origin = delegationOrigin(msg)
   1. tasks.CancelLatest(origin)            // 见 §4.3：按来源（threadKey）停全部活动任务
-     handled → 回「已停止当前数字分身任务」，消费
+     handled → 各任务受理气泡覆盖为「已停止当前数字分身任务」（无气泡可覆盖时补发一条文本），消费
   2. executor.CancelLatest(web, origin)    // 兜底：执行器侧转回 Manager.CancelLatest
      handled → 回「已停止当前数字分身任务」，消费
   3. canceler.Cancel(msg.Sender.SessionID())  // 普通会话取消（来源渠道自己的会话）
@@ -181,8 +186,9 @@ HandleEvent(event):
 ```
 
 `take(reqID)`：从 map 取出并删除，通知 `observer.TaskEnded(userID)`；`sendResult` 用独立 goroutine
-（超时 `delegatedReplyTimeout=10s`）调用 `Reply(origin, content)` → `text.SendText(origin.Channel,
-origin.ChatID, content)`。`origin.Channel` 为空时静默忽略。
+（超时 `delegatedReplyTimeout=10s`）调用 `Reply(origin, content)`：先以流式消息（同一 `streamID` +
+`finish=true`）覆盖受理气泡，不支持或过期失败时退回 `text.SendText(origin.Channel, origin.ChatID,
+content)`。`origin.Channel` 为空时静默忽略。
 
 ### 4.3 停止：`CancelLatest`
 
@@ -192,7 +198,9 @@ CancelLatest(ctx, origin):
   len == 0 → return false
   对每个 task:
       observer.TaskEnded(task.UserID)
+      受理气泡覆盖为「已停止当前数字分身任务」（无法覆盖则标记补发文本）
       canceler.CancelThread(task.SessionID, task.Origin.ThreadKey(task.SessionID))
+  有任务无法覆盖气泡 → 补发一条「已停止当前数字分身任务」文本
   return true
 ```
 

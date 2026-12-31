@@ -364,6 +364,11 @@ func (c *Channel) SendText(ctx context.Context, chatID string, content string) e
 	return c.handler.SendText(ctx, chatID, content)
 }
 
+// SendStream 以流式消息回复原消息（reqID），同一 streamID 可原地覆盖同一条气泡。
+func (c *Channel) SendStream(ctx context.Context, reqID, streamID, content string, finish bool) error {
+	return c.handler.SendStream(ctx, reqID, streamID, content, finish)
+}
+
 func (c *Channel) cleanupStreamID(reqID string) {
 	if reqID == "" {
 		return

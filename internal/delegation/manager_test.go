@@ -149,6 +149,88 @@ func TestManagerCancelsOnUserInputAndApproval(t *testing.T) {
 	}
 }
 
+func TestManagerFinishedOverwritesAckBubble(t *testing.T) {
+	text := &fakeStreamSender{notify: make(chan streamCall, 1)}
+	mgr := NewManager(text, nil)
+	origin := messages.DelegationOrigin{Channel: "wxcom:work", ChatID: "chat-1", MessageID: "req-1"}
+	mgr.Track(Task{ReqID: "task-1", UserID: "u1", SessionID: "s-1", Origin: origin})
+
+	mgr.HandleEvent(context.Background(), managerTaskEvent("task-1", messages.EventMessageCompleted, "最终回答", false))
+	mgr.HandleEvent(context.Background(), managerTaskEvent("task-1", messages.EventFinished, "", false))
+
+	got := text.waitStream(t)
+	if got.channel != "wxcom:work" || got.reqID != "req-1" || got.streamID != "req-1_dt" ||
+		got.content != "最终回答" || !got.finish {
+		t.Fatalf("结果覆盖受理气泡不正确: %+v", got)
+	}
+	if len(text.texts) != 0 {
+		t.Fatalf("覆盖成功时不应另发普通文本: %v", text.texts)
+	}
+}
+
+func TestManagerReplyFallsBackToTextWhenStreamFails(t *testing.T) {
+	text := &fakeStreamSender{streamErr: errors.New("stream message update expired")}
+	mgr := NewManager(text, nil)
+	origin := messages.DelegationOrigin{Channel: "wxcom:work", ChatID: "chat-1", MessageID: "req-1"}
+
+	if err := mgr.Reply(context.Background(), origin, "已完成"); err != nil {
+		t.Fatalf("回发失败: %v", err)
+	}
+	if len(text.texts) != 1 || text.texts[0] != "已完成" {
+		t.Fatalf("流式覆盖失败应退回普通文本: %v", text.texts)
+	}
+}
+
+func TestManagerCancelLatestOverwritesAckBubbles(t *testing.T) {
+	text := &fakeStreamSender{}
+	mgr := NewManager(text, &fakeCanceler{})
+	origin := messages.DelegationOrigin{Channel: "wxcom:work", AccountID: "a1", ChatID: "chat-1", SenderID: "u1"}
+	mgr.Track(Task{ReqID: "t1", UserID: "u1", SessionID: "s-1", Origin: withMessageID(origin, "req-1")})
+	mgr.Track(Task{ReqID: "t2", UserID: "u1", SessionID: "s-1", Origin: withMessageID(origin, "req-2")})
+
+	handled, err := mgr.CancelLatest(context.Background(), origin)
+	if err != nil || !handled {
+		t.Fatalf("应停止来源任务: handled=%v err=%v", handled, err)
+	}
+	if len(text.streams) != 2 {
+		t.Fatalf("每个被停止任务的受理气泡都应覆盖，实际 %v", text.streams)
+	}
+	streamIDs := map[string]bool{}
+	for _, call := range text.streams {
+		if !call.finish || call.content != "已停止当前数字分身任务" {
+			t.Fatalf("停止覆盖不正确: %+v", call)
+		}
+		streamIDs[call.streamID] = true
+	}
+	if !streamIDs["req-1_dt"] || !streamIDs["req-2_dt"] {
+		t.Fatalf("停止应覆盖各自任务的受理气泡: %v", streamIDs)
+	}
+	if len(text.texts) != 0 {
+		t.Fatalf("覆盖成功时不应另发停止文本: %v", text.texts)
+	}
+}
+
+func TestManagerCancelLatestFallsBackToSingleText(t *testing.T) {
+	text := &fakeStreamSender{streamErr: errors.New("stream message update expired")}
+	mgr := NewManager(text, &fakeCanceler{})
+	origin := messages.DelegationOrigin{Channel: "wxcom:work", AccountID: "a1", ChatID: "chat-1", SenderID: "u1"}
+	mgr.Track(Task{ReqID: "t1", UserID: "u1", SessionID: "s-1", Origin: withMessageID(origin, "req-1")})
+	mgr.Track(Task{ReqID: "t2", UserID: "u1", SessionID: "s-1", Origin: withMessageID(origin, "req-2")})
+
+	handled, err := mgr.CancelLatest(context.Background(), origin)
+	if err != nil || !handled {
+		t.Fatalf("应停止来源任务: handled=%v err=%v", handled, err)
+	}
+	if len(text.texts) != 1 || text.texts[0] != "已停止当前数字分身任务" {
+		t.Fatalf("覆盖失败应只补发一条停止文本: %v", text.texts)
+	}
+}
+
+func withMessageID(origin messages.DelegationOrigin, messageID string) messages.DelegationOrigin {
+	origin.MessageID = messageID
+	return origin
+}
+
 func TestManagerCancelLatestByOriginStopsWholeThread(t *testing.T) {
 	canceler := &fakeCanceler{}
 	observer := &fakeObserver{}
@@ -250,6 +332,35 @@ func TestManagerResumeDelegationErrors(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("不支持的执行器应报错")
+	}
+}
+
+func TestLayerStopOverwritesAckBubble(t *testing.T) {
+	text := &fakeStreamSender{}
+	canceler := &fakeCanceler{}
+	exec := &fakeExecutor{result: &messages.DelegationResult{TaskID: "task-1", SessionID: "twin-s"}}
+	tasks := NewManager(text, canceler)
+	layer := New(exec, canceler, text, nil, WithTaskManager(tasks))
+
+	policy := &messages.DigitalTwinPolicy{Enabled: true, UserMap: map[string]string{"u1": "web-u1"}}
+	if !layer.Handle(context.Background(), directInput("查订单", policy)) {
+		t.Fatal("策略启用时应由分身处理")
+	}
+	if !layer.Handle(context.Background(), directInput("停止", policy)) {
+		t.Fatal("停止命令应被消费")
+	}
+	if len(text.texts) != 0 {
+		t.Fatalf("停止应覆盖受理气泡，不应另发文本: %v", text.texts)
+	}
+	if len(text.streams) != 2 {
+		t.Fatalf("应有受理占位 + 停止覆盖两次流式发送，实际 %v", text.streams)
+	}
+	ack, stop := text.streams[0], text.streams[1]
+	if ack.finish || ack.streamID != "msg-1_dt" || ack.reqID != "msg-1" {
+		t.Fatalf("受理占位不正确: %+v", ack)
+	}
+	if !stop.finish || stop.streamID != "msg-1_dt" || stop.reqID != "msg-1" || stop.content != "已停止当前数字分身任务" {
+		t.Fatalf("停止覆盖不正确: %+v", stop)
 	}
 }
 

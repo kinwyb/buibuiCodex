@@ -335,6 +335,18 @@ func (h *wsHandler) SendText(ctx context.Context, chatID string, content string)
 	return err
 }
 
+// SendStream 以流式消息回复原消息（reqID）；同一 streamID 的后续发送会原地覆盖同一条气泡。
+// 数字分身受理回执用它占位，结果/停止时以同一 streamID + finish=true 覆盖。
+func (h *wsHandler) SendStream(ctx context.Context, reqID, streamID, content string, finish bool) error {
+	if !h.IsRunning() {
+		return sdk.ErrNotConnected
+	}
+
+	body := h.convert.BuildStreamReply(streamID, "", content, finish, nil, nil)
+	_, err := h.ws.SendReply(ctx, reqID, body, sdk.WsCmdResponse)
+	return err
+}
+
 // ReplyTemplateCard 回复模板卡片消息
 func (h *wsHandler) ReplyTemplateCard(ctx context.Context, reqID string, card *sdk.TemplateCard, feedback *sdk.CardFeedback) error {
 	if !h.IsRunning() {

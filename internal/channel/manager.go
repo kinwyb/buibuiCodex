@@ -314,6 +314,20 @@ func (m *Manager) SendText(ctx context.Context, channelName, chatID, content str
 	return sender.SendText(ctx, chatID, content)
 }
 
+// SendStream 以流式消息回复指定通道的原消息（reqID），同一 streamID 可原地覆盖同一条气泡。
+// 供数字分身层把受理回执与结果/停止收敛到同一条消息；不支持或超时的通道由调用方退回 SendText。
+func (m *Manager) SendStream(ctx context.Context, channelName, reqID, streamID, content string, finish bool) error {
+	ch, ok := m.Get(channelName)
+	if !ok {
+		return fmt.Errorf("channel %s not found", channelName)
+	}
+	sender, ok := ch.(base.StreamReplySender)
+	if !ok {
+		return fmt.Errorf("channel %s does not support stream sending", channelName)
+	}
+	return sender.SendStream(ctx, reqID, streamID, content, finish)
+}
+
 // PushInputMessage 把内部触发源（如定时任务）产生的消息交还给来源渠道，
 // 走与真人消息一致的入站校验和数字分身分流。
 // 来源不是已注册渠道（例如 ws）时直接投递消息总线。

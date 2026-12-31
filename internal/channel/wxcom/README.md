@@ -205,12 +205,13 @@ internal/agents/tools.SendFileTool
 - 「停止 / stop / /stop」停止该来源（thread 作用域）的全部活动数字分身任务：
   中断运行中的 turn、移除排队中的同来源任务；没有匹配任务时回退取消常规会话并回复“已停止当前处理”。
   同一执行会话下其他来源不受影响。
-- 委派成功先回复受理文案（`DelegationResult.AckText`，默认“已转给在线数字分身，正在执行”），
-  任务终态再回复最终文本。
+- 委派成功以流式消息占位受理文案（`DelegationResult.AckText`，默认“已转给在线数字分身，正在执行”）：
+  绑定原消息 `req_id`、`streamID=<req_id>_dt`、`finish=false`；任务终态/停止时用同一 `streamID` +
+  `finish=true` 原地覆盖同一条气泡。流式失败或超过 10 分钟更新窗口时退回 `SendText` 补发一条文本。
 - 数字分身任务需要人工确认（`user_input` / `approval` 事件）时，取消执行会话并提示
   用户到 Web 页面处理。
 - 任务跟踪、结果回发、取消和重启恢复由 `internal/delegation.Manager` 负责；
-  通道只通过 `channel.Manager.SendText` 提供文本回发能力。
+  通道通过 `channel.Manager.SendText`（文本兜底）与 `channel.Manager.SendStream`（流式占位/覆盖）提供回发能力。
 - 运行时热更新：
   - `channel.Manager.ApplyDigitalTwinPolicy(name, policy)` 替换完整策略；
   - `channel.Manager.SetDigitalTwinEnabled(name, enabled)` 单独切换开关；
@@ -466,6 +467,7 @@ card := wxcom.NewMultipleInteractionCard("问卷调查", []sdk.CardSelectItem{ /
 | `StartAll(ctx)` / `StopAll()` | 启动/停止全部通道与出站分发 |
 | `PushInputMessage(ctx, msg)` | 将内部触发消息交给来源通道入站链路 |
 | `SendText(ctx, channelName, chatID, content)` | 向指定通道发送文本（`delegation.TextSender`） |
+| `SendStream(ctx, channelName, reqID, streamID, content, finish)` | 以流式消息原地更新同一气泡（`delegation.StreamReplySender`） |
 | `ReplaceThreadBindings(bindings)` | 整体替换会话绑定 |
 | `SetDigitalTwinEnabled(channelName, enabled)` | 运行时切换指定通道分身开关 |
 | `ApplyDigitalTwinPolicy(channelName, policy)` | 运行时替换指定通道完整分身策略 |
@@ -480,6 +482,7 @@ card := wxcom.NewMultipleInteractionCard("问卷调查", []sdk.CardSelectItem{ /
 | `SendMessage(ctx, event)` | 接收出站事件（流式/最终文本），交给 `StreamBuffer` |
 | `HandleEvent(ctx, event)` | 处理审批、失效通知、错误等状态事件 |
 | `SendText(ctx, chatID, content)` | 主动发送 Markdown 文本 |
+| `SendStream(ctx, reqID, streamID, content, finish)` | 以 `aibot_respond_msg` 流式消息回复原消息；同一 `streamID` 原地覆盖 |
 | `HandleRequest(ctx, tp, event)` | 同步请求：`SyncEventTypeSendFile` 发送文件 |
 | 嵌入 `base.Channel` 的方法 | `Name` / `AccountID` / `IsAllowed` / `PushInputMessage` / `PushInputEvent` / `SyncInput` / `SetPolicy` / `SetDigitalTwinEnabled` |
 

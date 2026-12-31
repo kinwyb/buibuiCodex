@@ -164,6 +164,7 @@ func (m *Manager) HasActiveTask(userID string) bool {
 
 // CancelLatest 停止来源会话（thread 作用域）对应的全部活动委派任务：
 // 正在运行的 turn 被中断，排队中的同来源任务直接从队列移除；不影响同 session 下其他来源。
+// 被停止任务的受理气泡原地覆盖为停止结果；没有可覆盖气泡（通道不支持流式/已超时）时回发一条普通文本。
 // 方法名保留以兼容 ws/runner 的 DelegationTasks 接口。
 func (m *Manager) CancelLatest(ctx context.Context, origin messages.DelegationOrigin) (bool, error) {
 	if m == nil {
@@ -183,14 +184,27 @@ func (m *Manager) CancelLatest(ctx context.Context, origin messages.DelegationOr
 	if len(matched) == 0 {
 		return false, nil
 	}
+	textFallback := false
 	for _, task := range matched {
 		if observer != nil {
 			observer.TaskEnded(task.UserID)
+		}
+		if !m.finishAck(ctx, task.Origin, stoppedDelegationText) {
+			textFallback = true
 		}
 		if canceler != nil {
 			canceler.CancelThread(task.SessionID, task.Origin.ThreadKey(task.SessionID))
 		} else {
 			m.logger.Warn("delegation canceller unavailable", "task", task.ReqID, "session", task.SessionID)
+		}
+	}
+	if textFallback {
+		if m.text == nil {
+			m.logger.Warn("数字分身停止提示发送失败",
+				"channel", origin.Channel, "chat_id", origin.ChatID, "error", "text sender unavailable")
+		} else if err := m.text.SendText(ctx, origin.Channel, origin.ChatID, stoppedDelegationText); err != nil {
+			m.logger.Warn("数字分身停止提示发送失败",
+				"channel", origin.Channel, "chat_id", origin.ChatID, "error", err)
 		}
 	}
 	return true, nil
@@ -300,7 +314,8 @@ func (m *Manager) sendResult(ctx context.Context, task *Task, content string) {
 	}()
 }
 
-// Reply 把文本直接发回来源渠道，用于回执、恢复结果或失败原因。
+// Reply 把文本发回来源渠道，用于结果、恢复结果或失败原因：
+// 优先以流式消息覆盖该任务受理时的气泡；没有可覆盖气泡（通道不支持流式/已超时）时退回普通文本。
 func (m *Manager) Reply(ctx context.Context, origin messages.DelegationOrigin, content string) error {
 	if m == nil || m.text == nil {
 		return errors.New("delegation reply sender unavailable")
@@ -308,7 +323,28 @@ func (m *Manager) Reply(ctx context.Context, origin messages.DelegationOrigin, c
 	if origin.Channel == "" {
 		return nil
 	}
+	if m.finishAck(ctx, origin, content) {
+		return nil
+	}
 	return m.text.SendText(ctx, origin.Channel, origin.ChatID, content)
+}
+
+// finishAck 用流式消息把内容覆盖回该任务受理时的气泡（finish=true 后该气泡不可再更新）。
+// 没有可覆盖的气泡或发送失败（如超过企业微信 10 分钟更新窗口）返回 false，由调用方退回普通文本。
+func (m *Manager) finishAck(ctx context.Context, origin messages.DelegationOrigin, content string) bool {
+	if m.text == nil || origin.MessageID == "" {
+		return false
+	}
+	sender, ok := m.text.(StreamReplySender)
+	if !ok {
+		return false
+	}
+	if err := sender.SendStream(ctx, origin.Channel, origin.MessageID, delegationStreamID(origin.MessageID), content, true); err != nil {
+		m.logger.Warn("数字分身流式回发失败，退回普通文本",
+			"channel", origin.Channel, "chat_id", origin.ChatID, "error", err)
+		return false
+	}
+	return true
 }
 
 // SetResumer 在装配完成后注入执行器恢复适配层（覆盖构造时的 WithResumer）。

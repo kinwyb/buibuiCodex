@@ -153,7 +153,8 @@ wxcom 收到私聊
   -> 无执行器：返回 no executor
   -> 有执行器：登记 task -> PublishInput
   -> 返回 taskID/sessionID
-  -> 企业微信回复“已转给在线数字分身”
+  -> 企业微信以流式消息占位“已转给在线数字分身，正在执行”（原消息 req_id + streamID=<req_id>_dt，finish=false）
+  -> 任务终态 / 停止：同一 streamID + finish=true 原地覆盖该气泡
 ```
 
 #### 任务结束
@@ -604,9 +605,17 @@ type DelegationReplySink interface {
 type TextSender interface {
     SendText(ctx context.Context, chatID string, content string) error
 }
+
+// 可选能力：以流式消息原地更新同一条气泡
+type StreamReplySender interface {
+    SendStream(ctx context.Context, channelName, reqID, streamID, content string, finish bool) error
+}
 ```
 
-`wxcom.Channel.SendText` 复用现有 `SendMessage`。
+`wxcom.Channel.SendText` 走主动消息 `aibot_send_msg`；`wxcom.Channel.SendStream` 走流式回复
+`aibot_respond_msg`（原消息 `req_id` + 显式 `streamID`）。数字分身受理回执以 `finish=false` 占位，
+结果/失败/停止以同一 `streamID` + `finish=true` 覆盖；不支持流式或超过企业微信 10 分钟更新窗口时，
+退回 `SendText` 补发一条文本（已发气泡无法撤回）。
 
 ### 4.4 Errors
 
@@ -877,7 +886,8 @@ if digital twin enabled and origin has active delegated tasks:
   for each task:
     threadKey = task.Origin.ThreadKey(task.SessionID)
     Canceller.CancelThread(task.SessionID, threadKey)
-  send "已停止当前数字分身任务"
+    受理气泡以同一 streamID + finish=true 覆盖为 "已停止当前数字分身任务"
+  有任务无法覆盖气泡 → 补发一条 "已停止当前数字分身任务" 文本
   return
 
 else:
