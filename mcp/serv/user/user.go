@@ -2,6 +2,7 @@ package user
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/kinwyb/buibuiCodex/mcp/serv"
 	"github.com/kinwyb/buibuiCodex/mcp/serv/openapi"
@@ -38,7 +39,49 @@ func userInfo() serv.IMcpTool {
 	})
 }
 
+type employeeQueryRequest struct {
+	EmployeeNo string `json:"employeeNo,omitempty" description:"员工工号"`
+	Employee   string `json:"employee,omitempty" description:"员工名称"`
+}
+
+// employeeResponse 员工基本信息（/employee 返回）。
+type employeeResponse struct {
+	EmployeeNo     string `json:"EmployeeNo" description:"工号"`
+	Employee       string `json:"Employee" description:"名称"`
+	DepartmentNo   string `json:"DepartmentNo" description:"部门编号"`
+	Department     string `json:"Department" description:"部门名称"`
+	PrDepartment   string `json:"PrDepartment" description:"上级部门"`
+	EmployeeStatus string `json:"EmployeeStatus" description:"职位状态"`
+	Sex            string `json:"Sex" description:"性别"`
+	People         string `json:"People" description:"民族"`
+	WorkNo         string `json:"WorkNo" description:"考勤编号"`
+	SocialNo       string `json:"SocialNo" description:"组号"`
+	Born           string `json:"Born" description:"出生年月"`
+}
+
+// employeeQuery 根据工号或名称查询员工基本信息。
+func employeeQuery() serv.IMcpTool {
+	return openapi.NewTypedRequestResponseOpenAPITool[employeeQueryRequest, []employeeResponse](openapi.OpenAPIToolSpec{
+		Name:        "user_employee_query",
+		Description: "根据员工工号或员工名称查询员工基本信息，工号(employeeNo)和名称(employee)至少填写一个",
+		Method:      "GET",
+		Path:        "/employee",
+		Binding: openapi.OpenAPIRequestBinding{
+			Query: map[string]string{"employeeNo": "employeeNo", "employee": "employee"},
+		},
+		PrepareParams: func(info *serv.UserInfo, params serv.Param) (serv.Param, error) {
+			employeeNo, _ := params.Get[string]("employeeNo")
+			employee, _ := params.Get[string]("employee")
+			if strings.TrimSpace(employeeNo) == "" && strings.TrimSpace(employee) == "" {
+				return nil, errors.New("工号(employeeNo)和名称(employee)至少填写一个")
+			}
+			return params, nil
+		},
+	})
+}
+
 // InitTool 初始化工具。
 func InitTool() {
 	serv.RegisterTool(userInfo())
+	serv.RegisterTool(employeeQuery())
 }
