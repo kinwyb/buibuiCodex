@@ -15,8 +15,7 @@ import (
 )
 
 // eventsBatchSize 拉取执行过程时单次查询覆盖的轮次数量。
-// 分批的目的是让单次查询的 limit 只约束一小批轮次，
-// 否则几百轮的会话会被一条查询的条数上限截断，靠后的轮次拿不到帧。
+// 分批控制单次 IN 的规模；每批再按 seq 续拉，避免总条数超过单条查询上限时丢帧。
 const eventsBatchSize = 50
 
 // sessionHistory 拉取会话历史，按 session -> thread -> turn 的层级返回。
@@ -188,19 +187,16 @@ func (r *Registry) loadHistory(ctx context.Context, sessionID string, data proto
 //
 // 帧按「线程顺序 + 轮次顺序」铺平，与实时流的时序一致；
 // 每轮的帧都复用同一个 ReqID，前端可以直接把它们与实时帧混在一条流水里处理。
+//
+// 帧数不设上限：按帧数截断会停在 started 与 completed 之间，前端会把工具调用
+// 一直画成 loading，误以为过程卡住；只按体积截断单个文本，并在轮次上标记 truncated。
 func (r *Registry) attachFrames(ctx context.Context, result *protocol.SessionHistoryResult) error {
-	var turns []protocol.HistoryTurn
+	var ids []string
 	for _, thread := range result.Threads {
-		turns = append(turns, thread.Turns...)
-	}
-	if len(turns) == 0 {
-		return nil
-	}
-
-	ids := make([]string, 0, len(turns))
-	for _, turn := range turns {
-		if turn.TurnID != "" {
-			ids = append(ids, turn.TurnID)
+		for _, turn := range thread.Turns {
+			if turn.TurnID != "" {
+				ids = append(ids, turn.TurnID)
+			}
 		}
 	}
 	if len(ids) == 0 {
@@ -208,35 +204,49 @@ func (r *Registry) attachFrames(ctx context.Context, result *protocol.SessionHis
 	}
 
 	grouped := make(map[string][]db.TurnEvent, len(ids))
-	// 分批查，避免一次 IN 太多轮次时被单条查询的 limit 截到后面的轮次没有帧
+	// 分批查，并按 seq 续拉：单条查询有硬上限，不能让它把后面的轮次或帧悄悄截掉
 	for start := 0; start < len(ids); start += eventsBatchSize {
 		end := min(start+eventsBatchSize, len(ids))
 		batch := ids[start:end]
-		events, err := r.deps.Turns.TurnEventList(ctx, db.TurnEventQuery{
-			TurnIDs: batch,
-			Methods: replay.KeyMethods(),
-			Limit:   len(batch) * replay.DefaultMaxFrames,
-		})
-		if err != nil {
-			return err
-		}
-		for _, event := range events {
-			grouped[event.TurnID] = append(grouped[event.TurnID], event)
+		var afterSeq uint
+		for {
+			events, err := r.deps.Turns.TurnEventList(ctx, db.TurnEventQuery{
+				TurnIDs:  batch,
+				Methods:  replay.KeyMethods(),
+				AfterSeq: afterSeq,
+				Limit:    db.MaxTurnEventLimit,
+			})
+			if err != nil {
+				return err
+			}
+			for _, event := range events {
+				grouped[event.TurnID] = append(grouped[event.TurnID], event)
+			}
+			if len(events) < db.MaxTurnEventLimit {
+				break
+			}
+			afterSeq = events[len(events)-1].Seq
 		}
 	}
 
 	frames := make([]*protocol.Envelope, 0, len(ids))
 	truncated := false
-	for _, turn := range turns {
-		built, cut := replay.Build(grouped[turn.TurnID], replay.Options{
-			SessionID: result.SessionID,
-			ReqID:     turn.ReqID,
-			Agent:     turn.Agent,
-			MaxFrames: replay.DefaultMaxFrames,
-			BodyLimit: replay.DefaultBodyLimit,
-		})
-		truncated = truncated || cut
-		frames = append(frames, built...)
+	for ti := range result.Threads {
+		for tu := range result.Threads[ti].Turns {
+			turn := &result.Threads[ti].Turns[tu]
+			built, cut := replay.Build(grouped[turn.TurnID], replay.Options{
+				SessionID: result.SessionID,
+				ReqID:     turn.ReqID,
+				Agent:     turn.Agent,
+				MaxFrames: -1,
+				BodyLimit: replay.DefaultBodyLimit,
+			})
+			if cut {
+				turn.Truncated = true
+				truncated = true
+			}
+			frames = append(frames, built...)
+		}
 	}
 	result.Frames = frames
 	result.FramesTruncated = truncated

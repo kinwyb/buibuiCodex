@@ -424,6 +424,8 @@ type HistoryTurn struct {
 	// Usage 本轮 token 用量：只有 Last（本轮）与 ModelContextWindow 有值，
 	// Total 留空，对话累计看 HistoryThread.Usage。老数据没有记录时为 nil。
 	Usage *messages.TokenUsage `json:"usage,omitempty"`
+	// Truncated 本轮过程文本被服务端按体积上限截断，前端据此保留「完整过程」入口
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // HistoryThread 一个线程及其轮次

@@ -4,10 +4,13 @@ package command
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/kinwyb/buibuiCodex/core/ws/conn"
 	"github.com/kinwyb/buibuiCodex/core/ws/protocol"
+	"github.com/kinwyb/buibuiCodex/core/ws/replay"
 	"github.com/kinwyb/buibuiCodex/internal/db"
 )
 
@@ -376,6 +379,63 @@ func TestSessionHistoryIncludesAgentFrames(t *testing.T) {
 		if method == "item/agentMessage/delta" {
 			t.Fatalf("事件查询不应包含 delta: %v", reader.eventQueries[0].Methods)
 		}
+	}
+}
+
+// 长轮次不能按帧数截断：截在 item/started 与 item/completed 之间会让工具调用一直转圈
+func TestSessionHistoryKeepsLongTurnFrames(t *testing.T) {
+	const count = replay.DefaultMaxFrames + 50
+	events := make([]db.TurnEvent, 0, count)
+	for i := 0; i < count; i++ {
+		events = append(events, db.TurnEvent{
+			Seq:     uint(i + 1),
+			TurnID:  "u1",
+			Method:  "item/completed",
+			RawData: fmt.Sprintf(`{"item":{"id":"i%d","type":"reasoning","summary":["step"]}}`, i),
+		})
+	}
+	reader := replayReader()
+	reader.turnEvents["u1"] = events
+	reg, hub := newTestRegistryWithTurns(nil, nil, reader)
+	c := newTestClient(hub)
+
+	resp := historyRequest(t, reg, c, protocol.SessionHistoryData{
+		SessionID:     "ws_web_s1",
+		IncludeFrames: true,
+	})
+	var result protocol.SessionHistoryResult
+	if err := resp.DecodeData(&result); err != nil {
+		t.Fatalf("解析载荷失败: %v", err)
+	}
+	if len(result.Frames) != count {
+		t.Fatalf("长轮次不应按帧数截断，实际 %d / %d", len(result.Frames), count)
+	}
+}
+
+// 单段文本被体积上限截断时，要按轮次标记，前端才能稳定显示「完整过程」入口
+func TestSessionHistoryMarksTruncatedTurn(t *testing.T) {
+	long := strings.Repeat("x", replay.DefaultBodyLimit+100)
+	reader := replayReader()
+	reader.turnEvents["u1"] = []db.TurnEvent{{
+		Seq:     11,
+		TurnID:  "u1",
+		Method:  "item/completed",
+		RawData: `{"item":{"id":"i1","type":"reasoning","summary":["` + long + `"]}}`,
+	}}
+	reg, hub := newTestRegistryWithTurns(nil, nil, reader)
+	c := newTestClient(hub)
+
+	resp := historyRequest(t, reg, c, protocol.SessionHistoryData{
+		SessionID:     "ws_web_s1",
+		IncludeFrames: true,
+	})
+	var result protocol.SessionHistoryResult
+	if err := resp.DecodeData(&result); err != nil {
+		t.Fatalf("解析载荷失败: %v", err)
+	}
+	if !result.FramesTruncated || len(result.Threads) != 1 || len(result.Threads[0].Turns) != 1 ||
+		!result.Threads[0].Turns[0].Truncated {
+		t.Fatalf("文本被截断时应标记该轮 truncated: %+v", result)
 	}
 }
 
