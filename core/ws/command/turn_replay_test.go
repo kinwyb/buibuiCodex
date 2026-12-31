@@ -58,6 +58,23 @@ func TestTurnReplayRejectsForeignTurn(t *testing.T) {
 	}
 }
 
+func TestTurnReplayAllowsForeignTurnByItsSession(t *testing.T) {
+	reader := replayReader()
+	reader.turns["t1"][0].SessionID = "ws_bob_s1"
+	reg, hub := newTestRegistryWithTurns(nil, nil, reader)
+	c := newTestClientAs(hub, "alice")
+
+	env := protocol.NewEnvelope(protocol.KindClient, protocol.TypeTurnReplay).
+		WithData(protocol.TurnReplayData{SessionID: "ws_bob_s1", TurnID: "u1"})
+	reg.Dispatch(context.Background(), c, env)
+
+	raw := <-c.Outbound()
+	resp, _ := protocol.DecodeEnvelope(raw)
+	if resp.Type != protocol.TypeTurnReplay {
+		t.Fatalf("按轮次所属会话回放应成功，实际 %s", resp.Type)
+	}
+}
+
 func TestTurnReplayRejectsMissingTurnID(t *testing.T) {
 	reg, hub := newTestRegistryWithTurns(nil, nil, replayReader())
 	c := newTestClient(hub)

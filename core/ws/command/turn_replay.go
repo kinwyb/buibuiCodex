@@ -24,19 +24,8 @@ func (r *Registry) turnReplay(ctx context.Context, c *conn.Client, env *protocol
 	userID := c.UserID()
 	sessionID := strings.TrimSpace(data.SessionID)
 	chatID := strings.TrimSpace(data.ChatID)
-	if chatID == "" {
-		chatID = c.ChatID()
-	}
 	if sessionID == "" && chatID != "" {
 		sessionID = r.SessionKey(userID, chatID)
-	}
-	if sessionID == "" {
-		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "缺少 sessionID 或 chatID"})
-		return
-	}
-	if !r.ownsSession(userID, sessionID) {
-		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeForbidden, Message: "无权访问该会话"})
-		return
 	}
 	if r.deps.Turns == nil {
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeInternal, Message: "服务未启用历史消息"})
@@ -53,9 +42,22 @@ func (r *Registry) turnReplay(ctx context.Context, c *conn.Client, env *protocol
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "轮次不存在", Detail: turnID})
 		return
 	}
-	// 老数据可能没有回填 sessionID，此时只能依赖会话键已通过归属校验
-	if turn.SessionID != "" && turn.SessionID != sessionID {
-		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeForbidden, Message: "该轮次不属于此会话"})
+	// 指定轮次时以轮次记录的所属会话为准：排查其他用户的历史时前端会带回该会话；
+	// 显式会话与轮次不一致仍按越权拒绝。
+	if turn.SessionID != "" {
+		if sessionID == "" {
+			sessionID = turn.SessionID
+		} else if sessionID != turn.SessionID {
+			c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeForbidden, Message: "该轮次不属于此会话"})
+			return
+		}
+	}
+	if sessionID == "" {
+		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "缺少 sessionID 或 chatID"})
+		return
+	}
+	if !r.ownsSession(userID, sessionID) && (turn.SessionID == "" || turn.SessionID != sessionID) {
+		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeForbidden, Message: "无权访问该会话"})
 		return
 	}
 

@@ -20,8 +20,9 @@ import (
 const eventsBatchSize = 50
 
 // sessionHistory 拉取会话历史，按 session -> thread -> turn 的层级返回。
-// 三种用法：
-//   - 打开会话：只传 sessionID，返回全部线程与轮次；
+// 用法：
+//   - 打开会话：传 sessionID / chatID，返回该会话全部线程与轮次；
+//   - 指定线程：传 threadID，按线程反查所属会话（排查其他用户时可只传日志里的 threadID）；
 //   - 向上翻页：额外传 beforeSeq（取上一页第一条的 seq）；
 //   - 断线补发：额外传 since（本地最后一条轮次的 createdAt）。
 func (r *Registry) sessionHistory(ctx context.Context, c *conn.Client, env *protocol.Envelope) {
@@ -32,29 +33,48 @@ func (r *Registry) sessionHistory(ctx context.Context, c *conn.Client, env *prot
 	}
 
 	userID := c.UserID()
+	threadID := strings.TrimSpace(data.ThreadID)
 	sessionID := strings.TrimSpace(data.SessionID)
 	chatID := strings.TrimSpace(data.ChatID)
-	if chatID == "" {
-		chatID = c.ChatID()
-	}
-	if sessionID == "" && chatID != "" {
-		sessionID = r.SessionKey(userID, chatID)
-	}
-	if sessionID == "" {
-		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "缺少 sessionID 或 chatID"})
-		return
-	}
-	if !r.ownsSession(userID, sessionID) {
-		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeForbidden, Message: "无权访问该会话"})
-		return
-	}
+
 	if r.deps.Turns == nil {
 		c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeInternal, Message: "服务未启用历史消息"})
 		return
 	}
 
-	// 打开会话即订阅，保证断线重连后能继续收到该会话的实时事件
-	if r.deps.Hub != nil {
+	if threadID != "" {
+		// 指定线程时以线程记录为准：排查其他用户的请求时前端只有 threadID，
+		// 这里反查所属会话，不再要求该会话属于当前用户。
+		if thread := r.deps.Turns.ThreadQueryByID(ctx, threadID); thread != nil {
+			if sessionID != "" && sessionID != thread.SessionID {
+				c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "threadID 不属于该会话"})
+				return
+			}
+			sessionID = thread.SessionID
+		}
+		if sessionID == "" && chatID != "" {
+			sessionID = r.SessionKey(userID, chatID)
+		}
+	} else {
+		if chatID == "" {
+			chatID = c.ChatID()
+		}
+		if sessionID == "" && chatID != "" {
+			sessionID = r.SessionKey(userID, chatID)
+		}
+		if sessionID == "" {
+			c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeBadRequest, Message: "缺少 sessionID 或 chatID"})
+			return
+		}
+		if !r.ownsSession(userID, sessionID) {
+			c.ReplyError(env, &protocol.ErrorBody{Code: protocol.CodeForbidden, Message: "无权访问该会话"})
+			return
+		}
+	}
+
+	// 自己的会话照常订阅，保证断线重连后能继续收到实时事件；
+	// 排查别人的线程时不订阅，避免把对方会话的实时事件和审批推到当前页面。
+	if r.deps.Hub != nil && sessionID != "" && r.ownsSession(userID, sessionID) {
 		r.deps.Hub.Subscribe(c, sessionID)
 	}
 

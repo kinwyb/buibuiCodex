@@ -26,6 +26,56 @@ func TestSessionHistoryRejectsForeignSession(t *testing.T) {
 	}
 }
 
+func TestSessionHistoryByForeignThreadID(t *testing.T) {
+	reader := &fakeTurnReader{
+		threads: []db.SessionThread{{ThreadID: "t-other", SessionID: "ws_bob_c1", Agent: "codex"}},
+		turns: map[string][]db.SessionTurn{
+			"t-other": {{
+				ReqID: "r1", ThreadID: "t-other", TurnID: "u1", SessionID: "ws_bob_c1",
+				Question: "q1", Answer: "a1", IsCompleted: true, Seq: 1,
+			}},
+		},
+	}
+	reg, hub := newTestRegistryWithTurns(nil, nil, reader)
+	c := newTestClientAs(hub, "alice")
+
+	resp := historyRequest(t, reg, c, protocol.SessionHistoryData{ThreadID: "t-other"})
+	if resp.Type != protocol.TypeSessionHistory {
+		t.Fatalf("按 threadID 排查应返回历史，实际 %s", resp.Type)
+	}
+	var result protocol.SessionHistoryResult
+	if err := resp.DecodeData(&result); err != nil {
+		t.Fatalf("解析载荷失败: %v", err)
+	}
+	if result.SessionID != "ws_bob_c1" || len(result.Threads) != 1 || len(result.Threads[0].Turns) != 1 {
+		t.Fatalf("应能加载其他用户的线程: %+v", result)
+	}
+	if len(reader.queries) != 1 || reader.queries[0].SessionID != "ws_bob_c1" {
+		t.Fatalf("轮次查询应使用线程所属会话: %+v", reader.queries)
+	}
+	if hub.SessionCount() != 0 {
+		t.Fatalf("排查别人的线程不应订阅对方会话，实际 %d", hub.SessionCount())
+	}
+}
+
+func TestSessionHistoryRejectsMismatchedThreadSession(t *testing.T) {
+	reader := &fakeTurnReader{
+		threads: []db.SessionThread{{ThreadID: "t-other", SessionID: "ws_bob_c1"}},
+	}
+	reg, hub := newTestRegistryWithTurns(nil, nil, reader)
+	c := newTestClientAs(hub, "alice")
+
+	resp := historyRequest(t, reg, c, protocol.SessionHistoryData{
+		SessionID: "ws_alice_s1",
+		ThreadID:  "t-other",
+	})
+	var body protocol.ErrorBody
+	_ = resp.DecodeData(&body)
+	if body.Code != protocol.CodeBadRequest {
+		t.Fatalf("显式会话与线程不匹配应拒绝，错误码 %s", body.Code)
+	}
+}
+
 func historyRequest(t *testing.T, reg *Registry, c *conn.Client, data protocol.SessionHistoryData) *protocol.Envelope {
 	t.Helper()
 	env := protocol.NewEnvelope(protocol.KindClient, protocol.TypeSessionHistory).WithData(data)
