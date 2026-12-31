@@ -1315,3 +1315,53 @@ func TestManagerCancelThreadHitsTrackedSessionTurn(t *testing.T) {
 		t.Fatal("清除登记后不应再命中")
 	}
 }
+
+type fakeThreadObserver struct {
+	ExtensionFuncs
+	mu      sync.Mutex
+	threads []string
+}
+
+func (o *fakeThreadObserver) ThreadBound(_ context.Context, _ *common.AgentMessage, _ common.IAgent, threadID string) {
+	o.mu.Lock()
+	o.threads = append(o.threads, threadID)
+	o.mu.Unlock()
+}
+
+func TestManagerInjectsThreadHandlerForExtensions(t *testing.T) {
+	bus := common.NewMessageBus(16)
+	defer bus.Close()
+
+	observer := &fakeThreadObserver{}
+	agent := newFakeAgent("codex")
+	agent.promptFn = func(_ context.Context, state *common.AgentMessage) error {
+		if state.ThreadHandler == nil {
+			t.Error("ThreadHandler 未注入")
+			return nil
+		}
+		state.ThreadHandler("th-new")
+		return nil
+	}
+	mgr := NewManager(bus, WithExtension(observer))
+	mgr.RegisterAgent(agent, true)
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	if err := bus.PushInptMessage(context.Background(), newTestInput("req-1", "s-1", "你好")); err != nil {
+		t.Fatalf("推送入站消息失败: %v", err)
+	}
+
+	waitFor(t, func() bool {
+		observer.mu.Lock()
+		defer observer.mu.Unlock()
+		return len(observer.threads) == 1 && !mgr.IsSessionRunning("s-1")
+	})
+	observer.mu.Lock()
+	got := observer.threads[0]
+	observer.mu.Unlock()
+	if got != "th-new" {
+		t.Fatalf("ThreadBound threadID = %q, want th-new", got)
+	}
+}

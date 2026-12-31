@@ -20,12 +20,13 @@ import (
 	"github.com/kinwyb/buibuiCodex/mcp/serv/order"
 	"github.com/kinwyb/buibuiCodex/mcp/serv/plm"
 	"github.com/kinwyb/buibuiCodex/mcp/serv/produce"
+	"github.com/kinwyb/buibuiCodex/mcp/serv/user"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
 
 // 免费开放的工具集
-var pubToolPrefix = []string{"nc", "produce", "plm"}
+var pubToolPrefix = []string{"nc", "produce", "plm", "user"}
 
 type Config struct {
 	Name      string            `description:"mcp名称"`
@@ -122,6 +123,7 @@ func (m *Mcp) Start(ctx context.Context) error {
 	nc.InitTool()
 	produce.InitTool()
 	plm.InitTool()
+	user.InitTool()
 	tools := serv.McpTools()
 	if len(tools) > 0 {
 		s.AddTools(tools...)

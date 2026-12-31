@@ -150,13 +150,15 @@ type IAgent interface {
 }
 
 type AgentMessage struct {
-	ctx          context.Context        //上下文
-	cancel       context.CancelFunc     //取消函数
-	EventHandler func(*messages.Event)  //消息处理
-	Input        *messages.InputMessage `json:"input"`
-	SessionID    string                 `json:"session_id"`  // 会话记录ID
-	ReqID        string                 `json:"req_id"`      // 输入消息ID
-	NewMessage   []*messages.Message    `json:"new_message"` // 新产生的消息
+	ctx          context.Context       //上下文
+	cancel       context.CancelFunc    //取消函数
+	EventHandler func(*messages.Event) //消息处理
+	// ThreadHandler 本轮 thread 确定后（turn 开始前）回调，供上层立即绑定 thread。
+	ThreadHandler func(threadID string)
+	Input         *messages.InputMessage `json:"input"`
+	SessionID     string                 `json:"session_id"`  // 会话记录ID
+	ReqID         string                 `json:"req_id"`      // 输入消息ID
+	NewMessage    []*messages.Message    `json:"new_message"` // 新产生的消息
 	// Interrupted 本轮是否被中断（codex turn 状态为 interrupted 或被 Agent.Stop 打断）
 	Interrupted bool `json:"interrupted,omitempty"`
 }

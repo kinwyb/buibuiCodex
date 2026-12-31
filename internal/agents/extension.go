@@ -58,6 +58,12 @@ type UnknownTurnStateProvider interface {
 	ResolveUnknownTurnState(turnID, runTurnID string) *common.AgentMessage
 }
 
+// ThreadBoundObserver 由需要在确定本轮 thread 后立即处理的扩展实现（如会话扩展落库 thread）。
+// 它在 Agent 确定 thread、发起 turn 之前由 Manager 调用，保证本轮内的 MCP 工具能按 threadId 反查会话用户。
+type ThreadBoundObserver interface {
+	ThreadBound(ctx context.Context, state *common.AgentMessage, agent common.IAgent, threadID string)
+}
+
 // Background 是扩展可选的后台生命周期窗口（如会话恢复扫描）。
 //
 // Manager.Start 时调用 Start 启动后台任务；Manager.Stop 时先调用 BeginStop

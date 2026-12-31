@@ -391,6 +391,10 @@ func (a *Agent) Prompt(ctx context.Context, state *common.AgentMessage) error {
 	if err != nil {
 		return err
 	}
+	// 确定本轮 thread 后立即通知上层绑定，保证本轮内的 MCP 工具调用能按 threadId 反查会话用户。
+	if state.ThreadHandler != nil {
+		state.ThreadHandler(thread.ThreadID())
+	}
 
 	turn, err := thread.Turn()
 	if err != nil {

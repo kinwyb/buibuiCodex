@@ -176,6 +176,9 @@ func (a *LocalAgent) Prompt(ctx context.Context, state *common.AgentMessage) err
 	if err != nil {
 		return err
 	}
+	if state.ThreadHandler != nil {
+		state.ThreadHandler(thread.ThreadID())
+	}
 	turn, err := thread.Turn()
 	if err != nil {
 		return fmt.Errorf("thread build turn fail: %w", err)

@@ -242,6 +242,29 @@ func (e *SessionExtension) BeforePrompt(ctx context.Context, state *common.Agent
 	return nil
 }
 
+// ThreadBound 本轮 thread 确定后立即落库，保证同一轮内的 MCP 工具调用能按 threadId 反查会话用户。
+func (e *SessionExtension) ThreadBound(ctx context.Context, state *common.AgentMessage, agent common.IAgent, threadID string) {
+	if e == nil || e.store == nil || state == nil || state.Input == nil || agent == nil || threadID == "" {
+		return
+	}
+	e.saveThread(context.WithoutCancel(ctx), state, agent, threadID)
+}
+
+// saveThread 保存本轮 thread；thread_id 已存在时只更新 last_update。
+func (e *SessionExtension) saveThread(ctx context.Context, state *common.AgentMessage, agent common.IAgent, threadID string) {
+	now := e.now()
+	if saveErr := e.store.ThreadSave(ctx, &db.SessionThread{
+		ThreadID:   threadID,
+		SessionID:  state.SessionID,
+		ThreadKey:  messages.ThreadKey(state.SessionID, state.Input),
+		Agent:      agent.AgentID(),
+		CreateTime: now,
+		LastUpdate: now,
+	}); saveErr != nil {
+		slog.Warn("save thread failed", "threadID", threadID, "error", saveErr)
+	}
+}
+
 // SupplementEvent 落库事件与 token 用量。
 //
 // 落库放到后台队列：一次事件要写 turn_events 和 token 用量，
@@ -475,16 +498,7 @@ func (e *SessionExtension) AfterPrompt(ctx context.Context, state *common.AgentM
 	turnID, runTurnID := resolveTurnIDs(state, nil, binding)
 	dbCtx := context.WithoutCancel(ctx)
 	if threadID != "" {
-		if saveErr := e.store.ThreadSave(dbCtx, &db.SessionThread{
-			ThreadID:   threadID,
-			SessionID:  state.SessionID,
-			ThreadKey:  messages.ThreadKey(state.SessionID, state.Input),
-			Agent:      agent.AgentID(),
-			CreateTime: now,
-			LastUpdate: now,
-		}); saveErr != nil {
-			slog.Warn("save thread failed", "threadID", threadID, "error", saveErr)
-		}
+		e.saveThread(dbCtx, state, agent, threadID)
 	}
 
 	answer := state.LastMessage()

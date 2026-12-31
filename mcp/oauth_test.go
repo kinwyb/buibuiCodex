@@ -122,3 +122,34 @@ func TestMiddlewareUnauthorized(t *testing.T) {
 	}
 	t.Logf("401 响应正确，WWW-Authenticate=%s", rec.Header().Get("WWW-Authenticate"))
 }
+
+func TestClaimsEffectiveUserIDPrefersEmployeeNo(t *testing.T) {
+	cases := []struct {
+		name   string
+		claims Claims
+		want   string
+	}{
+		{
+			"工号优先",
+			Claims{EmployeeNo: "007928", UserID: "999999", RegisteredClaims: jwt.RegisteredClaims{Subject: "sub-1"}},
+			"007928",
+		},
+		{
+			"无工号用 user_id",
+			Claims{UserID: "user-1", RegisteredClaims: jwt.RegisteredClaims{Subject: "sub-1"}},
+			"user-1",
+		},
+		{
+			"无工号无 user_id 用 sub",
+			Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "sub-1"}},
+			"sub-1",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.claims.effectiveUserID(); got != c.want {
+				t.Fatalf("effectiveUserID() = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

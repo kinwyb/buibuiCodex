@@ -720,6 +720,16 @@ func (m *Manager) process(state *common.AgentMessage) {
 	state.EventHandler = func(event *messages.Event) {
 		m.handleEvent(m.ctx, run, event)
 	}
+	state.ThreadHandler = func(threadID string) {
+		if threadID == "" {
+			return
+		}
+		for _, ext := range m.extensions() {
+			if observer, ok := ext.(ThreadBoundObserver); ok {
+				observer.ThreadBound(m.ctx, state, agent, threadID)
+			}
+		}
+	}
 
 	if err := m.beforePrompt(m.ctx, run); err != nil {
 		m.afterPrompt(m.ctx, run, err)

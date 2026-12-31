@@ -55,7 +55,9 @@ func (m *authMiddleware) Middleware(next http.Handler) http.Handler {
 		}
 		var claims *Claims
 		var err error
+		authKind := "jwt"
 		if after, found := strings.CutPrefix(token, "boda-"); found {
+			authKind = "boda"
 			claims, err = m.validateAuthenticate(after)
 		} else {
 			claims, err = m.validateJWT(token)
@@ -65,8 +67,9 @@ func (m *authMiddleware) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), "user", claims.UserID)
+		ctx := context.WithValue(r.Context(), "user", claims.effectiveUserID())
 		ctx = context.WithValue(ctx, "role", claims.Role)
+		ctx = context.WithValue(ctx, "authInfo", claims.authInfo(authKind))
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -101,10 +104,6 @@ func (m *authMiddleware) validateJWT(tokenString string) (*Claims, error) {
 		return nil, errors.New("invalid token")
 	}
 
-	// AS 使用标准 sub 承载用户标识，这里映射到业务字段
-	if claims.UserID == "" {
-		claims.UserID = claims.Subject
-	}
 	return claims, nil
 }
 
@@ -133,4 +132,25 @@ type Claims struct {
 	Role       string `json:"role"`
 	Name       string `json:"name"`
 	jwt.RegisteredClaims
+}
+
+// effectiveUserID 返回用于 EDP 登录的用户标识。
+// MCP 工具需要工号：AS 的 JWT 里工号在 employee_no，user_id/sub 可能是内部账号，因此工号优先。
+func (c *Claims) effectiveUserID() string {
+	if c.EmployeeNo != "" {
+		return c.EmployeeNo
+	}
+	if c.UserID != "" {
+		return c.UserID
+	}
+	return c.Subject
+}
+
+// authInfo 返回令牌身份摘要，仅用于日志排查，不输出令牌本身。
+func (c *Claims) authInfo(kind string) string {
+	if kind == "boda" {
+		return "boda role=" + c.Role
+	}
+	return fmt.Sprintf("jwt sub=%s user_id=%s employee_no=%s name=%s role=%s",
+		c.Subject, c.UserID, c.EmployeeNo, c.Name, c.Role)
 }

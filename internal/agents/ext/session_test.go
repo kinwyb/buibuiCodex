@@ -633,3 +633,18 @@ func TestSessionExtensionScopesDelegatedThreadsByOrigin(t *testing.T) {
 		t.Fatalf("普通消息不应复用委派 thread，实际 %q", got)
 	}
 }
+
+func TestSessionExtensionThreadBoundSavesThreadImmediately(t *testing.T) {
+	ctx := context.Background()
+	store := newTestSessionDB(t)
+	ext := NewSessionExtension(store)
+	state := newTestState("req-1", "s-1", "你好")
+	agent := &fakeAgent{id: "codex"}
+
+	ext.ThreadBound(ctx, state, agent, "th-new")
+
+	th := store.ThreadQueryByID(ctx, "th-new")
+	if th == nil || th.SessionID != "s-1" || th.Agent != "codex" {
+		t.Fatalf("ThreadBound 应立即可查到 thread: %+v", th)
+	}
+}

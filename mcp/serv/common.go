@@ -88,18 +88,22 @@ func buildMcpTool(tool IMcpTool) server.ServerTool {
 		Handler: func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			slog.Debug("mcp call tool", "name", tool.Name())
 			defer slog.Debug("mcp call tool [" + tool.Name() + "] finished")
-			var userID string
+			var userID, userSource string
 			// 查询请求头是否附带了状态数据，如果存在，从请求头的状态数据获取用户信息
 			if UserQueryFun != nil && request.Params.Meta != nil && len(request.Params.Meta.AdditionalFields) > 0 {
 				if threadID, ok := request.Params.Meta.AdditionalFields["threadId"].(string); ok {
-					userID = UserQueryFun(ctx, threadID)
+					if id := UserQueryFun(ctx, threadID); id != "" {
+						userID = id
+						userSource = "thread:" + threadID
+					}
 				}
 			}
 			if userID == "" { // 没有获取到用户信息的，从上下文中获取
 				user := ctx.Value("user")
 				if user != nil {
-					if id, ok := user.(string); ok {
+					if id, ok := user.(string); ok && id != "" {
 						userID = id
+						userSource = "token"
 					}
 				}
 			}
@@ -109,7 +113,10 @@ func buildMcpTool(tool IMcpTool) server.ServerTool {
 
 			token, err := edp.GetToken(userID, true)
 			if err != nil {
-				return nil, fmt.Errorf("获取 token 失败: %w", err)
+				slog.Warn("mcp 工具获取 token 失败",
+					"tool", tool.Name(), "userID", userID, "source", userSource,
+					"auth", ctx.Value("authInfo"), "error", err)
+				return nil, fmt.Errorf("获取 token 失败(userID=%s, source=%s): %w", userID, userSource, err)
 			}
 			result, err := tool.Execute(&UserInfo{
 				UserID: userID,
